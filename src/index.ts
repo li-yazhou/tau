@@ -29,11 +29,24 @@ export {
   resolveSafePath,
   writeTool,
 } from "./tools/index.js";
+export { JsonlSessionStore } from "./session/jsonl-store.js";
+export { estimateMessagesTokens, SessionCompactor } from "./session/compactor.js";
+export type { CompactorOptions } from "./session/compactor.js";
 export type { SessionEntry } from "./session/types.js";
 export type { SessionStore } from "./session/store.js";
+export { ExtensionRegistry } from "./extensions/registry.js";
+export type { ExtensionRegistryOptions } from "./extensions/registry.js";
+export {
+  createApprovalExtension,
+  DEFAULT_DANGEROUS_BASH_PATTERNS,
+  matchDangerousCommand,
+} from "./extensions/builtin/approval.js";
+export type { ApprovalExtensionOptions, DangerousPattern } from "./extensions/builtin/approval.js";
 export type {
   ExtensionAPI,
   ExtensionEventMap,
   HookHandler,
   NanoPiExtension,
 } from "./extensions/types.js";
+export { createNanoPiServer } from "./surfaces/server.js";
+export type { NanoPiServerOptions } from "./surfaces/server.js";

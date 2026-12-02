@@ -258,13 +258,13 @@ export type NanoPiExtension = (api: ExtensionAPI) => void | Promise<void>;
 - [x] 补齐 Steering/Abort 中途打断时的合成 `tool_result` 协议自洽逻辑并编写单元测试
 
 ### Phase 3：树状会话持久化与上下文压缩
-- [ ] 实现 `src/session/types.ts` 与 `src/session/store.ts` 接口
-- [ ] 实现 `src/session/jsonl-store.ts`（串行写队列、半行崩溃容错、`leaf -> root` 路径回溯与 `checkout` 分支切换）
-- [ ] 实现 `src/session/compactor.ts`（Token 阈值触发摘要压缩，追加 `compaction` 节点而不删旧历史）
-- [ ] 保证静态 System Prompt 与工具定义前缀在多轮调用中字节级不可变，验证 Prompt Cache 命中
+- [x] 实现 `src/session/types.ts` 与 `src/session/store.ts` 接口
+- [x] 实现 `src/session/jsonl-store.ts`（串行写队列、半行崩溃容错、`leaf -> root` 路径回溯与 `checkout` 分支切换）
+- [x] 实现 `src/session/compactor.ts`（Token 阈值触发摘要压缩，追加 `compaction` 节点而不删旧历史）
+- [x] 保证静态 System Prompt 与工具定义前缀在多轮调用中字节级不可变，验证 Prompt Cache 命中
 
 ### Phase 4：插件扩展体系与 Headless 服务化
-- [ ] 实现 `src/extensions/types.ts` 与 `src/extensions/registry.ts`（类型安全钩子总线、优先级与异常隔离）
-- [ ] 实现 `src/extensions/builtin/approval.ts`（拦截危险 `bash` 命令并挂起等待人工审批）
-- [ ] 在 CLI 中支持分支查看/回退与动态加载外部扩展
-- [ ] （可选）实现 `src/surfaces/server.ts`（Headless HTTP/SSE 控制面，解耦引擎与 Web UI）
+- [x] 实现 `src/extensions/types.ts` 与 `src/extensions/registry.ts`（类型安全钩子总线、优先级与异常隔离）
+- [x] 实现 `src/extensions/builtin/approval.ts`（拦截危险 `bash` 命令并挂起等待人工审批）
+- [x] 在 CLI 中支持分支查看/回退与动态加载外部扩展
+- [x] （可选）实现 `src/surfaces/server.ts`（Headless HTTP/SSE 控制面，解耦引擎与 Web UI）

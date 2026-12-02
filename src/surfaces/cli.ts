@@ -4,12 +4,17 @@ import * as readline from "node:readline/promises";
 import { stdin as input, stdout as output } from "node:process";
 import { OpenAIProvider } from "../ai/adapters/openai.js";
 import { NanoPiAgent } from "../core/agent-loop.js";
+import { createApprovalExtension } from "../extensions/builtin/approval.js";
+import { ExtensionRegistry } from "../extensions/registry.js";
+import { SessionCompactor } from "../session/compactor.js";
+import { JsonlSessionStore } from "../session/jsonl-store.js";
 import { builtinTools } from "../tools/index.js";
 
 const DIM = "\x1b[2m";
 const CYAN = "\x1b[36m";
 const YELLOW = "\x1b[33m";
 const RED = "\x1b[31m";
+const GREEN = "\x1b[32m";
 const RESET = "\x1b[0m";
 
 function loadLocalEnv(): void {
@@ -47,22 +52,76 @@ async function main(): Promise<void> {
     process.exit(1);
   }
 
+  const sessionPath = resolve(
+    process.cwd(),
+    process.env["NANO_PI_SESSION_FILE"] ?? ".nano-pi/session.jsonl"
+  );
+  const sessionStore = new JsonlSessionStore(sessionPath);
+
   const provider = new OpenAIProvider({
     apiKey,
     ...(baseUrl ? { baseUrl } : {}),
   });
 
-  const agent = new NanoPiAgent({
-    provider,
-    model,
-    tools: builtinTools,
-    systemPrompt:
-      "You are nano-pi, a concise and pragmatic coding assistant. You have access to read, write, edit, and bash tools in the current workspace. Inspect files before editing, keep changes minimal, and report results accurately.",
+  const compactor = new SessionCompactor({ provider, model });
+  const extensions = new ExtensionRegistry({
+    onHookError: (event, err) => {
+      output.write(
+        `\n${RED}[extension error in ${event}]${RESET} ${err instanceof Error ? err.message : String(err)}\n`
+      );
+    },
   });
 
   const rl = readline.createInterface({ input, output });
   let isRunningTurn = false;
   let abortRequested = false;
+  let rawModeSuspended = false;
+
+  const suspendRawMode = (): void => {
+    if (input.isTTY && isRunningTurn && !rawModeSuspended) {
+      rawModeSuspended = true;
+      input.setRawMode(false);
+      rl.resume();
+    }
+  };
+
+  const restoreRawMode = (): void => {
+    if (input.isTTY && isRunningTurn && rawModeSuspended) {
+      rawModeSuspended = false;
+      rl.pause();
+      input.setRawMode(true);
+      input.resume();
+    }
+  };
+
+  await extensions.use(
+    createApprovalExtension({
+      confirm: async (command, reason) => {
+        suspendRawMode();
+        try {
+          const answer = await rl.question(
+            `\n${RED}[APPROVAL REQUIRED]${RESET} ${reason}\n  Command: ${YELLOW}${command}${RESET}\n  Allow execution? [y/N] `
+          );
+          return answer.trim().toLowerCase() === "y" || answer.trim().toLowerCase() === "yes";
+        } finally {
+          restoreRawMode();
+        }
+      },
+    })
+  );
+
+  const agent = new NanoPiAgent({
+    provider,
+    model,
+    tools: builtinTools,
+    sessionStore,
+    compactor,
+    extensions,
+    systemPrompt:
+      "You are nano-pi, a concise and pragmatic coding assistant. You have access to read, write, edit, and bash tools in the current workspace. Inspect files before editing, keep changes minimal, and report results accurately.",
+  });
+
+  await agent.loadSession();
 
   const onSigInt = (): void => {
     if (isRunningTurn) {
@@ -83,7 +142,12 @@ async function main(): Promise<void> {
   output.write(
     `${CYAN}nano-pi CLI${RESET} (model: ${model}${baseUrl ? `, baseUrl: ${baseUrl}` : ""}, tools: ${builtinTools.map((t) => t.name).join(", ")})\n`
   );
-  output.write(`${DIM}Type your prompt, /history to inspect turns, /tools to list tools, /exit to quit, Ctrl+C to abort.${RESET}\n\n`);
+  output.write(
+    `${DIM}Session: ${sessionPath} (${agent.getMessages().length} messages loaded)${RESET}\n`
+  );
+  output.write(
+    `${DIM}Commands: /history, /tools, /tree, /checkout <id>, /compact, /exit | Ctrl+C to abort${RESET}\n\n`
+  );
 
   try {
     while (true) {
@@ -102,7 +166,9 @@ async function main(): Promise<void> {
         break;
       }
       if (trimmed === "/history") {
-        output.write(`${DIM}Messages in memory: ${agent.getMessages().length}${RESET}\n`);
+        output.write(
+          `${DIM}Messages in context: ${agent.getMessages().length} | leaf: ${agent.getLeafId()?.slice(0, 8) ?? "none"}${RESET}\n`
+        );
         continue;
       }
       if (trimmed === "/tools") {
@@ -111,15 +177,69 @@ async function main(): Promise<void> {
         }
         continue;
       }
+      if (trimmed === "/tree") {
+        const entries = await sessionStore.getAll();
+        if (entries.length === 0) {
+          output.write(`${DIM}(empty session)${RESET}\n`);
+          continue;
+        }
+        const activeLeaf = agent.getLeafId();
+        for (const e of entries) {
+          const marker = e.id === activeLeaf ? `${GREEN}*${RESET}` : " ";
+          const parentShort = e.parentId ? e.parentId.slice(0, 8) : "root    ";
+          const preview =
+            e.type === "message"
+              ? `${e.message.role}: ${e.message.content
+                  .map((b) => (b.type === "text" ? b.text : `[${b.type}]`))
+                  .join(" ")
+                  .replace(/\s+/g, " ")
+                  .slice(0, 60)}`
+              : e.type === "compaction"
+                ? `[COMPACTION] ${e.summary.replace(/\s+/g, " ").slice(0, 60)}`
+                : `[LABEL] ${e.label}`;
+          output.write(`${marker} ${CYAN}${e.id.slice(0, 8)}${RESET} <- ${DIM}${parentShort}${RESET} ${preview}\n`);
+        }
+        continue;
+      }
+      if (trimmed.startsWith("/checkout ")) {
+        const prefix = trimmed.slice("/checkout ".length).trim();
+        const entries = await sessionStore.getAll();
+        const matches = entries.filter((e) => e.id.startsWith(prefix));
+        if (matches.length !== 1 || !matches[0]) {
+          output.write(
+            `${RED}Expected exactly 1 entry matching "${prefix}", found ${matches.length}.${RESET}\n`
+          );
+          continue;
+        }
+        await agent.checkout(matches[0].id);
+        output.write(
+          `${GREEN}Checked out ${matches[0].id.slice(0, 8)}${RESET} (${agent.getMessages().length} messages in context)\n`
+        );
+        continue;
+      }
+      if (trimmed === "/compact") {
+        output.write(`${DIM}Compacting session...${RESET}\n`);
+        const compacted = await agent.compactNow();
+        if (!compacted) {
+          output.write(`${DIM}Nothing to compact.${RESET}\n`);
+        } else {
+          output.write(
+            `${GREEN}Compacted into ${compacted.id.slice(0, 8)}${RESET} (${agent.getMessages().length} message in context)\n`
+          );
+        }
+        continue;
+      }
 
       isRunningTurn = true;
       abortRequested = false;
+      rawModeSuspended = false;
       let printedThinkingHeader = false;
       let printedTextHeader = false;
 
       // Keep TTY in raw mode during a turn so Ctrl+C (\x03) is captured in-process
       // instead of sending OS SIGINT to parent pnpm/tsx wrappers and killing the REPL.
       const onRawData = (chunk: Buffer | string): void => {
+        if (rawModeSuspended) return;
         const str = typeof chunk === "string" ? chunk : chunk.toString("utf8");
         if (str.includes("\x03")) {
           onSigInt();
@@ -197,6 +317,7 @@ async function main(): Promise<void> {
         }
         isRunningTurn = false;
         abortRequested = false;
+        rawModeSuspended = false;
       }
     }
   } finally {

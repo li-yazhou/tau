@@ -1,6 +1,10 @@
 import { randomUUID } from "node:crypto";
 import type { LLMProvider } from "../ai/provider.js";
 import type { ContentBlock, Message } from "../ai/types.js";
+import type { ExtensionRegistry } from "../extensions/registry.js";
+import type { SessionCompactor } from "../session/compactor.js";
+import type { SessionStore } from "../session/store.js";
+import type { SessionEntry } from "../session/types.js";
 import { AgentControlQueue } from "./queue.js";
 import {
   executeToolSafely,
@@ -18,22 +22,30 @@ export interface AgentLoopConfig {
   cwd?: string;
   maxTurns?: number;
   initialMessages?: Message[];
+  sessionStore?: SessionStore;
+  compactor?: SessionCompactor;
+  extensions?: ExtensionRegistry;
 }
 
 /**
  * Core multi-turn Agent Loop implementing AgentRuntime.
  * - Strictly decoupled from concrete LLM vendors, storage backends, and UI surfaces.
+ * - Supports optional tree-structured SessionStore, SessionCompactor, and ExtensionRegistry.
  * - Maintains LLM protocol invariants by synthesizing tool_result blocks on abort/steer.
  */
 export class NanoPiAgent implements AgentRuntime {
   private readonly provider: LLMProvider;
   private readonly model: string;
   private readonly systemPrompt: string;
-  private readonly tools: Map<string, AgentTool>;
+  private readonly baseTools: AgentTool[];
   private readonly cwd: string;
   private readonly maxTurns: number;
   private readonly messages: Message[];
   private readonly controlQueue = new AgentControlQueue();
+  private readonly sessionStore?: SessionStore;
+  private readonly compactor?: SessionCompactor;
+  private readonly extensions?: ExtensionRegistry;
+  private leafId: string | null = null;
   private activeAbortController: AbortController | null = null;
 
   constructor(config: AgentLoopConfig) {
@@ -43,14 +55,97 @@ export class NanoPiAgent implements AgentRuntime {
     this.cwd = config.cwd ?? process.cwd();
     this.maxTurns = config.maxTurns ?? 20;
     this.messages = config.initialMessages ? [...config.initialMessages] : [];
-    this.tools = new Map();
-    for (const tool of config.tools ?? []) {
-      this.tools.set(tool.name, tool);
+    this.baseTools = config.tools ? [...config.tools] : [];
+    if (config.sessionStore) {
+      this.sessionStore = config.sessionStore;
+    }
+    if (config.compactor) {
+      this.compactor = config.compactor;
+    }
+    if (config.extensions) {
+      this.extensions = config.extensions;
     }
   }
 
   getMessages(): readonly Message[] {
     return this.messages;
+  }
+
+  getLeafId(): string | null {
+    return this.leafId;
+  }
+
+  async loadSession(leafId?: string): Promise<void> {
+    if (!this.sessionStore) {
+      return;
+    }
+    const entries = await this.sessionStore.getAll();
+    if (entries.length === 0) {
+      return;
+    }
+
+    let targetLeafId = leafId ?? null;
+    if (targetLeafId === null) {
+      for (let i = entries.length - 1; i >= 0; i--) {
+        const entry = entries[i];
+        if (entry && (entry.type === "message" || entry.type === "compaction")) {
+          targetLeafId = entry.id;
+          break;
+        }
+      }
+    }
+
+    if (targetLeafId !== null) {
+      await this.checkout(targetLeafId);
+    }
+  }
+
+  async checkout(entryId: string): Promise<void> {
+    if (!this.sessionStore) {
+      throw new Error("Cannot checkout: no SessionStore configured");
+    }
+    await this.sessionStore.checkout(entryId);
+    const rebuilt = await this.sessionStore.buildContext(entryId);
+    this.leafId = entryId;
+    this.messages.length = 0;
+    this.messages.push(...rebuilt);
+  }
+
+  async compactNow(
+    signal?: AbortSignal
+  ): Promise<Extract<SessionEntry, { type: "compaction" }> | null> {
+    if (!this.compactor || this.messages.length === 0) {
+      return null;
+    }
+    const effectiveSignal = signal ?? new AbortController().signal;
+    const entry = await this.compactor.compact({
+      messages: this.messages,
+      parentId: this.leafId,
+      signal: effectiveSignal,
+    });
+
+    if (this.sessionStore) {
+      await this.sessionStore.append(entry);
+      const rebuilt = await this.sessionStore.buildContext(entry.id);
+      this.leafId = entry.id;
+      this.messages.length = 0;
+      this.messages.push(...rebuilt);
+    } else {
+      this.leafId = entry.id;
+      this.messages.length = 0;
+      this.messages.push({
+        role: "user",
+        content: [
+          {
+            type: "text",
+            text: `[Conversation summary up to entry ${entry.compactedUpToId}]\n${entry.summary}`,
+          },
+        ],
+        timestamp: entry.timestamp,
+      });
+    }
+
+    return entry;
   }
 
   steer(text: string): void {
@@ -63,6 +158,34 @@ export class NanoPiAgent implements AgentRuntime {
 
   abort(): void {
     this.activeAbortController?.abort();
+  }
+
+  private getActiveToolMap(): Map<string, AgentTool> {
+    const map = new Map<string, AgentTool>();
+    for (const tool of this.baseTools) {
+      map.set(tool.name, tool);
+    }
+    if (this.extensions) {
+      for (const tool of this.extensions.getRegisteredTools()) {
+        map.set(tool.name, tool);
+      }
+    }
+    return map;
+  }
+
+  private async appendMessage(message: Message): Promise<void> {
+    this.messages.push(message);
+    if (this.sessionStore) {
+      const entry: SessionEntry = {
+        id: randomUUID(),
+        parentId: this.leafId,
+        timestamp: message.timestamp,
+        type: "message",
+        message,
+      };
+      await this.sessionStore.append(entry);
+      this.leafId = entry.id;
+    }
   }
 
   async *run(
@@ -82,9 +205,8 @@ export class NanoPiAgent implements AgentRuntime {
     }
 
     const signal = controller.signal;
-    const toolDefs = [...this.tools.values()].map(toJSONSchemaToolDef);
 
-    this.messages.push({
+    await this.appendMessage({
       role: "user",
       content: [{ type: "text", text: prompt }],
       timestamp: Date.now(),
@@ -97,16 +219,34 @@ export class NanoPiAgent implements AgentRuntime {
           return;
         }
 
+        if (this.compactor?.shouldCompact(this.messages)) {
+          await this.compactNow(signal);
+        }
+
+        const toolMap = this.getActiveToolMap();
+        const toolDefs = [...toolMap.values()].map(toJSONSchemaToolDef);
+
         const turnId = randomUUID();
         yield { type: "turn_start", turnId };
+
+        let callSystemPrompt = this.systemPrompt;
+        let callMessages = this.messages;
+        if (this.extensions) {
+          const hooked = await this.extensions.runBeforeLlmCall({
+            systemPrompt: callSystemPrompt,
+            messages: [...callMessages],
+          });
+          callSystemPrompt = hooked.systemPrompt;
+          callMessages = hooked.messages;
+        }
 
         let assistantMessage: Extract<Message, { role: "assistant" }> | undefined;
         let streamError: Error | undefined;
 
         for await (const llmEvent of this.provider.stream({
           model: this.model,
-          systemPrompt: this.systemPrompt,
-          messages: this.messages,
+          systemPrompt: callSystemPrompt,
+          messages: callMessages,
           tools: toolDefs,
           signal,
         })) {
@@ -128,7 +268,7 @@ export class NanoPiAgent implements AgentRuntime {
           return;
         }
 
-        this.messages.push(assistantMessage);
+        await this.appendMessage(assistantMessage);
 
         const toolUses = assistantMessage.content.filter(
           (block): block is Extract<ContentBlock, { type: "tool_use" }> =>
@@ -138,7 +278,7 @@ export class NanoPiAgent implements AgentRuntime {
         if (toolUses.length === 0) {
           const nextFollowUp = this.controlQueue.dequeueFollowUp();
           if (nextFollowUp !== undefined) {
-            this.messages.push({
+            await this.appendMessage({
               role: "user",
               content: [{ type: "text", text: nextFollowUp }],
               timestamp: Date.now(),
@@ -167,7 +307,7 @@ export class NanoPiAgent implements AgentRuntime {
                 isError: true,
               });
             }
-            this.messages.push({
+            await this.appendMessage({
               role: "user",
               content: toolResultBlocks,
               timestamp: Date.now(),
@@ -203,18 +343,39 @@ export class NanoPiAgent implements AgentRuntime {
           };
 
           const startMs = Date.now();
-          const tool = this.tools.get(toolUse.name);
           let result: ToolResult;
 
-          if (!tool) {
+          const decision = this.extensions
+            ? await this.extensions.runBeforeToolCall({
+                toolName: toolUse.name,
+                input: toolUse.input,
+              })
+            : { action: "allow" as const };
+
+          if (decision.action === "block") {
             result = {
-              content: `Unknown tool: "${toolUse.name}"`,
+              content: decision.reason,
               isError: true,
             };
           } else {
-            result = yield* runToolWithProgress(tool, toolUse.id, toolUse.input, {
-              cwd: this.cwd,
-              signal,
+            const tool = toolMap.get(toolUse.name);
+            if (!tool) {
+              result = {
+                content: `Unknown tool: "${toolUse.name}"`,
+                isError: true,
+              };
+            } else {
+              result = yield* runToolWithProgress(tool, toolUse.id, toolUse.input, {
+                cwd: this.cwd,
+                signal,
+              });
+            }
+          }
+
+          if (this.extensions) {
+            result = await this.extensions.runAfterToolResult({
+              toolName: toolUse.name,
+              result,
             });
           }
 
@@ -239,7 +400,7 @@ export class NanoPiAgent implements AgentRuntime {
           toolResultBlocks.push({ type: "text", text: steeredMessage });
         }
 
-        this.messages.push({
+        await this.appendMessage({
           role: "user",
           content: toolResultBlocks,
           timestamp: Date.now(),

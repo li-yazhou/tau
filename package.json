@@ -8,6 +8,7 @@
   },
   "scripts": {
     "dev": "tsx src/surfaces/cli.ts",
+    "serve": "tsx src/surfaces/server.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest"

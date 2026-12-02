@@ -268,3 +268,9 @@ export type NanoPiExtension = (api: ExtensionAPI) => void | Promise<void>;
 - [x] 实现 `src/extensions/builtin/approval.ts`（拦截危险 `bash` 命令并挂起等待人工审批）
 - [x] 在 CLI 中支持分支查看/回退与动态加载外部扩展
 - [x] （可选）实现 `src/surfaces/server.ts`（Headless HTTP/SSE 控制面，解耦引擎与 Web UI）
+
+---
+
+## 后续扩展路线（V2）
+
+Phase 1–4 完成后，后续 **Phase 5 – Phase 9**（动态插件 + Skills、手写 stdio MCP 客户端、子 Agent 委派与只读并发、多会话与 Web/SSE 异步审批挂起、可观测性与 Trajectory Evals）的详细方案见：[nano-pi-v2-roadmap.md](./nano-pi-v2-roadmap.md)。

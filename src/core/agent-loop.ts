@@ -1,0 +1,314 @@
+import { randomUUID } from "node:crypto";
+import type { LLMProvider } from "../ai/provider.js";
+import type { ContentBlock, Message } from "../ai/types.js";
+import {
+  executeToolSafely,
+  toJSONSchemaToolDef,
+  type AgentTool,
+  type ToolResult,
+} from "./tool.js";
+import type { AgentEvent, AgentRuntime } from "./types.js";
+
+export interface AgentLoopConfig {
+  provider: LLMProvider;
+  model: string;
+  systemPrompt: string;
+  tools?: AgentTool[];
+  cwd?: string;
+  maxTurns?: number;
+  initialMessages?: Message[];
+}
+
+/**
+ * Core multi-turn Agent Loop implementing AgentRuntime.
+ * - Strictly decoupled from concrete LLM vendors, storage backends, and UI surfaces.
+ * - Maintains LLM protocol invariants by synthesizing tool_result blocks on abort/steer.
+ */
+export class NanoPiAgent implements AgentRuntime {
+  private readonly provider: LLMProvider;
+  private readonly model: string;
+  private readonly systemPrompt: string;
+  private readonly tools: Map<string, AgentTool>;
+  private readonly cwd: string;
+  private readonly maxTurns: number;
+  private readonly messages: Message[];
+  private readonly steeringQueue: string[] = [];
+  private readonly followUpQueue: string[] = [];
+  private activeAbortController: AbortController | null = null;
+
+  constructor(config: AgentLoopConfig) {
+    this.provider = config.provider;
+    this.model = config.model;
+    this.systemPrompt = config.systemPrompt;
+    this.cwd = config.cwd ?? process.cwd();
+    this.maxTurns = config.maxTurns ?? 20;
+    this.messages = config.initialMessages ? [...config.initialMessages] : [];
+    this.tools = new Map();
+    for (const tool of config.tools ?? []) {
+      this.tools.set(tool.name, tool);
+    }
+  }
+
+  getMessages(): readonly Message[] {
+    return this.messages;
+  }
+
+  steer(text: string): void {
+    if (text.trim()) {
+      this.steeringQueue.push(text);
+    }
+  }
+
+  followUp(text: string): void {
+    if (text.trim()) {
+      this.followUpQueue.push(text);
+    }
+  }
+
+  abort(): void {
+    this.activeAbortController?.abort();
+  }
+
+  async *run(
+    prompt: string,
+    externalSignal?: AbortSignal
+  ): AsyncGenerator<AgentEvent, void, void> {
+    const controller = new AbortController();
+    this.activeAbortController = controller;
+
+    const onExternalAbort = (): void => controller.abort();
+    if (externalSignal) {
+      if (externalSignal.aborted) {
+        controller.abort();
+      } else {
+        externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+      }
+    }
+
+    const signal = controller.signal;
+    const toolDefs = [...this.tools.values()].map(toJSONSchemaToolDef);
+
+    this.messages.push({
+      role: "user",
+      content: [{ type: "text", text: prompt }],
+      timestamp: Date.now(),
+    });
+
+    try {
+      for (let turn = 0; turn < this.maxTurns; turn++) {
+        if (signal.aborted) {
+          yield { type: "turn_end", reason: "aborted" };
+          return;
+        }
+
+        const turnId = randomUUID();
+        yield { type: "turn_start", turnId };
+
+        let assistantMessage: Extract<Message, { role: "assistant" }> | undefined;
+        let streamError: Error | undefined;
+
+        for await (const llmEvent of this.provider.stream({
+          model: this.model,
+          systemPrompt: this.systemPrompt,
+          messages: this.messages,
+          tools: toolDefs,
+          signal,
+        })) {
+          yield { type: "llm_event", event: llmEvent };
+          if (llmEvent.type === "message_done") {
+            assistantMessage = llmEvent.message;
+          } else if (llmEvent.type === "error") {
+            streamError = llmEvent.error;
+          }
+        }
+
+        if (signal.aborted) {
+          yield { type: "turn_end", reason: "aborted" };
+          return;
+        }
+
+        if (streamError || !assistantMessage) {
+          yield { type: "turn_end", reason: "error" };
+          return;
+        }
+
+        this.messages.push(assistantMessage);
+
+        const toolUses = assistantMessage.content.filter(
+          (block): block is Extract<ContentBlock, { type: "tool_use" }> =>
+            block.type === "tool_use"
+        );
+
+        if (toolUses.length === 0) {
+          const nextFollowUp = this.followUpQueue.shift();
+          if (nextFollowUp !== undefined) {
+            this.messages.push({
+              role: "user",
+              content: [{ type: "text", text: nextFollowUp }],
+              timestamp: Date.now(),
+            });
+            continue;
+          }
+          yield { type: "turn_end", reason: "completed" };
+          return;
+        }
+
+        const toolResultBlocks: ContentBlock[] = [];
+        let steeredMessage: string | undefined;
+
+        for (let i = 0; i < toolUses.length; i++) {
+          const toolUse = toolUses[i];
+          if (!toolUse) continue;
+
+          if (signal.aborted) {
+            for (let j = i; j < toolUses.length; j++) {
+              const skipped = toolUses[j];
+              if (!skipped) continue;
+              toolResultBlocks.push({
+                type: "tool_result",
+                toolUseId: skipped.id,
+                content: "Skipped due to user abort",
+                isError: true,
+              });
+            }
+            this.messages.push({
+              role: "user",
+              content: toolResultBlocks,
+              timestamp: Date.now(),
+            });
+            yield { type: "turn_end", reason: "aborted" };
+            return;
+          }
+
+          if (this.steeringQueue.length > 0) {
+            steeredMessage = this.steeringQueue.splice(0).join("\n");
+            const skippedToolIds: string[] = [];
+            for (let j = i; j < toolUses.length; j++) {
+              const skipped = toolUses[j];
+              if (!skipped) continue;
+              skippedToolIds.push(skipped.id);
+              toolResultBlocks.push({
+                type: "tool_result",
+                toolUseId: skipped.id,
+                content: "Skipped due to user steering",
+                isError: true,
+              });
+            }
+            yield { type: "steered", skippedToolIds, message: steeredMessage };
+            break;
+          }
+
+          yield {
+            type: "tool_start",
+            toolUseId: toolUse.id,
+            name: toolUse.name,
+            input: toolUse.input,
+          };
+
+          const startMs = Date.now();
+          const tool = this.tools.get(toolUse.name);
+          let result: ToolResult;
+
+          if (!tool) {
+            result = {
+              content: `Unknown tool: "${toolUse.name}"`,
+              isError: true,
+            };
+          } else {
+            result = yield* runToolWithProgress(tool, toolUse.id, toolUse.input, {
+              cwd: this.cwd,
+              signal,
+            });
+          }
+
+          const durationMs = Date.now() - startMs;
+          yield {
+            type: "tool_end",
+            toolUseId: toolUse.id,
+            name: toolUse.name,
+            result,
+            durationMs,
+          };
+
+          toolResultBlocks.push({
+            type: "tool_result",
+            toolUseId: toolUse.id,
+            content: result.content,
+            isError: result.isError ?? false,
+          });
+        }
+
+        if (steeredMessage !== undefined) {
+          toolResultBlocks.push({ type: "text", text: steeredMessage });
+        }
+
+        this.messages.push({
+          role: "user",
+          content: toolResultBlocks,
+          timestamp: Date.now(),
+        });
+      }
+
+      yield { type: "turn_end", reason: "max_turns" };
+    } finally {
+      if (externalSignal) {
+        externalSignal.removeEventListener("abort", onExternalAbort);
+      }
+      if (this.activeAbortController === controller) {
+        this.activeAbortController = null;
+      }
+    }
+  }
+}
+
+/**
+ * Bridges callback-based tool progress (onProgress) into real-time AgentEvent yields.
+ */
+async function* runToolWithProgress(
+  tool: AgentTool,
+  toolUseId: string,
+  input: Record<string, unknown>,
+  baseCtx: { cwd: string; signal: AbortSignal }
+): AsyncGenerator<AgentEvent, ToolResult, void> {
+  const chunks: string[] = [];
+  let notify: (() => void) | null = null;
+  let done = false;
+  let finalResult: ToolResult = { content: "", isError: false };
+
+  const wake = (): void => {
+    const fn = notify;
+    notify = null;
+    fn?.();
+  };
+
+  const execution = executeToolSafely(tool, input, {
+    cwd: baseCtx.cwd,
+    signal: baseCtx.signal,
+    onProgress: (chunk) => {
+      chunks.push(chunk);
+      wake();
+    },
+  }).then((res) => {
+    finalResult = res;
+    done = true;
+    wake();
+  });
+
+  while (!done || chunks.length > 0) {
+    if (chunks.length > 0) {
+      const chunk = chunks.shift();
+      if (chunk !== undefined) {
+        yield { type: "tool_progress", toolUseId, chunk };
+      }
+      continue;
+    }
+    if (!done) {
+      await new Promise<void>((resolve) => {
+        notify = resolve;
+      });
+    }
+  }
+
+  await execution;
+  return finalResult;
+}

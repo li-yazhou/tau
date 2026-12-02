@@ -242,12 +242,12 @@ export type NanoPiExtension = (api: ExtensionAPI) => void | Promise<void>;
 > 注：原分享页面中的交互式清单卡片为跨域 iframe 未渲染，此处依据上述架构与 4 阶段节奏整理为可直接勾选的实操清单。
 
 ### Phase 1：最小可运行骨架（AI 适配层 + 基础 Loop + CLI）
-- [ ] 初始化 `nano-pi` 工程（Bun 或 Node 22+ + pnpm），配置严格模式 `tsconfig.json`
-- [ ] 实现 `src/ai/types.ts` 与 `src/ai/provider.ts` 统一协议
-- [ ] 实现至少一个流式适配器（`openai.ts` 或 `anthropic.ts`），支持 SSE 解析与 `AbortSignal` 中断
-- [ ] 实现 `src/core/tool.ts`（Zod Schema 校验 + JSON Schema 导出）
-- [ ] 实现基础 `src/core/agent-loop.ts`（单轮/多轮推理 → 工具调用 → 结果回传）
-- [ ] 实现极简 `src/surfaces/cli.ts`，支持流式打印与 `Ctrl+C` 中断
+- [x] 初始化 `nano-pi` 工程（Bun 或 Node 22+ + pnpm），配置严格模式 `tsconfig.json`
+- [x] 实现 `src/ai/types.ts` 与 `src/ai/provider.ts` 统一协议
+- [x] 实现至少一个流式适配器（`openai.ts` 或 `anthropic.ts`），支持 SSE 解析与 `AbortSignal` 中断
+- [x] 实现 `src/core/tool.ts`（Zod Schema 校验 + JSON Schema 导出）
+- [x] 实现基础 `src/core/agent-loop.ts`（单轮/多轮推理 → 工具调用 → 结果回传）
+- [x] 实现极简 `src/surfaces/cli.ts`，支持流式打印与 `Ctrl+C` 中断
 
 ### Phase 2：极简四件套工具 + Steering 控制面
 - [ ] 实现 `src/tools/read.ts`（按行号分页读取与超长截断）

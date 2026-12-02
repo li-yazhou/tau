@@ -6,8 +6,19 @@ export type {
   TokenUsage,
 } from "./ai/types.js";
 export type { LLMProvider, LLMStreamParams } from "./ai/provider.js";
-export { defineTool } from "./core/tool.js";
+export { OpenAIProvider, toOpenAIMessages } from "./ai/adapters/openai.js";
+export type { OpenAIAdapterOptions } from "./ai/adapters/openai.js";
+export { parseSSEStream } from "./ai/adapters/sse.js";
+export type { SSEEvent } from "./ai/adapters/sse.js";
+export {
+  defineTool,
+  executeToolSafely,
+  toJSONSchemaToolDef,
+  zodToJsonSchema,
+} from "./core/tool.js";
 export type { AgentTool, ToolContext, ToolResult } from "./core/tool.js";
+export { NanoPiAgent } from "./core/agent-loop.js";
+export type { AgentLoopConfig } from "./core/agent-loop.js";
 export type { AgentEvent, AgentRuntime } from "./core/types.js";
 export type { SessionEntry } from "./session/types.js";
 export type { SessionStore } from "./session/store.js";

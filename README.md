@@ -15,6 +15,7 @@ A minimal, strictly-typed TypeScript Agent Harness inspired by Pi (**减法设�
 ```plaintext
 nano-pi/
 ├── docs/                          # 设计方案与学习指南
+│   ├── architecture.md
 │   ├── nano-pi-design.md
 │   ├── nano-pi-v2-roadmap.md
 │   └── ts-agent-learning-guide.md

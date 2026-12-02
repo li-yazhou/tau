@@ -1,0 +1,38 @@
+# Changelog
+
+All notable changes to `nano-pi` will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Docs
+- 新增 V2 扩展路线图（[docs/nano-pi-v2-roadmap.md](docs/nano-pi-v2-roadmap.md)），规划 Phase 5–9（动态插件与 Skills、项目记忆、stdio MCP 客户端、只读检索与输出外部化、重试与死循环熔断、子 Agent 与并发批次、多会话控制面与 Web/SSE 异步审批、轻量可插拔沙箱、可观测性与 Trajectory Evals）及 Non-Goals 边界说明。
+- 新增整体架构图文档（[docs/architecture.md](docs/architecture.md)），包含六层全景模块拓扑图、单轮任务与异步审批时序图、树状会话 Compaction 示意图及单向依赖约束表。
+
+## [0.1.0] - 2026-12-02
+
+完成 **Phase 1 – Phase 4** 核心闭环：从零构建最小可运行、强类型、可扩展的 TypeScript Agent Harness。
+
+### Added
+- **项目骨架与核心契约（Phase 1）**
+  - 初始化 Node.js 24 + pnpm + TypeScript 严格模式工程（`strict`、`noUncheckedIndexedAccess`、`verbatimModuleSyntax`）。
+  - 定义 5 组核心接口：`LLMProvider`、`AgentTool`、`AgentRuntime`、`SessionStore`、`ExtensionAPI`。
+  - 实现零第三方 SDK 依赖的 SSE 解析器（`src/ai/adapters/sse.ts`）与 OpenAI-compatible 流式适配器（`src/ai/adapters/openai.ts`），支持 Ollama Cloud / DeepSeek `reasoning` 与 `reasoning_content` 思考链流式输出。
+  - 实现核心多轮循环 `NanoPiAgent`（`src/core/agent-loop.ts`），支持实时 `tool_progress` 推送、`maxTurns` 熔断及中断/纠偏时自动补齐合成 `tool_result` 保持协议自洽。
+- **极简四件套工具与控制面（Phase 2）**
+  - 实现工作区安全路径守卫（`src/tools/path-guard.ts`）及 `read`、`write`、`edit`（唯一匹配校验）、`bash`（`detached: true` 进程组级联终止防孤儿进程、32KB 输出截断）。
+  - 抽离 `AgentControlQueue`（`src/core/queue.ts`）管理 `Steering` 与 `Follow-up` 指令队列。
+  - 修复 TTY 交互下 `readline` + `pnpm/tsx` 进程组对 `Ctrl+C` 的信号拦截问题，实现运行中单次 `Ctrl+C` 中断当前轮次而不退出 REPL。
+- **树状持久化与上下文压缩（Phase 3）**
+  - 实现 `JsonlSessionStore`（`src/session/jsonl-store.ts`）：Append-only 树状日志、Promise 串行写队列、半行崩溃容错、`leaf -> root` 回溯与无损 `checkout` 分支切换。
+  - 实现 `SessionCompactor`（`src/session/compactor.ts`）：Token 估算与摘要压缩，追加 `compaction` 节点而不删除历史记录。
+- **插件微内核与 Headless SSE 服务（Phase 4）**
+  - 实现 `ExtensionRegistry`（`src/extensions/registry.ts`）：支持 `before_llm_call`、`before_tool_call`、`after_tool_result` 强类型钩子、动态工具注册与插件异常隔离。
+  - 实现内置危险命令审批扩展 `createApprovalExtension`（`src/extensions/builtin/approval.ts`）。
+  - 升级终端 CLI（`src/surfaces/cli.ts`）支持会话自动恢复、危险命令交互审批及 `/tree`、`/checkout`、`/compact`、`/tools`、`/history` 命令。
+  - 实现零依赖 Headless HTTP/SSE 服务（`src/surfaces/server.ts`）及内置网页 SSE 调试台（`GET /`、`/health`、`/messages`、`/run`、`/steer`、`/abort`）。
+- **测试与文档**
+  - 编写 6 个 Vitest 测试文件（14 个用例）覆盖 SSE、Agent Loop、队列、四件套工具、树状会话/压缩与扩展审批。
+  - 整理设计文档与学习指南（`docs/nano-pi-design.md`、`docs/ts-agent-learning-guide.md`）。

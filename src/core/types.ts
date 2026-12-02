@@ -1,0 +1,28 @@
+import type { LLMStreamEvent } from "../ai/types.js";
+import type { ToolResult } from "./tool.js";
+
+export type AgentEvent =
+  | { type: "turn_start"; turnId: string }
+  | { type: "llm_event"; event: LLMStreamEvent }
+  | { type: "tool_start"; toolUseId: string; name: string; input: Record<string, unknown> }
+  | { type: "tool_progress"; toolUseId: string; chunk: string }
+  | {
+      type: "tool_end";
+      toolUseId: string;
+      name: string;
+      result: ToolResult;
+      durationMs: number;
+    }
+  | { type: "steered"; skippedToolIds: string[]; message: string }
+  | { type: "turn_end"; reason: "completed" | "aborted" | "max_turns" | "error" };
+
+export interface AgentRuntime {
+  /** 驱动一次完整的“推理 -> 工具执行 -> 再推理”循环 */
+  run(prompt: string, signal?: AbortSignal): AsyncGenerator<AgentEvent, void, void>;
+  /** 运行中插入纠偏指令：当前工具结束后跳过未执行的工具，直接进入下一轮 LLM 推理 */
+  steer(text: string): void;
+  /** 排队指令：等本轮任务彻底完成后自动发起下一轮 */
+  followUp(text: string): void;
+  /** 立即中断当前 LLM 请求或正在运行的子进程 */
+  abort(): void;
+}

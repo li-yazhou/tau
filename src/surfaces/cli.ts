@@ -4,6 +4,7 @@ import * as readline from "node:readline/promises";
 import { stdin as input, stdout as output } from "node:process";
 import { OpenAIProvider } from "../ai/adapters/openai.js";
 import { NanoPiAgent } from "../core/agent-loop.js";
+import { builtinTools } from "../tools/index.js";
 
 const DIM = "\x1b[2m";
 const CYAN = "\x1b[36m";
@@ -54,29 +55,35 @@ async function main(): Promise<void> {
   const agent = new NanoPiAgent({
     provider,
     model,
+    tools: builtinTools,
     systemPrompt:
-      "You are nano-pi, a concise and pragmatic coding assistant. Answer clearly and accurately.",
+      "You are nano-pi, a concise and pragmatic coding assistant. You have access to read, write, edit, and bash tools in the current workspace. Inspect files before editing, keep changes minimal, and report results accurately.",
   });
 
   const rl = readline.createInterface({ input, output });
   let isRunningTurn = false;
+  let abortRequested = false;
 
   const onSigInt = (): void => {
     if (isRunningTurn) {
-      output.write(`\n${YELLOW}[Aborting current turn...]${RESET}\n`);
-      agent.abort();
+      if (!abortRequested) {
+        abortRequested = true;
+        output.write(`\n${YELLOW}[Aborting current turn...]${RESET}\n`);
+        agent.abort();
+      }
     } else {
       output.write("\nBye!\n");
       rl.close();
       process.exit(0);
     }
   };
+  rl.on("SIGINT", onSigInt);
   process.on("SIGINT", onSigInt);
 
   output.write(
-    `${CYAN}nano-pi CLI${RESET} (model: ${model}${baseUrl ? `, baseUrl: ${baseUrl}` : ""})\n`
+    `${CYAN}nano-pi CLI${RESET} (model: ${model}${baseUrl ? `, baseUrl: ${baseUrl}` : ""}, tools: ${builtinTools.map((t) => t.name).join(", ")})\n`
   );
-  output.write(`${DIM}Type your prompt, /history to inspect turns, /exit to quit, Ctrl+C to abort.${RESET}\n\n`);
+  output.write(`${DIM}Type your prompt, /history to inspect turns, /tools to list tools, /exit to quit, Ctrl+C to abort.${RESET}\n\n`);
 
   try {
     while (true) {
@@ -98,10 +105,32 @@ async function main(): Promise<void> {
         output.write(`${DIM}Messages in memory: ${agent.getMessages().length}${RESET}\n`);
         continue;
       }
+      if (trimmed === "/tools") {
+        for (const tool of builtinTools) {
+          output.write(`${YELLOW}${tool.name}${RESET}: ${DIM}${tool.description}${RESET}\n`);
+        }
+        continue;
+      }
 
       isRunningTurn = true;
+      abortRequested = false;
       let printedThinkingHeader = false;
       let printedTextHeader = false;
+
+      // Keep TTY in raw mode during a turn so Ctrl+C (\x03) is captured in-process
+      // instead of sending OS SIGINT to parent pnpm/tsx wrappers and killing the REPL.
+      const onRawData = (chunk: Buffer | string): void => {
+        const str = typeof chunk === "string" ? chunk : chunk.toString("utf8");
+        if (str.includes("\x03")) {
+          onSigInt();
+        }
+      };
+      if (input.isTTY) {
+        rl.pause();
+        input.setRawMode(true);
+        input.resume();
+        input.on("data", onRawData);
+      }
 
       try {
         for await (const event of agent.run(trimmed)) {
@@ -161,10 +190,17 @@ async function main(): Promise<void> {
           }
         }
       } finally {
+        if (input.isTTY) {
+          input.off("data", onRawData);
+          input.setRawMode(false);
+          rl.resume();
+        }
         isRunningTurn = false;
+        abortRequested = false;
       }
     }
   } finally {
+    rl.off("SIGINT", onSigInt);
     process.off("SIGINT", onSigInt);
     rl.close();
   }

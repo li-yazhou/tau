@@ -17,9 +17,18 @@ export {
   zodToJsonSchema,
 } from "./core/tool.js";
 export type { AgentTool, ToolContext, ToolResult } from "./core/tool.js";
+export { AgentControlQueue } from "./core/queue.js";
 export { NanoPiAgent } from "./core/agent-loop.js";
 export type { AgentLoopConfig } from "./core/agent-loop.js";
 export type { AgentEvent, AgentRuntime } from "./core/types.js";
+export {
+  bashTool,
+  builtinTools,
+  editTool,
+  readTool,
+  resolveSafePath,
+  writeTool,
+} from "./tools/index.js";
 export type { SessionEntry } from "./session/types.js";
 export type { SessionStore } from "./session/store.js";
 export type {

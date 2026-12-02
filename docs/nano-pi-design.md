@@ -250,12 +250,12 @@ export type NanoPiExtension = (api: ExtensionAPI) => void | Promise<void>;
 - [x] 实现极简 `src/surfaces/cli.ts`，支持流式打印与 `Ctrl+C` 中断
 
 ### Phase 2：极简四件套工具 + Steering 控制面
-- [ ] 实现 `src/tools/read.ts`（按行号分页读取与超长截断）
-- [ ] 实现 `src/tools/write.ts`（创建/覆写文件与安全路径检查）
-- [ ] 实现 `src/tools/edit.ts`（唯一匹配校验的精准局部替换）
-- [ ] 实现 `src/tools/bash.ts`（`detached: true` 进程组清理、流式 `onProgress` 回调与输出字节截断）
-- [ ] 实现 `src/core/queue.ts`，在 `agent-loop.ts` 中接入 `steer()` 与 `followUp()`
-- [ ] 补齐 Steering/Abort 中途打断时的合成 `tool_result` 协议自洽逻辑并编写单元测试
+- [x] 实现 `src/tools/read.ts`（按行号分页读取与超长截断）
+- [x] 实现 `src/tools/write.ts`（创建/覆写文件与安全路径检查）
+- [x] 实现 `src/tools/edit.ts`（唯一匹配校验的精准局部替换）
+- [x] 实现 `src/tools/bash.ts`（`detached: true` 进程组清理、流式 `onProgress` 回调与输出字节截断）
+- [x] 实现 `src/core/queue.ts`，在 `agent-loop.ts` 中接入 `steer()` 与 `followUp()`
+- [x] 补齐 Steering/Abort 中途打断时的合成 `tool_result` 协议自洽逻辑并编写单元测试
 
 ### Phase 3：树状会话持久化与上下文压缩
 - [ ] 实现 `src/session/types.ts` 与 `src/session/store.ts` 接口

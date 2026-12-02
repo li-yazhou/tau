@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { LLMProvider } from "../ai/provider.js";
 import type { ContentBlock, Message } from "../ai/types.js";
+import { AgentControlQueue } from "./queue.js";
 import {
   executeToolSafely,
   toJSONSchemaToolDef,
@@ -32,8 +33,7 @@ export class NanoPiAgent implements AgentRuntime {
   private readonly cwd: string;
   private readonly maxTurns: number;
   private readonly messages: Message[];
-  private readonly steeringQueue: string[] = [];
-  private readonly followUpQueue: string[] = [];
+  private readonly controlQueue = new AgentControlQueue();
   private activeAbortController: AbortController | null = null;
 
   constructor(config: AgentLoopConfig) {
@@ -54,15 +54,11 @@ export class NanoPiAgent implements AgentRuntime {
   }
 
   steer(text: string): void {
-    if (text.trim()) {
-      this.steeringQueue.push(text);
-    }
+    this.controlQueue.enqueueSteer(text);
   }
 
   followUp(text: string): void {
-    if (text.trim()) {
-      this.followUpQueue.push(text);
-    }
+    this.controlQueue.enqueueFollowUp(text);
   }
 
   abort(): void {
@@ -140,7 +136,7 @@ export class NanoPiAgent implements AgentRuntime {
         );
 
         if (toolUses.length === 0) {
-          const nextFollowUp = this.followUpQueue.shift();
+          const nextFollowUp = this.controlQueue.dequeueFollowUp();
           if (nextFollowUp !== undefined) {
             this.messages.push({
               role: "user",
@@ -180,8 +176,9 @@ export class NanoPiAgent implements AgentRuntime {
             return;
           }
 
-          if (this.steeringQueue.length > 0) {
-            steeredMessage = this.steeringQueue.splice(0).join("\n");
+          const drainedSteer = this.controlQueue.drainSteer();
+          if (drainedSteer !== undefined) {
+            steeredMessage = drainedSteer;
             const skippedToolIds: string[] = [];
             for (let j = i; j < toolUses.length; j++) {
               const skipped = toolUses[j];

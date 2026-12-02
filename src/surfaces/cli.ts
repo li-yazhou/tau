@@ -25,13 +25,23 @@ function loadLocalEnv(): void {
 async function main(): Promise<void> {
   loadLocalEnv();
 
-  const apiKey = process.env["OPENAI_API_KEY"] ?? "";
-  const baseUrl = process.env["OPENAI_BASE_URL"] || undefined;
-  const model = process.env["NANO_PI_MODEL"] ?? "gpt-4o-mini";
+  const providerName = (process.env["NANO_PI_PROVIDER"] ?? "openai").trim().toLowerCase();
+  const isOllamaCloud = providerName === "ollama-cloud" || providerName === "ollama";
+
+  const apiKey = isOllamaCloud
+    ? (process.env["OLLAMA_API_KEY"] ?? process.env["OPENAI_API_KEY"] ?? "")
+    : (process.env["OPENAI_API_KEY"] ?? "");
+  const baseUrl =
+    process.env["OPENAI_BASE_URL"] ||
+    (isOllamaCloud ? "https://ollama.com/v1" : undefined);
+  const model =
+    process.env["NANO_PI_MODEL"] ??
+    (isOllamaCloud ? "deepseek-v4.1-flash:1017" : "gpt-4o-mini");
 
   if (!apiKey) {
+    const keyName = isOllamaCloud ? "OLLAMA_API_KEY" : "OPENAI_API_KEY";
     console.error(
-      `${RED}Missing OPENAI_API_KEY.${RESET} Copy .env.example to .env and set your API key.`
+      `${RED}Missing ${keyName}.${RESET} Set ${keyName} in .env before running pnpm dev.`
     );
     process.exit(1);
   }

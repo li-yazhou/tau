@@ -25,6 +25,7 @@ interface OpenAIChunk {
     delta?: {
       content?: string | null;
       reasoning_content?: string | null;
+      reasoning?: string | null;
       tool_calls?: Array<{
         index: number;
         id?: string;
@@ -148,9 +149,10 @@ export class OpenAIProvider implements LLMProvider {
           continue;
         }
 
-        if (delta.reasoning_content) {
-          thinkingAcc += delta.reasoning_content;
-          yield { type: "thinking_delta", delta: delta.reasoning_content };
+        const reasoningDelta = delta.reasoning_content ?? delta.reasoning;
+        if (reasoningDelta) {
+          thinkingAcc += reasoningDelta;
+          yield { type: "thinking_delta", delta: reasoningDelta };
         }
 
         if (delta.content) {

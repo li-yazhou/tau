@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import * as readline from "node:readline/promises";
 import { stdin as input, stdout as output } from "node:process";
@@ -9,6 +9,7 @@ import { ExtensionRegistry } from "../extensions/registry.js";
 import { SessionCompactor } from "../session/compactor.js";
 import { JsonlSessionStore } from "../session/jsonl-store.js";
 import { builtinTools } from "../tools/index.js";
+import { renderStartupBanner, supportsColor } from "./banner.js";
 
 const DIM = "\x1b[2m";
 const CYAN = "\x1b[36m";
@@ -26,6 +27,19 @@ function loadLocalEnv(): void {
       // Ignore malformed optional .env file
     }
   }
+}
+
+function getPackageVersion(): string {
+  try {
+    const raw = readFileSync(new URL("../../package.json", import.meta.url), "utf8");
+    const parsed = JSON.parse(raw) as { version?: unknown };
+    if (typeof parsed.version === "string" && parsed.version.trim()) {
+      return parsed.version.trim();
+    }
+  } catch {
+    // Fallback if package.json cannot be read
+  }
+  return "0.1.0";
 }
 
 async function main(): Promise<void> {
@@ -149,13 +163,15 @@ async function main(): Promise<void> {
   process.on("SIGINT", onSigInt);
 
   output.write(
-    `${CYAN}tau CLI (τ = 2π)${RESET} (model: ${model}${baseUrl ? `, baseUrl: ${baseUrl}` : ""}, tools: ${builtinTools.map((t) => t.name).join(", ")})\n`
-  );
-  output.write(
-    `${DIM}Session: ${sessionPath} (${agent.getMessages().length} messages loaded)${RESET}\n`
-  );
-  output.write(
-    `${DIM}Commands: /history, /tools, /tree, /checkout <id>, /compact, /exit | Ctrl+C to abort${RESET}\n\n`
+    renderStartupBanner({
+      version: getPackageVersion(),
+      model,
+      ...(baseUrl ? { baseUrl } : {}),
+      tools: builtinTools.map((t) => t.name),
+      sessionPath,
+      messageCount: agent.getMessages().length,
+      color: supportsColor(output.isTTY),
+    })
   );
 
   try {

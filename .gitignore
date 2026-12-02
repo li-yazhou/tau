@@ -1,0 +1,46 @@
+# Dependencies
+node_modules/
+
+# Build & TypeScript
+dist/
+build/
+out/
+*.tsbuildinfo
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# Logs & test coverage
+logs/
+*.log
+npm-debug.log*
+pnpm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+coverage/
+
+# Local runtime & session data
+.nano-pi/
+sessions/
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+*.db
+
+# Caches & temp
+.cache/
+.turbo/
+.bun/
+tmp/
+
+# OS & Editors
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json
+*.swp
+*.swo

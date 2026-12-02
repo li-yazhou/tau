@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { LLMProvider } from "../src/ai/provider.js";
 import type { Message } from "../src/ai/types.js";
-import { NanoPiAgent } from "../src/core/agent-loop.js";
+import { TauAgent } from "../src/core/agent-loop.js";
 import { SessionCompactor } from "../src/session/compactor.js";
 import { JsonlSessionStore } from "../src/session/jsonl-store.js";
 
@@ -25,7 +25,7 @@ describe("JsonlSessionStore & SessionCompactor", () => {
   let sessionFile: string;
 
   beforeEach(async () => {
-    workDir = await mkdtemp(join(tmpdir(), "nano-pi-session-"));
+    workDir = await mkdtemp(join(tmpdir(), "tau-session-"));
     sessionFile = join(workDir, "session.jsonl");
   });
 
@@ -111,7 +111,7 @@ describe("JsonlSessionStore & SessionCompactor", () => {
       maxEstimatedTokens: 1000,
     });
 
-    const agent = new NanoPiAgent({
+    const agent = new TauAgent({
       provider: mockProvider,
       model: "test",
       systemPrompt: "static system prompt",

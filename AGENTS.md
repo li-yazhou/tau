@@ -1,0 +1,65 @@
+# AGENTS.md — `tau` ($\tau = 2\pi$) 协作与工程规范
+
+> 本文件面向在本仓库协作的 AI Agent 与开发者，记录项目定位、当前进度、架构约束、环境约定与历史踩坑经验，便于任意新会话无缝接续。
+
+---
+
+## 1. 项目定位与当前进度
+
+- **项目名称**：`tau`（$\tau = 2\pi$，one full turn），由学习原型 `nano-pi` 演进而来，定位为**面向个人“学习沉淀 + 实战干活”的高度定制化 TypeScript Agent Harness**。
+- **已完成里程碑**：**V1（Phase 1 – Phase 4，Tag `v0.1.0`）** 已完整落地并通过单测与实机验证（OpenAI-compatible SSE 适配、核心 `TauAgent` 循环与队列控制面、四件套工具、JSONL 树状持久化与摘要压缩、插件钩子与危险命令审批、终端 CLI 与 Headless HTTP/SSE 调试台）。
+- **下一步路线**：严格按 [docs/tau-v2-roadmap.md](docs/tau-v2-roadmap.md) 的 **Phase 5 → Phase 9（B → C → D → E → F）** 顺序增量推进：
+  - Phase 5：动态插件热加载 + Skills 渐进式披露 + `AGENTS.md`/`TAU.md` 与 `.tau/memory.md`
+  - Phase 6：手写极简 `stdio` JSON-RPC 2.0 MCP 客户端与工具桥接
+  - Phase 7：`glob`/`grep` 只读检索 + 输出外部化落盘 + 指数退避重试与 Doom-Loop 熔断 + 只读并发批次与 `delegate_explore` 子 Agent
+  - Phase 8：轻量可插拔沙箱（`CommandExecutor`: Local / Docker / Seatbelt）+ 多会话控制面与 Web/SSE 异步审批挂起恢复
+  - Phase 9：TTFT/Token/Cache 可观测追踪 + JSONL 离线回放 + Trajectory Evals
+
+---
+
+## 2. 技术栈与验证命令
+
+- **运行时**：Node.js 24+（ESM）+ pnpm 11（`pnpm-workspace.yaml` 已配置 `allowBuilds.esbuild: true`）
+- **TypeScript 严格护栏**：`strict`、`noUncheckedIndexedAccess`、`verbatimModuleSyntax`、`module: NodeNext`（**所有相对路径导入必须显式带 `.js` 后缀**）。
+- **默认联调模型**：Ollama Cloud OpenAI-compatible 接口（`TAU_PROVIDER=ollama-cloud`、`TAU_MODEL=deepseek-v4.1-flash:1017`），API Key 保存在本地 `.env`（已被 `.gitignore` 忽略，**严禁提交任何密钥**）。
+- **校验命令**（沙箱环境下直接调用本地二进制，避免 pnpm store 路径差异触发重装提示）：
+  ```bash
+  ./node_modules/.bin/tsc --noEmit
+  ./node_modules/.bin/vitest run
+  ```
+- **实机启动**：
+  - 交互式 CLI：`pnpm dev`
+  - Headless HTTP/SSE 服务：`pnpm serve`（默认监听 `http://127.0.0.1:3030`）
+
+---
+
+## 3. 架构硬约束与 Non-Goals
+
+- **单向分层与零重型依赖**：严格遵守 [docs/architecture.md](docs/architecture.md) 中的依赖方向表——核心循环 `src/core/` 只依赖抽象接口，不耦合具体厂商、存储、沙箱或 UI；避免引入庞大第三方 Agent/SDK 框架，保持全仓库精炼可读。
+- **明确不做（Non-Goals）**：
+  1. 不做重型沙箱内核（Firecracker / 自研 seccomp / 容器编排集群），仅做轻量 `CommandExecutor` 包装。
+  2. 不做完整 LSP 客户端集成。
+  3. 不做向量数据库 / Embedding RAG。
+  4. 不引入复杂终端 TUI 渲染框架（如 React Ink / OpenTUI）。
+  5. 暂不做 Anthropic 专有适配器（用户无对应账号）。
+
+---
+
+## 4. 已验证的关键坑点（改动时切勿回归）
+
+1. **CLI 的 `Ctrl+C` 与 TTY Raw Mode**（`src/surfaces/cli.ts`）：
+   - 通过 `pnpm dev` 启动时存在 `pnpm -> tsx -> node` 进程树；若轮次执行期间退出 raw mode，按 `Ctrl+C` 会向整个前台进程组发系统 `SIGINT`，导致外层 `pnpm/tsx` 直接杀掉会话。
+   - 因此执行轮次期间必须保持 TTY `setRawMode(true)` 在进程内拦截 `\x03` 调用 `agent.abort()`；遇到危险命令交互审批时，必须通过 `suspendRawMode()` / `restoreRawMode()` 临时切回 `readline`。
+2. **中断 / Steering 时的 LLM 协议自洽**（`src/core/agent-loop.ts`）：
+   - 任何被 `abort()` 或 `steer()` 跳过的 `tool_use` 都必须补齐合成 `tool_result(isError: true)`，否则下一轮 LLM 请求会因 `tool_use`/`tool_result` 不配对报 400。
+3. **Ollama Cloud 思考链字段兼容**（`src/ai/adapters/openai.ts`）：
+   - 必须同时解析 `delta.reasoning_content` 与 `delta.reasoning`。
+4. **WebStorm Mermaid 渲染兼容**（`docs/*.md`）：
+   - 避免嵌套 `subgraph`、子图内 `direction` 指令与节点内联 `:::class` 简写；`sequenceDiagram` 中**禁止使用 `Loop` 作为 participant ID**（与保留关键字 `loop` 冲突）；配色统一使用浅底深字高对比柔和色系。
+
+---
+
+## 5. 开发与提交流程
+
+- **工作节奏**：每完成一个 Phase，先跑通 `tsc --noEmit` + `vitest run`，并同步勾选 [docs/tau-v2-roadmap.md](docs/tau-v2-roadmap.md) 对应清单项、在 [CHANGELOG.md](CHANGELOG.md) 的 `[Unreleased]` 区块记录摘要。
+- **Git 提交**：采用 Conventional Commits（如 `feat(phase5): ...`、`fix:`、`docs:`），除非用户明确要求，不要擅自 `git commit` 或 `git push`。

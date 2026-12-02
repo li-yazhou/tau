@@ -23,6 +23,7 @@ yarn-error.log*
 coverage/
 
 # Local runtime & session data
+.tau/
 .nano-pi/
 sessions/
 *.sqlite

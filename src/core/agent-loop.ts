@@ -33,7 +33,7 @@ export interface AgentLoopConfig {
  * - Supports optional tree-structured SessionStore, SessionCompactor, and ExtensionRegistry.
  * - Maintains LLM protocol invariants by synthesizing tool_result blocks on abort/steer.
  */
-export class NanoPiAgent implements AgentRuntime {
+export class TauAgent implements AgentRuntime {
   private readonly provider: LLMProvider;
   private readonly model: string;
   private readonly systemPrompt: string;

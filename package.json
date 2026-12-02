@@ -1,7 +1,7 @@
 {
-  "name": "nano-pi",
+  "name": "tau",
   "version": "0.1.0",
-  "description": "A minimal, strictly-typed TypeScript Agent Harness inspired by Pi.",
+  "description": "Tau (τ = 2π) — a minimal, extensible personal TypeScript Agent Harness for learning and shipping.",
   "type": "module",
   "engines": {
     "node": ">=22.0.0"

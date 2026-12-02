@@ -3,7 +3,7 @@ import type {
   ExtensionAPI,
   ExtensionEventMap,
   HookHandler,
-  NanoPiExtension,
+  TauExtension,
 } from "./types.js";
 
 type HandlerBuckets = {
@@ -49,7 +49,7 @@ export class ExtensionRegistry implements ExtensionAPI {
     return this.registeredTools;
   }
 
-  async use(extension: NanoPiExtension): Promise<void> {
+  async use(extension: TauExtension): Promise<void> {
     await extension(this);
   }
 

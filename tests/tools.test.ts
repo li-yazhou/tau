@@ -9,7 +9,7 @@ describe("builtin coding tools", () => {
   let workDir: string;
 
   beforeEach(async () => {
-    workDir = await mkdtemp(join(tmpdir(), "nano-pi-tools-"));
+    workDir = await mkdtemp(join(tmpdir(), "tau-tools-"));
   });
 
   afterEach(async () => {

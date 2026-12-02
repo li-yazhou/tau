@@ -3,12 +3,12 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { OpenAIProvider } from "../ai/adapters/openai.js";
-import { NanoPiAgent } from "../core/agent-loop.js";
+import { TauAgent } from "../core/agent-loop.js";
 import { JsonlSessionStore } from "../session/jsonl-store.js";
 import { builtinTools } from "../tools/index.js";
 
-export interface NanoPiServerOptions {
-  agent: NanoPiAgent;
+export interface TauServerOptions {
+  agent: TauAgent;
 }
 
 /**
@@ -20,7 +20,7 @@ export interface NanoPiServerOptions {
  * - POST /steer  { text: string }
  * - POST /abort
  */
-export function createNanoPiServer(options: NanoPiServerOptions): Server {
+export function createTauServer(options: TauServerOptions): Server {
   const { agent } = options;
 
   return createServer(async (req, res) => {
@@ -31,7 +31,7 @@ export function createNanoPiServer(options: NanoPiServerOptions): Server {
         const accept = req.headers.accept ?? "";
         if (accept.includes("application/json") && !accept.includes("text/html")) {
           sendJson(res, 200, {
-            name: "nano-pi headless server",
+            name: "tau headless server",
             endpoints: [
               "GET  /health",
               "GET  /messages",
@@ -133,7 +133,7 @@ const INDEX_HTML = `<!doctype html>
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>nano-pi Headless SSE Console</title>
+  <title>tau Headless SSE Console</title>
   <style>
     body { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; background: #0f172a; color: #e2e8f0; max-width: 860px; margin: 24px auto; padding: 0 16px; }
     h1 { font-size: 18px; color: #38bdf8; margin-bottom: 8px; }
@@ -147,7 +147,7 @@ const INDEX_HTML = `<!doctype html>
   </style>
 </head>
 <body>
-  <h1>nano-pi Headless SSE Console</h1>
+  <h1>tau Headless SSE Console (τ = 2π)</h1>
   <div class="meta">Endpoints: GET /health · GET /messages · POST /run (SSE) · POST /steer · POST /abort</div>
   <div class="row">
     <input id="prompt" placeholder="输入 prompt，例如：读取 package.json 并总结依赖" />
@@ -234,7 +234,13 @@ if (isDirectExecution) {
     }
   }
 
-  const providerName = (process.env["NANO_PI_PROVIDER"] ?? "openai").trim().toLowerCase();
+  const providerName = (
+    process.env["TAU_PROVIDER"] ??
+    process.env["NANO_PI_PROVIDER"] ??
+    "openai"
+  )
+    .trim()
+    .toLowerCase();
   const isOllamaCloud = providerName === "ollama-cloud" || providerName === "ollama";
   const apiKey = isOllamaCloud
     ? (process.env["OLLAMA_API_KEY"] ?? process.env["OPENAI_API_KEY"] ?? "")
@@ -242,26 +248,32 @@ if (isDirectExecution) {
   const baseUrl =
     process.env["OPENAI_BASE_URL"] || (isOllamaCloud ? "https://ollama.com/v1" : undefined);
   const model =
+    process.env["TAU_MODEL"] ??
     process.env["NANO_PI_MODEL"] ??
     (isOllamaCloud ? "deepseek-v4.1-flash:1017" : "gpt-4o-mini");
-  const port = Number(process.env["NANO_PI_PORT"] ?? "3030");
+  const port = Number(process.env["TAU_PORT"] ?? process.env["NANO_PI_PORT"] ?? "3030");
 
   const sessionStore = new JsonlSessionStore(
-    resolve(process.cwd(), process.env["NANO_PI_SESSION_FILE"] ?? ".nano-pi/server-session.jsonl")
+    resolve(
+      process.cwd(),
+      process.env["TAU_SESSION_FILE"] ??
+        process.env["NANO_PI_SESSION_FILE"] ??
+        ".tau/server-session.jsonl"
+    )
   );
   const provider = new OpenAIProvider({ apiKey, ...(baseUrl ? { baseUrl } : {}) });
-  const agent = new NanoPiAgent({
+  const agent = new TauAgent({
     provider,
     model,
     tools: builtinTools,
     sessionStore,
-    systemPrompt: "You are nano-pi headless server agent.",
+    systemPrompt: "You are tau headless server agent.",
   });
 
   void agent.loadSession().then(() => {
-    const server = createNanoPiServer({ agent });
+    const server = createTauServer({ agent });
     server.listen(port, "127.0.0.1", () => {
-      console.log(`nano-pi headless server listening on http://127.0.0.1:${port}`);
+      console.log(`tau headless server listening on http://127.0.0.1:${port}`);
     });
   });
 }

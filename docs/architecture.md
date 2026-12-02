@@ -1,4 +1,4 @@
-# Nano-Pi 整体架构图
+# Tau ($\tau = 2\pi$) 整体架构图
 
 > 实线蓝色节点表示 **V1（Phase 1–4 已实现）**，虚线琥珀色节点表示 **V2（Phase 5–9 规划扩展）**。
 > 整套架构遵循 **“单向分层 + 状态闭环 + 外置扩展”**：核心循环不绑定任何具体模型厂商、存储介质、沙箱环境或 UI 形态。
@@ -17,7 +17,7 @@ graph TB
     end
 
     subgraph L3["L3 · 核心编排引擎 (core)"]
-        LOOP["NanoPiAgent 主循环 · agent-loop.ts"]
+        LOOP["TauAgent 主循环 · agent-loop.ts"]
         QUEUE["Steering / Follow-up 队列 · queue.ts"]
         CONTRACT["Zod 工具契约 · tool.ts"]
         CONC["只读并发 + Doom-Loop 熔断 · Phase 7"]
@@ -101,7 +101,7 @@ sequenceDiagram
     autonumber
     participant User as 用户
     participant Surface as CLI 或 SSE Server
-    participant Agent as NanoPiAgent
+    participant Agent as TauAgent
     participant Ext as ExtensionRegistry
     participant AI as LLMProvider
     participant Tools as Tools 与沙箱
@@ -193,4 +193,4 @@ graph LR
 | `src/core/` | `ai`、`session`、`extensions` 的**抽象接口** | 具体厂商实现、具体 CLI/HTTP 入口 |
 | `src/surfaces/` | 装配所有具体实现（Composition Root） | — |
 
-相关文档：[V1 设计方案](./nano-pi-design.md) · [V2 扩展路线图](./nano-pi-v2-roadmap.md) · [TS Agent 学习指南](./ts-agent-learning-guide.md)
+相关文档：[V1 原始设计](./nano-pi-design.md) · [V2 扩展路线图](./tau-v2-roadmap.md) · [TS Agent 学习指南](./ts-agent-learning-guide.md)

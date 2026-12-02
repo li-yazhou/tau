@@ -1,4 +1,4 @@
-import type { NanoPiExtension } from "../types.js";
+import type { TauExtension } from "../types.js";
 
 export interface DangerousPattern {
   pattern: RegExp;
@@ -32,7 +32,7 @@ export function matchDangerousCommand(
  * Built-in safety extension: intercepts dangerous bash commands via before_tool_call
  * and asks for explicit approval before execution.
  */
-export function createApprovalExtension(options: ApprovalExtensionOptions): NanoPiExtension {
+export function createApprovalExtension(options: ApprovalExtensionOptions): TauExtension {
   const patterns = options.patterns ?? DEFAULT_DANGEROUS_BASH_PATTERNS;
 
   return (api) => {

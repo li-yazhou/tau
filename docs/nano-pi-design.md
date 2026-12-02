@@ -1,5 +1,7 @@
 # Nano-Pi TS Agent Harness 设计方案
 
+> 注：本文为项目 V1 阶段（Phase 1–4）的原始架构设计文档；项目现已正式定名为 **`tau`（$\tau = 2\pi$）**，代码核心类名已演进为 `TauAgent` / `TauExtension`，后续规划见 [tau-v2-roadmap.md](./tau-v2-roadmap.md)。
+>
 > 来源整理自对话《后端转全栈的 TS 与架构之道》（[公开分享链接](https://share.gemini.google/n16wP0SD56TY)），已将原方案中的 `mini-pi` 统一替换为 `nano-pi`。
 
 参考 Pi 的核心哲学——**“减法设计、单脊柱分层、树状持久化、强扩展面”**——本项目定位为 **nano-pi**（总代码量控制在 **1,000–1,500 行**严格模式的 TypeScript）。
@@ -273,4 +275,4 @@ export type NanoPiExtension = (api: ExtensionAPI) => void | Promise<void>;
 
 ## 后续扩展路线（V2）
 
-Phase 1–4 完成后，后续 **Phase 5 – Phase 9**（动态插件 + Skills、手写 stdio MCP 客户端、子 Agent 委派与只读并发、多会话与 Web/SSE 异步审批挂起、可观测性与 Trajectory Evals）的详细方案见：[nano-pi-v2-roadmap.md](./nano-pi-v2-roadmap.md)。
+Phase 1–4 完成后，后续 **Phase 5 – Phase 9**（动态插件 + Skills、手写 stdio MCP 客户端、子 Agent 委派与只读并发、多会话与 Web/SSE 异步审批挂起、可观测性与 Trajectory Evals）的详细方案见：[tau-v2-roadmap.md](./tau-v2-roadmap.md)。

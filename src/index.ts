@@ -18,7 +18,7 @@ export {
 } from "./core/tool.js";
 export type { AgentTool, ToolContext, ToolResult } from "./core/tool.js";
 export { AgentControlQueue } from "./core/queue.js";
-export { NanoPiAgent } from "./core/agent-loop.js";
+export { TauAgent } from "./core/agent-loop.js";
 export type { AgentLoopConfig } from "./core/agent-loop.js";
 export type { AgentEvent, AgentRuntime } from "./core/types.js";
 export {
@@ -46,7 +46,7 @@ export type {
   ExtensionAPI,
   ExtensionEventMap,
   HookHandler,
-  NanoPiExtension,
+  TauExtension,
 } from "./extensions/types.js";
-export { createNanoPiServer } from "./surfaces/server.js";
-export type { NanoPiServerOptions } from "./surfaces/server.js";
+export { createTauServer } from "./surfaces/server.js";
+export type { TauServerOptions } from "./surfaces/server.js";

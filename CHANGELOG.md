@@ -1,14 +1,21 @@
 # Changelog
 
-All notable changes to `nano-pi` will be documented in this file.
+All notable changes to `tau` (formerly `nano-pi`) will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+- **项目正式定名为 `tau`（$\tau = 2\pi$）**：寓意从 Pi（$\pi$，半圈）起步，进化为覆盖“学习沉淀 + 实战干活”完整一圈（one full turn）的个人定制化 Agent。
+  - 核心类型与入口更名：`NanoPiAgent` → `TauAgent`、`NanoPiExtension` → `TauExtension`、`createNanoPiServer` → `createTauServer`。
+  - 默认运行目录与环境变量切换为 `.tau/` 与 `TAU_*`（`TAU_PROVIDER`、`TAU_MODEL`、`TAU_SESSION_FILE`、`TAU_PORT`），同时保留对 `NANO_PI_*` 环境变量的向后兼容。
+
 ### Docs
-- 新增 V2 扩展路线图（[docs/nano-pi-v2-roadmap.md](docs/nano-pi-v2-roadmap.md)），规划 Phase 5–9（动态插件与 Skills、项目记忆、stdio MCP 客户端、只读检索与输出外部化、重试与死循环熔断、子 Agent 与并发批次、多会话控制面与 Web/SSE 异步审批、轻量可插拔沙箱、可观测性与 Trajectory Evals）及 Non-Goals 边界说明。
+- 新增 [AGENTS.md](AGENTS.md)，沉淀项目进度、架构约束、验证命令与历史踩坑经验，便于新会话无缝接续。
+- 在 [README.md](README.md) 中记录 `tau` 命名含义与设计理念。
+- 新增 V2 扩展路线图（[docs/tau-v2-roadmap.md](docs/tau-v2-roadmap.md)），规划 Phase 5–9（动态插件与 Skills、项目记忆、stdio MCP 客户端、只读检索与输出外部化、重试与死循环熔断、子 Agent 与并发批次、多会话控制面与 Web/SSE 异步审批、轻量可插拔沙箱、可观测性与 Trajectory Evals）及 Non-Goals 边界说明。
 - 新增整体架构图文档（[docs/architecture.md](docs/architecture.md)），包含六层全景模块拓扑图、单轮任务与异步审批时序图、树状会话 Compaction 示意图及单向依赖约束表。
 
 ## [0.1.0] - 2026-12-02

@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import * as readline from "node:readline/promises";
 import { stdin as input, stdout as output } from "node:process";
 import { OpenAIProvider } from "../ai/adapters/openai.js";
-import { NanoPiAgent } from "../core/agent-loop.js";
+import { TauAgent } from "../core/agent-loop.js";
 import { createApprovalExtension } from "../extensions/builtin/approval.js";
 import { ExtensionRegistry } from "../extensions/registry.js";
 import { SessionCompactor } from "../session/compactor.js";
@@ -31,7 +31,13 @@ function loadLocalEnv(): void {
 async function main(): Promise<void> {
   loadLocalEnv();
 
-  const providerName = (process.env["NANO_PI_PROVIDER"] ?? "openai").trim().toLowerCase();
+  const providerName = (
+    process.env["TAU_PROVIDER"] ??
+    process.env["NANO_PI_PROVIDER"] ??
+    "openai"
+  )
+    .trim()
+    .toLowerCase();
   const isOllamaCloud = providerName === "ollama-cloud" || providerName === "ollama";
 
   const apiKey = isOllamaCloud
@@ -41,6 +47,7 @@ async function main(): Promise<void> {
     process.env["OPENAI_BASE_URL"] ||
     (isOllamaCloud ? "https://ollama.com/v1" : undefined);
   const model =
+    process.env["TAU_MODEL"] ??
     process.env["NANO_PI_MODEL"] ??
     (isOllamaCloud ? "deepseek-v4.1-flash:1017" : "gpt-4o-mini");
 
@@ -54,7 +61,9 @@ async function main(): Promise<void> {
 
   const sessionPath = resolve(
     process.cwd(),
-    process.env["NANO_PI_SESSION_FILE"] ?? ".nano-pi/session.jsonl"
+    process.env["TAU_SESSION_FILE"] ??
+      process.env["NANO_PI_SESSION_FILE"] ??
+      ".tau/session.jsonl"
   );
   const sessionStore = new JsonlSessionStore(sessionPath);
 
@@ -110,7 +119,7 @@ async function main(): Promise<void> {
     })
   );
 
-  const agent = new NanoPiAgent({
+  const agent = new TauAgent({
     provider,
     model,
     tools: builtinTools,
@@ -118,7 +127,7 @@ async function main(): Promise<void> {
     compactor,
     extensions,
     systemPrompt:
-      "You are nano-pi, a concise and pragmatic coding assistant. You have access to read, write, edit, and bash tools in the current workspace. Inspect files before editing, keep changes minimal, and report results accurately.",
+      "You are tau, a concise and pragmatic personal coding & learning assistant. You have access to read, write, edit, and bash tools in the current workspace. Inspect files before editing, keep changes minimal, and report results accurately.",
   });
 
   await agent.loadSession();
@@ -140,7 +149,7 @@ async function main(): Promise<void> {
   process.on("SIGINT", onSigInt);
 
   output.write(
-    `${CYAN}nano-pi CLI${RESET} (model: ${model}${baseUrl ? `, baseUrl: ${baseUrl}` : ""}, tools: ${builtinTools.map((t) => t.name).join(", ")})\n`
+    `${CYAN}tau CLI (τ = 2π)${RESET} (model: ${model}${baseUrl ? `, baseUrl: ${baseUrl}` : ""}, tools: ${builtinTools.map((t) => t.name).join(", ")})\n`
   );
   output.write(
     `${DIM}Session: ${sessionPath} (${agent.getMessages().length} messages loaded)${RESET}\n`

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import type { LLMProvider, LLMStreamParams } from "../src/ai/provider.js";
 import type { ContentBlock, LLMStreamEvent, Message } from "../src/ai/types.js";
-import { NanoPiAgent } from "../src/core/agent-loop.js";
+import { TauAgent } from "../src/core/agent-loop.js";
 import { defineTool, zodToJsonSchema } from "../src/core/tool.js";
 import type { AgentEvent } from "../src/core/types.js";
 
@@ -59,7 +59,7 @@ describe("zodToJsonSchema", () => {
   });
 });
 
-describe("NanoPiAgent", () => {
+describe("TauAgent", () => {
   it("executes multi-turn tool calling with live progress and validation", async () => {
     const echoTool = defineTool({
       name: "echo",
@@ -93,7 +93,7 @@ describe("NanoPiAgent", () => {
       },
     ]);
 
-    const agent = new NanoPiAgent({
+    const agent = new TauAgent({
       provider,
       model: "test-model",
       systemPrompt: "sys",
@@ -114,7 +114,7 @@ describe("NanoPiAgent", () => {
   });
 
   it("synthesizes tool_result blocks when steered mid-tool-batch", async () => {
-    let agentRef: NanoPiAgent | null = null;
+    let agentRef: TauAgent | null = null;
     const slowTool = defineTool({
       name: "work",
       description: "Does work",
@@ -149,7 +149,7 @@ describe("NanoPiAgent", () => {
       },
     ]);
 
-    const agent = new NanoPiAgent({
+    const agent = new TauAgent({
       provider,
       model: "test-model",
       systemPrompt: "sys",

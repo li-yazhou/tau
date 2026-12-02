@@ -1,6 +1,8 @@
-# Nano-Pi V2 扩展方案（Phase 5 – Phase 9）
+# Tau V2 扩展方案（Phase 5 – Phase 9）
 
-> 承接 [nano-pi-design.md](./nano-pi-design.md)（Phase 1–4 核心闭环），围绕 [ts-agent-learning-guide.md](./ts-agent-learning-guide.md) 的 6 层 TS Agent 知识体系，按 **B → C → D → E → F** 顺序规划 5 个增量阶段，并融合高性价比实战能力（项目记忆、只读代码检索与输出外部化、重试与死循环熔断、轻量可插拔沙箱）。
+> 项目已由学习原型 `nano-pi` 正式定名为 **`tau`（$\tau = 2\pi$，one full turn，寓意从 Pi 起步、面向个人“学习 + 干活”完整闭环的定制化 Agent）**。
+>
+> 本文承接 [nano-pi-design.md](./nano-pi-design.md)（V1 Phase 1–4 核心闭环），围绕 [ts-agent-learning-guide.md](./ts-agent-learning-guide.md) 的 6 层 TS Agent 知识体系，按 **B → C → D → E → F** 顺序规划 5 个增量阶段，并融合高性价比实战能力（项目记忆、只读代码检索与输出外部化、重试与死循环熔断、轻量可插拔沙箱）。
 >
 > 原则延续：**零重型框架依赖、单向分层、强类型契约、每阶段均带单元测试与实机验证路径**。
 
@@ -21,18 +23,18 @@
 ## Phase 5 (B)：动态插件加载 + Skills 渐进式披露 + 项目记忆
 
 ### 目标
-不修改核心代码，通过本地目录约定动态加载外部 TS/JS 插件，按 **Skills（渐进式披露）** 规范按需加载领域 SOP，并引入现代 Coding Agent 标配的 **项目级指令自动发现（`AGENTS.md` / `NANO_PI.md`）+ 轻量跨会话记忆（`.nano-pi/memory.md`）**。
+不修改核心代码，通过本地目录约定动态加载外部 TS/JS 插件，按 **Skills（渐进式披露）** 规范按需加载领域 SOP，并引入现代 Coding Agent 标配的 **项目级指令自动发现（`AGENTS.md` / `TAU.md`）+ 轻量跨会话记忆（`.tau/memory.md`）**。
 
 ### 新增模块
 ```plaintext
 src/
 ├── extensions/
-│   └── loader.ts            # 扫描 .nano-pi/extensions/*.{ts,js,mjs} 动态 import() 加载与可逆卸载
+│   └── loader.ts            # 扫描 .tau/extensions/*.{ts,js,mjs} 动态 import() 加载与可逆卸载
 ├── skills/
 │   ├── types.ts             # SkillMetadata / LoadedSkill
-│   └── loader.ts            # 扫描 .nano-pi/skills/*/SKILL.md，解析 frontmatter 并构建稳定索引
+│   └── loader.ts            # 扫描 .tau/skills/*/SKILL.md，解析 frontmatter 并构建稳定索引
 ├── session/
-│   └── memory.ts            # 向上发现 AGENTS.md / NANO_PI.md + 读写 .nano-pi/memory.md
+│   └── memory.ts            # 向上发现 AGENTS.md / TAU.md + 读写 .tau/memory.md
 └── tools/
     └── skill.ts             # load_skill 工具：按名称按需读取 SKILL.md 完整正文
 ```
@@ -56,9 +58,9 @@ export interface LoadedExtensionHandle {
 
 // src/session/memory.ts
 export interface ProjectContextBundle {
-  /** 从 cwd 向上查找到的 AGENTS.md / NANO_PI.md 合并文本（静态前缀，利于 Prompt Cache） */
+  /** 从 cwd 向上查找到的 AGENTS.md / TAU.md 合并文本（静态前缀，利于 Prompt Cache） */
   readonly projectInstructions: string;
-  /** .nano-pi/memory.md 中的跨会话偏好与持久记忆 */
+  /** .tau/memory.md 中的跨会话偏好与持久记忆 */
   readonly memoryNotes: string;
 }
 ```
@@ -71,8 +73,8 @@ export interface ProjectContextBundle {
 ### 实现清单
 - [ ] 实现 `src/skills/types.ts` 与 `src/skills/loader.ts`（轻量 YAML frontmatter 解析 + 字典序 Prompt 索引生成）
 - [ ] 实现 `src/tools/skill.ts`（`load_skill` 按需展开 SOP 正文）
-- [ ] 实现 `src/session/memory.ts`（自动发现 `AGENTS.md` / `NANO_PI.md` + 读写 `.nano-pi/memory.md`）
-- [ ] 实现 `src/extensions/loader.ts`（动态扫描加载 `.nano-pi/extensions/` 并支持 `unload` / reload）
+- [ ] 实现 `src/session/memory.ts`（自动发现 `AGENTS.md` / `TAU.md` + 读写 `.tau/memory.md`）
+- [ ] 实现 `src/extensions/loader.ts`（动态扫描加载 `.tau/extensions/` 并支持 `unload` / reload）
 - [ ] 在 CLI 中接入动态插件目录、Skills 与项目记忆，新增 `/skills`、`/extensions`、`/reload`、`/remember <note>` 命令
 - [ ] 编写单元测试 `tests/skills-memory-loader.test.ts`
 
@@ -114,12 +116,12 @@ export interface MCPToolDef {
 - **JSON Schema 原始透传**：MCP Server 下发的工具已自带标准 `inputSchema`，需在 `AgentTool` 上扩展可选 `rawInputSchema?: Record<string, unknown>`，让 `toJSONSchemaToolDef()` 优先透传，避免转回 Zod 时丢失字段描述。
 - **防 Promise 永久悬挂**：维护 `pending: Map<number, { resolve, reject, timer }>`，一旦子进程意外 `exit` 或超时，立即批量 reject 所有在途请求。
 - **命名空间防冲突**：桥接工具默认命名为 `mcp__<server>__<tool>`，并在 CLI/Server 退出钩子中统一 `close()` 所有 MCP 子进程。
-- **配置约定**：支持从 `.nano-pi/mcp.json`（兼容 `{ mcpServers: { ... } }` 格式）自动挂载本地 MCP Server。
+- **配置约定**：支持从 `.tau/mcp.json`（兼容 `{ mcpServers: { ... } }` 格式）自动挂载本地 MCP Server。
 
 ### 实现清单
 - [ ] 在 `src/core/tool.ts` 增加可选 `rawInputSchema` 透传支持
 - [ ] 实现 `src/mcp/types.ts` 与 `src/mcp/stdio-client.ts`（JSON-RPC 2.0 行分帧、`initialize` 握手、`tools/list`、`tools/call`、超时与进程关闭）
-- [ ] 实现 `src/mcp/bridge.ts`（读取 `.nano-pi/mcp.json` 并通过 `ExtensionAPI.registerTool` 注入工具）
+- [ ] 实现 `src/mcp/bridge.ts`（读取 `.tau/mcp.json` 并通过 `ExtensionAPI.registerTool` 注入工具）
 - [ ] 在 CLI 与 Server 中接入 MCP 生命周期管理（启动挂载 + 退出优雅关闭）
 - [ ] 编写单元测试 `tests/mcp.test.ts`（用极简 Mock Node stdio MCP Server 端到端测试握手、发现、调用、超时与异常退出）
 
@@ -130,7 +132,7 @@ export interface MCPToolDef {
 ### 目标
 同时补齐“检索效率、上下文防爆、循环韧性与多 Agent 编排”四大核心生产能力：
 1. 新增纯只读 `glob` / `grep` 检索工具，告别用 `bash` 找代码；
-2. 工具超长输出（> 32KB）不再粗暴丢弃，而是外部化落盘至 `.nano-pi/outputs/<id>.txt` 并返回预览 + 路径供按需 `read`；
+2. 工具超长输出（> 32KB）不再粗暴丢弃，而是外部化落盘至 `.tau/outputs/<id>.txt` 并返回预览 + 路径供按需 `read`；
 3. 为模型请求补齐 **429/5xx 指数退避重试**，为 Agent Loop 补齐 **Doom-Loop 重复失败熔断检测**；
 4. 引入 **只读工具并发批次调度** 与 **隔离上下文子 Agent 委派（`delegate_explore`）**。
 
@@ -144,10 +146,10 @@ src/
 │   ├── doom-loop.ts         # 连续 N 次相同 tool+args 失败/空转检测与纠偏提示
 │   └── agent-loop.ts        # 接入只读并发批次（写屏障保序）+ Doom-Loop 熔断
 └── tools/
-    ├── output-store.ts      # 超长工具输出外部化落盘 .nano-pi/outputs/<id>.txt
+    ├── output-store.ts      # 超长工具输出外部化落盘 .tau/outputs/<id>.txt
     ├── glob.ts              # 工作区文件通配符检索（readOnly: true，自动忽略 .git/node_modules）
     ├── grep.ts              # 代码正则/关键字检索（readOnly: true，优先调用 rg，无 rg 时回退纯 Node）
-    └── subagent.ts          # delegate_explore 工具：派生隔离上下文的只读子 NanoPiAgent
+    └── subagent.ts          # delegate_explore 工具：派生隔离上下文的只读子 TauAgent
 ```
 
 ### 核心接口设计
@@ -171,8 +173,8 @@ export interface SubagentToolOptions {
 
 ### 关键工程细节
 - **写屏障与结果保序**：单轮返回 `[grep A, read B, edit C, read D]` 时，拆分为 `[grep A, read B]`（`Promise.all` 并发）→ `[edit C]`（串行）→ `[read D]`，所有 `tool_result` 严格按原 `tool_use` 顺序组装。
-- **全链路级联取消**：`RetryingProvider` 的退避等待 timer 与 `delegate_explore` 的子 `NanoPiAgent` 均严格监听并透传 `AbortSignal`，按 `Ctrl+C` 或 Web Abort 毫秒级中止。
-- **超长输出外部化**：`read` / `grep` / `bash` 输出超过阈值时写入 `.nano-pi/outputs/<ts>-<id>.txt`，向模型返回头部/尾部预览及相对路径，模型需要时可直接 `read` 任意行段。
+- **全链路级联取消**：`RetryingProvider` 的退避等待 timer 与 `delegate_explore` 的子 `TauAgent` 均严格监听并透传 `AbortSignal`，按 `Ctrl+C` 或 Web Abort 毫秒级中止。
+- **超长输出外部化**：`read` / `grep` / `bash` 输出超过阈值时写入 `.tau/outputs/<ts>-<id>.txt`，向模型返回头部/尾部预览及相对路径，模型需要时可直接 `read` 任意行段。
 - **Doom-Loop 熔断**：记录最近工具调用指纹 `(toolName, canonicalArgs, isError)`；连续 3 次相同失败调用时注入系统纠偏提示，若仍继续重复则终止循环避免空烧 Token。
 
 ### 实现清单
@@ -198,7 +200,7 @@ src/
 │   └── executor.ts          # CommandExecutor 接口 + LocalExecutor / DockerExecutor / SeatbeltExecutor
 └── surfaces/
     ├── approval-coordinator.ts  # 管理 pendingApprovals Deferred 映射、超时自动拒绝与 Abort 清理
-    ├── session-manager.ts       # 按 sessionId 管理独立的 NanoPiAgent + JSONL 存储实例
+    ├── session-manager.ts       # 按 sessionId 管理独立的 TauAgent + JSONL 存储实例
     └── server.ts                # 升级多会话 REST + SSE 控制面与交互式 Web 控制台
 ```
 
@@ -244,7 +246,7 @@ export interface CommandExecutor {
 - `POST /sessions/:id/steer` (`{ text }`) / `POST /sessions/:id/abort` — 中途纠偏与中断
 
 ### 关键工程细节
-- **轻量可插拔沙箱（通过环境变量 `NANO_PI_SANDBOX=none|docker|seatbelt` 切换）**：
+- **轻量可插拔沙箱（通过环境变量 `TAU_SANDBOX=none|docker|seatbelt` 切换）**：
   - `LocalExecutor`：复用现有 `detached: true` + 进程组级联清理；
   - `DockerExecutor`：通过 `docker run --rm --network=none --memory=512m -v <cwd>:/workspace -w /workspace <image> bash -c <cmd>` 隔离文件系统与网络，超时或 Abort 清理容器；
   - `SeatbeltExecutor`（macOS）：调用系统自带 `sandbox-exec` 限制仅允许读写当前 `cwd` 与 `/tmp`、默认禁外网。
@@ -254,7 +256,7 @@ export interface CommandExecutor {
 ### 实现清单
 - [ ] 实现 `src/tools/executor.ts`（`CommandExecutor` + `LocalExecutor` / `DockerExecutor` / `SeatbeltExecutor`）并重构 `src/tools/bash.ts` 使用该接口
 - [ ] 在 `src/core/types.ts` 扩展审批事件，实现 `src/surfaces/approval-coordinator.ts`
-- [ ] 实现 `src/surfaces/session-manager.ts`（多会话隔离与 `.nano-pi/sessions/<id>.jsonl` 持久化）
+- [ ] 实现 `src/surfaces/session-manager.ts`（多会话隔离与 `.tau/sessions/<id>.jsonl` 持久化）
 - [ ] 升级 `src/surfaces/server.ts` 暴露多会话 + 分支 + 审批 API 及新版 Web 调试台
 - [ ] 编写测试 `tests/sandbox-server.test.ts`（覆盖 Executor 命令构建与隔离、多会话隔离、SSE 审批挂起 → `/approve` 恢复执行的完整闭环）
 
@@ -269,7 +271,7 @@ export interface CommandExecutor {
 ```plaintext
 src/observability/
 ├── types.ts                 # TurnMetrics / ToolMetrics / SessionStats
-├── tracer.ts                # 采集 TTFT、耗时、Token、Cache 命中率并落盘 .nano-pi/traces.jsonl
+├── tracer.ts                # 采集 TTFT、耗时、Token、Cache 命中率并落盘 .tau/traces.jsonl
 └── replay.ts                # 基于 JSONL 会话日志的时间线还原与离线确定性回放
 evals/
 ├── types.ts                 # EvalCase / TrajectoryAssertion / EvalReport
@@ -295,7 +297,7 @@ evals/
 
 ## Non-Goals（明确不做的边界说明）
 
-为了保持 `nano-pi` 的代码精炼度（整体控制在 ~3,000 行以内、可通读可掌控），避免陷入与 Agent 编排核心无关的重型工程泥潭，以下能力**明确不纳入本仓库**：
+为了保持 `tau` 的代码精炼度（整体控制在 ~3,000 行以内、可通读可掌控），避免陷入与 Agent 编排核心无关的重型工程泥潭，以下能力**明确不纳入本仓库**：
 
 1. **重型沙箱基础设施**：不自研 Firecracker MicroVM、Rust/C 级 seccomp/Landlock 封装或云端容器编排集群；仅通过 Phase 8 的 `CommandExecutor` 接口提供轻量 Docker / macOS Seatbelt 包装以验证沙箱解耦范式。
 2. **完整 LSP 客户端集成**：LSP 协议状态同步（文档增量版本、诊断推送、工作区索引）样板代码极重；代码定位优先通过轻量 `glob` + `grep` + `read` + Subagent 解决（LSP 留作阅读 OpenCode 源码时的专题）。

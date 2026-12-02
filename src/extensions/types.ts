@@ -26,4 +26,4 @@ export interface ExtensionAPI {
   registerTool(tool: AgentTool): void;
 }
 
-export type NanoPiExtension = (api: ExtensionAPI) => void | Promise<void>;
+export type TauExtension = (api: ExtensionAPI) => void | Promise<void>;

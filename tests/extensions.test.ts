@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import type { LLMProvider } from "../src/ai/provider.js";
 import type { Message } from "../src/ai/types.js";
-import { NanoPiAgent } from "../src/core/agent-loop.js";
+import { TauAgent } from "../src/core/agent-loop.js";
 import { defineTool } from "../src/core/tool.js";
 import { createApprovalExtension } from "../src/extensions/builtin/approval.js";
 import { ExtensionRegistry } from "../src/extensions/registry.js";
@@ -75,7 +75,7 @@ describe("ExtensionRegistry & ApprovalExtension", () => {
       },
     };
 
-    const agent = new NanoPiAgent({
+    const agent = new TauAgent({
       provider,
       model: "test",
       systemPrompt: "base",
@@ -137,7 +137,7 @@ describe("ExtensionRegistry & ApprovalExtension", () => {
       },
     };
 
-    const agent = new NanoPiAgent({
+    const agent = new TauAgent({
       provider,
       model: "test",
       systemPrompt: "sys",

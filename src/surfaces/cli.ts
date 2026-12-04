@@ -5,7 +5,7 @@ import { stdin as input, stdout as output } from "node:process";
 import { OpenAIProvider } from "../ai/adapters/openai.js";
 import { TauAgent } from "../core/agent-loop.js";
 import { ExtensionRegistry } from "../extensions/registry.js";
-import type { ApprovalRequest } from "../security/types.js";
+import type { ApprovalOutcome, ApprovalRequest } from "../security/types.js";
 import { SessionCompactor } from "../session/compactor.js";
 import { JsonlSessionStore } from "../session/jsonl-store.js";
 import {
@@ -130,7 +130,7 @@ async function main(): Promise<void> {
   });
   const cliTools = [readTool, writeTool, editTool, createBashTool({ executor })];
 
-  const requestCliApproval = async (req: ApprovalRequest): Promise<boolean> => {
+  const requestCliApproval = async (req: ApprovalRequest): Promise<ApprovalOutcome> => {
     suspendRawMode();
     try {
       const tag = req.riskLevel === "write" ? "WRITE APPROVAL" : "EXEC APPROVAL";
@@ -138,13 +138,27 @@ async function main(): Promise<void> {
         .split("\n")
         .map((detailLine) => `    ${detailLine}`)
         .join("\n");
+      const promptLine = req.grantKey
+        ? `  Allow? [y] once / [s] session (${CYAN}${req.grantKey}${RESET}) / [N] deny: `
+        : `  Allow this action once? [y/N] `;
       const answer = await rl.question(
         `\n${RED}[${tag}]${RESET} ${YELLOW}${req.summary}${RESET}\n` +
           `  Reason: ${DIM}${req.reason}${RESET}\n` +
           `${DIM}${indentedDetails}${RESET}\n` +
-          `  Allow this action? [y/N] `
+          promptLine
       );
-      return answer.trim().toLowerCase() === "y" || answer.trim().toLowerCase() === "yes";
+      const normalized = answer.trim().toLowerCase();
+      if (normalized === "y" || normalized === "yes") {
+        return "allow_once";
+      }
+      if (
+        req.grantKey &&
+        (normalized === "s" || normalized === "session" || normalized === "a" || normalized === "always")
+      ) {
+        output.write(`${GREEN}[Granted for session: ${req.grantKey}]${RESET}\n`);
+        return "allow_session";
+      }
+      return "deny";
     } finally {
       restoreRawMode();
     }
@@ -221,6 +235,25 @@ async function main(): Promise<void> {
         for (const tool of cliTools) {
           output.write(`${YELLOW}${tool.name}${RESET}: ${DIM}${tool.description}${RESET}\n`);
         }
+        continue;
+      }
+      if (trimmed === "/grants") {
+        const activeGrants = agent.getSessionGrants().list();
+        if (activeGrants.length === 0) {
+          output.write(`${DIM}(no active session grants; L3 red lines remain permanently forbidden)${RESET}\n`);
+        } else {
+          output.write(`${GREEN}Active session grants (${activeGrants.length}):${RESET}\n`);
+          for (const key of activeGrants) {
+            output.write(`  - ${CYAN}${key}${RESET}\n`);
+          }
+          output.write(`${DIM}Use "/grants clear" to revoke all. L3 red lines are never grantable.${RESET}\n`);
+        }
+        continue;
+      }
+      if (trimmed === "/grants clear") {
+        const count = agent.getSessionGrants().size;
+        agent.getSessionGrants().clear();
+        output.write(`${GREEN}Cleared ${count} session grant(s).${RESET}\n`);
         continue;
       }
       if (trimmed === "/tree") {

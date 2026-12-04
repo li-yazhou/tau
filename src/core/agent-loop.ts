@@ -2,11 +2,14 @@ import { randomUUID } from "node:crypto";
 import type { LLMProvider } from "../ai/provider.js";
 import type { ContentBlock, Message } from "../ai/types.js";
 import type { ExtensionRegistry } from "../extensions/registry.js";
+import { SessionGrantStore } from "../security/grants.js";
 import { DefaultSecurityPolicy } from "../security/policy.js";
-import type {
-  ApprovalHandler,
-  SecurityGuardConfig,
-  SecurityPolicy,
+import {
+  normalizeApprovalOutcome,
+  type ApprovalHandler,
+  type SecurityGuardConfig,
+  type SecurityPolicy,
+  type SessionGrantReaderWriter,
 } from "../security/types.js";
 import type { SessionCompactor } from "../session/compactor.js";
 import type { SessionStore } from "../session/store.js";
@@ -55,6 +58,7 @@ export class TauAgent implements AgentRuntime {
   private readonly extensions?: ExtensionRegistry;
   private readonly securityPolicy: SecurityPolicy;
   private readonly approvalHandler?: ApprovalHandler;
+  private readonly sessionGrants: SessionGrantReaderWriter;
   private leafId: string | null = null;
   private activeAbortController: AbortController | null = null;
 
@@ -76,9 +80,14 @@ export class TauAgent implements AgentRuntime {
       this.extensions = config.extensions;
     }
     this.securityPolicy = config.security?.policy ?? new DefaultSecurityPolicy();
+    this.sessionGrants = config.security?.grants ?? new SessionGrantStore();
     if (config.security?.onApproval) {
       this.approvalHandler = config.security.onApproval;
     }
+  }
+
+  getSessionGrants(): SessionGrantReaderWriter {
+    return this.sessionGrants;
   }
 
   getMessages(): readonly Message[] {
@@ -377,15 +386,21 @@ export class TauAgent implements AgentRuntime {
             let denialMessage = "";
 
             if (policyDecision.action === "ask") {
-              if (!this.approvalHandler) {
+              const grantKey = policyDecision.request.grantKey;
+              if (grantKey && this.sessionGrants.has(grantKey)) {
+                approved = true;
+              } else if (!this.approvalHandler) {
                 approved = false;
                 denialMessage = `[SECURITY BLOCKED] ${policyDecision.request.reason} (Fail-Closed: no approval handler configured).`;
               } else {
                 try {
-                  const decision = await this.approvalHandler(policyDecision.request, signal);
-                  if (!decision || signal.aborted) {
+                  const rawDecision = await this.approvalHandler(policyDecision.request, signal);
+                  const outcome = normalizeApprovalOutcome(rawDecision);
+                  if (signal.aborted || outcome === "deny") {
                     approved = false;
                     denialMessage = `[APPROVAL DENIED] ${policyDecision.request.summary}: user denied approval.`;
+                  } else if (outcome === "allow_session" && grantKey) {
+                    this.sessionGrants.grant(grantKey);
                   }
                 } catch (err) {
                   approved = false;

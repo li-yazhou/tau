@@ -103,7 +103,79 @@ export const FORBIDDEN_BASH_RULES: readonly ForbiddenCommandRule[] = [
   },
 ];
 
-const SHELL_METACHARS = /[\n\r;&|><`$()]|\$\{/;
+/**
+ * Quote-aware check for shell control/expansion syntax that disqualifies
+ * L0 read-only execution or reusable session-prefix granting.
+ * - Newlines are always rejected.
+ * - Single-quoted strings are fully literal in bash.
+ * - Double-quoted strings still expand backticks, `$(...)`, and `${...}`, so those are rejected.
+ * - Unquoted `;`, `&`, `>`, `<`, `(`, `)`, backticks, and `$(` / `${` are always rejected.
+ * - Unquoted `|` is rejected unless `allowSinglePipe` is true (and `||` is always rejected).
+ */
+function hasUnsafeShellControl(command: string, allowSinglePipe: boolean): boolean {
+  if (/[\n\r]/.test(command)) {
+    return true;
+  }
+
+  let quote: "'" | '"' | null = null;
+  for (let i = 0; i < command.length; i++) {
+    const ch = command[i];
+    const next = command[i + 1];
+    if (ch === undefined) continue;
+
+    if (quote === "'") {
+      if (ch === "'") {
+        quote = null;
+      }
+      continue;
+    }
+
+    if (quote === '"') {
+      if (ch === "\\") {
+        i++;
+        continue;
+      }
+      if (ch === '"') {
+        quote = null;
+        continue;
+      }
+      if (ch === "`" || (ch === "$" && (next === "(" || next === "{"))) {
+        return true;
+      }
+      continue;
+    }
+
+    if (ch === "\\") {
+      i++;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      continue;
+    }
+    if (
+      ch === ";" ||
+      ch === "&" ||
+      ch === ">" ||
+      ch === "<" ||
+      ch === "`" ||
+      ch === "(" ||
+      ch === ")"
+    ) {
+      return true;
+    }
+    if (ch === "$" && (next === "(" || next === "{")) {
+      return true;
+    }
+    if (ch === "|") {
+      if (!allowSinglePipe || next === "|") {
+        return true;
+      }
+    }
+  }
+
+  return quote !== null;
+}
 
 const SAFE_NO_ARG_PATH_COMMANDS = new Set([
   "pwd",
@@ -111,6 +183,7 @@ const SAFE_NO_ARG_PATH_COMMANDS = new Set([
   "uname",
   "date",
   "which",
+  "sw_vers",
   "echo",
   "printf",
 ]);
@@ -125,6 +198,9 @@ const SAFE_WORKSPACE_READ_COMMANDS = new Set([
   "file",
   "rg",
   "grep",
+  "uniq",
+  "cut",
+  "tr",
 ]);
 
 const SAFE_GIT_READ_SUBCOMMANDS = new Set([
@@ -148,7 +224,43 @@ const SAFE_GIT_BRANCH_READ_FLAGS = new Set([
   "-vv",
 ]);
 
-const SAFE_VERSION_BINARIES = new Set(["node", "pnpm", "npm", "tsc"]);
+const SAFE_VERSION_BINARIES = new Set(["node", "pnpm", "npm"]);
+
+const FORBIDDEN_FIND_FLAGS = new Set([
+  "-delete",
+  "-exec",
+  "-execdir",
+  "-ok",
+  "-okdir",
+  "-fprint",
+  "-fprint0",
+  "-fprintf",
+  "-fls",
+]);
+
+const FORBIDDEN_TSC_EMIT_FLAGS = new Set([
+  "--outDir",
+  "--outFile",
+  "--declarationDir",
+  "--tsBuildInfoFile",
+  "--emitDeclarationOnly",
+  "--incremental",
+  "--build",
+  "-b",
+  "--watch",
+  "-w",
+]);
+
+const SUBCOMMAND_RUNNERS = new Set([
+  "pnpm",
+  "npm",
+  "npx",
+  "yarn",
+  "git",
+  "cargo",
+  "go",
+  "docker",
+]);
 
 export function matchForbiddenBashCommand(
   command: string,
@@ -200,6 +312,57 @@ function tokenizeSimpleCommand(command: string): string[] | null {
   return tokens;
 }
 
+/**
+ * Splits a shell command on unquoted single pipes `|`.
+ * Rejects `||` (logical OR), unclosed quotes, or empty segments.
+ */
+function splitReadOnlyPipeline(command: string): string[] | null {
+  const segments: string[] = [];
+  let current = "";
+  let quote: "'" | '"' | null = null;
+
+  for (let i = 0; i < command.length; i++) {
+    const ch = command[i];
+    if (ch === undefined) continue;
+
+    if (quote !== null) {
+      current += ch;
+      if (ch === quote) {
+        quote = null;
+      } else if (ch === "\\" && quote === '"' && i + 1 < command.length) {
+        current += command[++i] ?? "";
+      }
+      continue;
+    }
+
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      current += ch;
+    } else if (ch === "\\" && i + 1 < command.length) {
+      current += ch + (command[++i] ?? "");
+    } else if (ch === "|") {
+      if (command[i + 1] === "|") {
+        // Logical OR `||` is not a read-only pipeline
+        return null;
+      }
+      const trimmed = current.trim();
+      if (!trimmed) return null;
+      segments.push(trimmed);
+      current = "";
+    } else {
+      current += ch;
+    }
+  }
+
+  if (quote !== null) {
+    return null;
+  }
+  const tail = current.trim();
+  if (!tail) return null;
+  segments.push(tail);
+  return segments;
+}
+
 function hasWorkspaceEscapeArg(args: readonly string[]): boolean {
   return args.some((arg) => {
     if (arg.startsWith("-")) return false;
@@ -207,18 +370,53 @@ function hasWorkspaceEscapeArg(args: readonly string[]): boolean {
   });
 }
 
-/**
- * Strictly checks whether a bash command is guaranteed read-only (L0).
- * Errs on the side of caution: any shell chaining, pipes, redirections,
- * subshells, or unrecognized commands return false and require approval (L2).
- */
-export function isStrictReadOnlyBashCommand(command: string): boolean {
-  const trimmed = command.trim();
-  if (!trimmed || SHELL_METACHARS.test(trimmed)) {
+function isSafeSortCommand(args: readonly string[]): boolean {
+  if (hasWorkspaceEscapeArg(args)) return false;
+  for (const arg of args) {
+    if (arg === "-o" || arg === "--output" || arg.startsWith("--output=")) {
+      return false;
+    }
+    // Reject combined short flags containing `o` (e.g. `-uo`, `-oout.txt`)
+    if (arg.startsWith("-") && !arg.startsWith("--") && arg.includes("o")) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function isSafeFindCommand(args: readonly string[]): boolean {
+  if (hasWorkspaceEscapeArg(args)) return false;
+  for (const arg of args) {
+    if (FORBIDDEN_FIND_FLAGS.has(arg)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function isSafeTscCommand(args: readonly string[]): boolean {
+  if (args.length === 1 && (args[0] === "-v" || args[0] === "--version")) {
+    return true;
+  }
+  if (!args.includes("--noEmit")) {
     return false;
   }
+  if (hasWorkspaceEscapeArg(args)) {
+    return false;
+  }
+  for (const arg of args) {
+    if (FORBIDDEN_TSC_EMIT_FLAGS.has(arg)) {
+      return false;
+    }
+    if (arg.startsWith("--outDir=") || arg.startsWith("--outFile=") || arg.startsWith("--declarationDir=")) {
+      return false;
+    }
+  }
+  return true;
+}
 
-  const tokens = tokenizeSimpleCommand(trimmed);
+function isStrictReadOnlySingleSegment(segment: string): boolean {
+  const tokens = tokenizeSimpleCommand(segment);
   if (!tokens || tokens.length === 0) {
     return false;
   }
@@ -233,6 +431,18 @@ export function isStrictReadOnlyBashCommand(command: string): boolean {
 
   if (SAFE_WORKSPACE_READ_COMMANDS.has(bin)) {
     return !hasWorkspaceEscapeArg(args);
+  }
+
+  if (bin === "sort") {
+    return isSafeSortCommand(args);
+  }
+
+  if (bin === "find") {
+    return isSafeFindCommand(args);
+  }
+
+  if (bin === "tsc" || bin === "./node_modules/.bin/tsc") {
+    return isSafeTscCommand(args);
   }
 
   if (SAFE_VERSION_BINARIES.has(bin)) {
@@ -257,6 +467,55 @@ export function isStrictReadOnlyBashCommand(command: string): boolean {
   return false;
 }
 
+/**
+ * Strictly checks whether a bash command (or pure read-only pipeline) is guaranteed read-only (L0).
+ * Errs on the side of caution: any redirection, chaining (`&&`/`||`/`;`), command substitution,
+ * forbidden L3 pattern, or non-readonly pipe segment returns false.
+ */
+export function isStrictReadOnlyBashCommand(command: string): boolean {
+  const trimmed = command.trim();
+  if (!trimmed || hasUnsafeShellControl(trimmed, true)) {
+    return false;
+  }
+  if (matchForbiddenBashCommand(trimmed)) {
+    return false;
+  }
+
+  const segments = splitReadOnlyPipeline(trimmed);
+  if (!segments || segments.length === 0) {
+    return false;
+  }
+
+  return segments.every((segment) => isStrictReadOnlySingleSegment(segment));
+}
+
+/**
+ * Derives a safe session-level grant key for a simple bash command (e.g. `bash:pnpm test`).
+ * Returns undefined for compound, piped, redirected, or substituted commands so they
+ * can only be approved once (`allow_once`) and never piggyback on a session prefix grant.
+ */
+export function deriveBashGrantKey(command: string): string | undefined {
+  const trimmed = command.trim();
+  if (!trimmed || hasUnsafeShellControl(trimmed, false)) {
+    return undefined;
+  }
+
+  const tokens = tokenizeSimpleCommand(trimmed);
+  if (!tokens || tokens.length === 0) {
+    return undefined;
+  }
+
+  const bin = tokens[0];
+  if (!bin) return undefined;
+
+  const second = tokens[1];
+  if (SUBCOMMAND_RUNNERS.has(bin) && second && !second.startsWith("-")) {
+    return `bash:${bin} ${second}`;
+  }
+
+  return `bash:${bin}`;
+}
+
 function previewText(text: string, maxChars: number = 240): string {
   const normalized = text.replace(/\r\n/g, "\n");
   if (normalized.length <= maxChars) {
@@ -267,10 +526,10 @@ function previewText(text: string, maxChars: number = 240): string {
 
 /**
  * Default Fail-Closed 4-level security policy engine:
- * - L0 (read): read tool (safe workspace paths) & strict read-only bash allowlist
- * - L1 (write): write / edit inside workspace (always requires approval + backup)
- * - L2 (exec): non-readonly bash & non-readonly custom tools (always requires approval)
- * - L3 (forbidden): physical deletion, destructive git, path escape, sensitive secrets (hard deny)
+ * - L0 (read): read tool (safe workspace paths) & strict read-only bash / read-only pipelines
+ * - L1 (write): write / edit inside workspace (requires approval or `workspace:write` session grant + auto-backup)
+ * - L2 (exec): non-readonly bash & non-readonly custom tools (requires approval or scoped session grant)
+ * - L3 (forbidden): physical deletion, destructive git, path escape, sensitive secrets (permanent hard deny)
  */
 export class DefaultSecurityPolicy implements SecurityPolicy {
   private readonly forbiddenBashRules: readonly ForbiddenCommandRule[];
@@ -327,6 +586,7 @@ export class DefaultSecurityPolicy implements SecurityPolicy {
             ? "Overwriting an existing workspace file requires explicit user approval"
             : "Creating a new workspace file requires explicit user approval",
           details: `Bytes: ${bytes}, Lines: ${lines}\nPreview:\n${previewText(content)}`,
+          grantKey: "workspace:write",
           targetPath: targetPath || relPath,
         },
       };
@@ -356,6 +616,7 @@ export class DefaultSecurityPolicy implements SecurityPolicy {
           summary: `edit (auto-backup enabled) ${targetPath || relPath}`,
           reason: "Modifying a workspace file requires explicit user approval",
           details: `- old:\n${previewText(oldText, 160)}\n+ new:\n${previewText(newText, 160)}`,
+          grantKey: "workspace:write",
           targetPath: targetPath || relPath,
         },
       };
@@ -376,6 +637,7 @@ export class DefaultSecurityPolicy implements SecurityPolicy {
         return { action: "allow", riskLevel: "read" };
       }
 
+      const grantKey = deriveBashGrantKey(command);
       return {
         action: "ask",
         request: {
@@ -384,6 +646,7 @@ export class DefaultSecurityPolicy implements SecurityPolicy {
           summary: `bash: ${command.replace(/\s+/g, " ").slice(0, 80)}`,
           reason: "Executing a non-readonly shell command requires explicit user approval",
           details: command,
+          ...(grantKey ? { grantKey } : {}),
           command,
         },
       };
@@ -401,6 +664,7 @@ export class DefaultSecurityPolicy implements SecurityPolicy {
         summary: `tool:${toolName}`,
         reason: `Executing non-readonly tool "${toolName}" requires explicit user approval`,
         details: previewText(JSON.stringify(input)),
+        grantKey: `tool:${toolName}`,
       },
     };
   }

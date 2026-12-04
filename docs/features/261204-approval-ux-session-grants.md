@@ -3,7 +3,7 @@
 | 字段 | 内容 |
 | :--- | :--- |
 | **日期** | 2026-12-04 |
-| **状态** | `Accepted`（安全护栏迭代 · 紧随 P0 安全底线推进，并为 ACP 权限选项对齐接口） |
+| **状态** | `Done`（安全护栏二期迭代 · 已落地并通过 31 项单测与严格类型检查） |
 | **对应知识层** | L3（内核授权记忆）+ L5（只读策略精准度）+ L6（CLI / ACP 审批交互） |
 | **预计增量** | ~160 行 |
 | **关联文档** | [261204-safety-guardrails.md](./261204-safety-guardrails.md) · [261204-paseo-acp-integration.md](./261204-paseo-acp-integration.md) · [261204-safety-guardrails-test-report.md](../archive/261204-safety-guardrails-test-report.md) · [roadmap.md](../roadmap.md) |
@@ -96,10 +96,10 @@ src/
 
 ## 5. 实现清单
 
-- [ ] 在 `src/security/types.ts` 扩展 `ApprovalOutcome`（`"allow_once" | "allow_session" | "deny"`）与 `ApprovalRequest.grantKey`
-- [ ] 实现 `src/security/grants.ts`（`SessionGrantStore`：`has` / `grant` / `list` / `clear`）
-- [ ] 升级 `src/security/policy.ts`：支持纯只读管道校验、补齐无副作用只读白名单（含 `sort -o` / `find -exec` / `tsc` 写盘参数防护）并生成精确 `grantKey`
-- [ ] 在 `src/core/agent-loop.ts` 接入 `SessionGrantStore`（确保 L3 永不命中会话授权、Fail-Closed 不回归）
-- [ ] 更新 `src/surfaces/cli.ts` 支持 `[y/s/N]` 与 `/grants` / `/grants clear`
-- [ ] 扩充 `tests/security.test.ts`（覆盖只读管道放行、管道夹带写命令拦截、`sort -o`/`find -delete` 防绕过、`allow_session` 记忆与 L3 不可绕过、授权撤销）
-- [ ] 全量跑通 `./node_modules/.bin/tsc --noEmit` 与 `./node_modules/.bin/vitest run`
+- [x] 在 `src/security/types.ts` 扩展 `ApprovalOutcome`（`"allow_once" | "allow_session" | "deny"`）与 `ApprovalRequest.grantKey`
+- [x] 实现 `src/security/grants.ts`（`SessionGrantStore`：`has` / `grant` / `list` / `clear`）
+- [x] 升级 `src/security/policy.ts`：支持纯只读管道校验、补齐无副作用只读白名单（含 `sort -o` / `find -exec` / `tsc` 写盘参数防护）并生成精确 `grantKey`
+- [x] 在 `src/core/agent-loop.ts` 接入 `SessionGrantStore`（确保 L3 永不命中会话授权、Fail-Closed 不回归）
+- [x] 更新 `src/surfaces/cli.ts` 支持 `[y/s/N]` 与 `/grants` / `/grants clear`
+- [x] 扩充 `tests/security.test.ts`（覆盖只读管道放行、管道夹带写命令拦截、`sort -o`/`find -delete` 防绕过、`allow_session` 记忆与 L3 不可绕过、授权撤销）
+- [x] 全量跑通 `./node_modules/.bin/tsc --noEmit` 与 `./node_modules/.bin/vitest run`

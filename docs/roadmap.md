@@ -16,8 +16,8 @@
 | :--- | :--- | :--- | :--- | :--- |
 | **核心 Harness 基座** | ✅ 已完成 (`v0.1.0`) | L1 – L6 基座 | AI 适配 / Agent Loop / 四件套 / 树状 JSONL / 插件审批 / CLI & SSE；见 [nano-pi-design.md](./archive/nano-pi-design.md) · [architecture.md](./architecture.md) | ~2,700 行 |
 | **安全底线与纵深防御** | ✅ 已完成 | L3 + L5 | 默认拒绝分级策略、物理删除绝对红线、写前自动备份、路径防逃逸与 macOS Seatbelt 沙箱；见 [261204-safety-guardrails.md](./features/261204-safety-guardrails.md) | ~420 行 |
-| **审批体验优化与会话级授权** | 🚧 优先推进（安全护栏迭代） | L3 + L5 + L6 | `[y/s/N]` 会话级授权记忆（对齐 ACP 权限语义）+ L0 纯只读管道精准扩容，消除审批疲劳；见 [261204-approval-ux-session-grants.md](./features/261204-approval-ux-session-grants.md) | ~160 行 |
-| **ACP Surface 与 Paseo 接入** | ⏳ 紧随审批优化之后 | L6 协议与控制面 | 标准 ACP Surface 与 Paseo Provider 插件（复用统一审批通道与会话授权）；见 [261204-paseo-acp-integration.md](./features/261204-paseo-acp-integration.md) | ~300 行 |
+| **审批体验优化与会话级授权** | ✅ 已完成 | L3 + L5 + L6 | `[y/s/N]` 会话级授权记忆（对齐 ACP 权限语义）+ L0 纯只读管道精准扩容，消除审批疲劳；见 [261204-approval-ux-session-grants.md](./features/261204-approval-ux-session-grants.md) | ~160 行 |
+| **ACP Surface 与 Paseo 接入** | 🚧 优先推进 | L6 协议与控制面 | 标准 ACP Surface 与 Paseo Provider 插件（复用统一审批通道与会话授权）；见 [261204-paseo-acp-integration.md](./features/261204-paseo-acp-integration.md) | ~300 行 |
 | **动态插件加载、Skills 渐进披露与项目记忆** | 📋 规划中 | L4 + L5 | 动态扩展热加载、Skills 按需披露、`AGENTS.md` / `.tau/memory.md`；见 [261204-extensions-skills-memory.md](./features/261204-extensions-skills-memory.md) | ~380 行 |
 | **极简 stdio MCP 客户端** | 📋 规划中 | L5 生态协议 | 零重型依赖 `stdio` JSON-RPC 2.0 MCP 客户端与工具桥接；见 [261204-stdio-mcp-client.md](./features/261204-stdio-mcp-client.md) | ~350 行 |
 | **只读检索、输出外部化、韧性护栏与子 Agent 并发** | 📋 规划中 | L2 + L3 + L4 | `glob`/`grep`、超长输出落盘、指数退避重试、Doom-Loop 熔断、并发批次与 `delegate_explore`；见 [261204-retrieval-resilience-subagent.md](./features/261204-retrieval-resilience-subagent.md) | ~520 行 |

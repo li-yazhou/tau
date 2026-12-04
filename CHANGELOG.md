@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **审批体验优化与会话级授权（安全护栏二期迭代）**（[docs/features/261204-approval-ux-session-grants.md](docs/features/261204-approval-ux-session-grants.md)）：
+  - 新增 `ApprovalOutcome`（`"allow_once" | "allow_session" | "deny"`）与内存级 `SessionGrantStore`（`src/security/grants.ts`），对齐 ACP 权限语义；CLI 升级为 `[y/s/N]` 并新增 `/grants`、`/grants clear` 命令，且仅对简单命令提供 `grantKey` 防止复合命令搭便车，L3 红线永不可被会话授权绕过。
+  - 升级 `DefaultSecurityPolicy`（`src/security/policy.ts`）：支持引号感知的纯只读管道放行，补齐 `find`（严禁 `-delete`/`-exec`）、`sort`（严禁 `-o`）、`uniq`/`cut`/`tr`/`sw_vers`/`tsc --noEmit` 等零副作用只读白名单。
 - **安全底线与纵深防御（P0 生命线）**（[docs/features/261204-safety-guardrails.md](docs/features/261204-safety-guardrails.md)）：
   - 新增内核级 Fail-Closed 分级策略引擎（`src/security/policy.ts`）：L0 严格只读白名单放行、L1 `write`/`edit` 全量人工审批、L2 非只读 `bash` 全量人工审批、L3 物理删除（`rm`/`unlink`/`rmdir`/`git clean`/`find -delete`/脚本删文件等）与敏感凭据路径（`.env*`/`~/.ssh`/`.git/`/`.tau/backups`）永久硬禁；未注入审批器或审批器异常时默认拒绝。
   - 新增写前自动快照（`src/security/backup.ts`）：`write`/`edit` 覆写已有文件前自动备份至 `.tau/backups/` 并按配额滚动清理。

@@ -10,8 +10,10 @@ import { executeToolSafely } from "../src/core/tool.js";
 import {
   backupBeforeWrite,
   DefaultSecurityPolicy,
+  deriveBashGrantKey,
   isStrictReadOnlyBashCommand,
   resolveSafePath,
+  SessionGrantStore,
 } from "../src/security/index.js";
 import {
   bashTool,
@@ -203,10 +205,11 @@ describe("Safety Guardrails (P0 Security Baseline)", () => {
       }
     });
 
-    it("allows L0 strict read-only bash commands and requires L2 approval for everything else", () => {
+    it("allows L0 strict read-only bash commands and pure read-only pipelines, and requires L2 approval for everything else", () => {
       const readOnlyCommands = [
         "pwd",
         "ls -la",
+        "sw_vers",
         "echo hello",
         "cat README.md",
         "git status",
@@ -214,6 +217,14 @@ describe("Safety Guardrails (P0 Security Baseline)", () => {
         "git log -n 5 --oneline",
         "git branch --show-current",
         "node --version",
+        "./node_modules/.bin/tsc --noEmit",
+        "tsc --noEmit",
+        "find src -type f",
+        "ls | head -n 5",
+        "cat README.md | wc -l",
+        "find src -type f | sort | uniq",
+        "git log --oneline -n 10 | cut -d' ' -f1 | head -n 5",
+        'grep -n "export" src/index.ts | wc -l',
       ];
       for (const command of readOnlyCommands) {
         expect(isStrictReadOnlyBashCommand(command), `Expected L0 allow: ${command}`).toBe(true);
@@ -227,7 +238,16 @@ describe("Safety Guardrails (P0 Security Baseline)", () => {
         "node script.js",
         "echo hi > out.txt",
         "ls && pwd",
-        "ls | head -n 5",
+        "ls || pwd",
+        "ls | tee out.txt",
+        "cat README.md | sh",
+        "sort -o out.txt README.md",
+        "sort -uo out.txt README.md",
+        "find . -exec cat {} +",
+        "find . -fprint out.txt",
+        "find .. -type f",
+        "tsc --outDir dist",
+        "tsc --noEmit --outDir dist",
         "ls /Users",
         "cat ../secret.txt",
         "git add .",
@@ -244,6 +264,21 @@ describe("Safety Guardrails (P0 Security Baseline)", () => {
         });
         expect(decision.action, `Expected L2 ask: ${command}`).toBe("ask");
       }
+    });
+
+    it("derives scoped bash grantKeys only for simple commands without chaining or redirection", () => {
+      expect(deriveBashGrantKey("pnpm test")).toBe("bash:pnpm test");
+      expect(deriveBashGrantKey("npx vitest run")).toBe("bash:npx vitest");
+      expect(deriveBashGrantKey("./node_modules/.bin/vitest run tests/a.test.ts")).toBe(
+        "bash:./node_modules/.bin/vitest"
+      );
+      expect(deriveBashGrantKey("node script.js")).toBe("bash:node");
+
+      // Compound, piped, or redirected commands must NOT receive a reusable session grantKey
+      expect(deriveBashGrantKey("pnpm test && echo hi")).toBeUndefined();
+      expect(deriveBashGrantKey("echo hi > out.txt")).toBeUndefined();
+      expect(deriveBashGrantKey("ls | tee out.txt")).toBeUndefined();
+      expect(deriveBashGrantKey("echo $(whoami)")).toBeUndefined();
     });
   });
 
@@ -415,6 +450,74 @@ describe("Safety Guardrails (P0 Security Baseline)", () => {
       expect(results[0]).toMatchObject({ toolUseId: "w1", isError: true });
       expect(results[0]?.content).toContain("Fail-Closed");
       expect(await readFile(join(workDir, "keep.txt"), "utf8")).toBe("original");
+    });
+
+    it("remembers allow_session grants for workspace writes and simple bash prefixes, while never bypassing L3 or clearing on revoke", async () => {
+      await writeFile(join(workDir, "notes.md"), "v1", "utf8");
+      const grants = new SessionGrantStore();
+      const onApproval = vi.fn(async (req) => {
+        if (req.grantKey === "workspace:write" || req.grantKey === "bash:node") {
+          return "allow_session" as const;
+        }
+        return "deny" as const;
+      });
+
+      const { provider, getToolResults } = createOneShotToolProvider([
+        // 1st write triggers approval -> returns allow_session (`workspace:write`)
+        { type: "tool_use", id: "w1", name: "write", input: { path: "notes.md", content: "v2" } },
+        // 2nd edit reuses `workspace:write` grant without prompting again, still creating backup
+        { type: "tool_use", id: "e1", name: "edit", input: { path: "notes.md", oldText: "v2", newText: "v3" } },
+        // L3 red lines remain permanently forbidden even after workspace:write grant!
+        { type: "tool_use", id: "l3_env", name: "write", input: { path: ".env", content: "SECRET=1" } },
+        { type: "tool_use", id: "l3_rm", name: "bash", input: { command: "rm notes.md" } },
+        // 1st `node` triggers approval -> returns allow_session (`bash:node`)
+        { type: "tool_use", id: "b1", name: "bash", input: { command: 'node -e "console.log(111)"' } },
+        // 2nd `node` reuses `bash:node` without prompting
+        { type: "tool_use", id: "b2", name: "bash", input: { command: 'node -e "console.log(222)"' } },
+        // Redirected `node` has NO grantKey -> prompts and gets denied by our mock
+        { type: "tool_use", id: "b3", name: "bash", input: { command: 'node -e "console.log(333)" > out.txt' } },
+      ]);
+
+      const agent = new TauAgent({
+        provider,
+        model: "test",
+        systemPrompt: "sys",
+        cwd: workDir,
+        tools: [readTool, writeTool, editTool, createBashTool({ executor: new LocalExecutor() })],
+        security: { onApproval, grants },
+      });
+
+      for await (const _ev of agent.run("test session grants")) {
+        // consume
+      }
+
+      const results = getToolResults();
+      expect(results[0]).toMatchObject({ toolUseId: "w1", isError: false });
+      expect(results[1]).toMatchObject({ toolUseId: "e1", isError: false });
+      expect(results[2]).toMatchObject({ toolUseId: "l3_env", isError: true });
+      expect(results[2]?.content).toContain("[SECURITY BLOCKED]");
+      expect(results[3]).toMatchObject({ toolUseId: "l3_rm", isError: true });
+      expect(results[3]?.content).toContain("[SECURITY BLOCKED]");
+      expect(results[4]).toMatchObject({ toolUseId: "b1", isError: false });
+      expect(results[4]?.content).toContain("111");
+      expect(results[5]).toMatchObject({ toolUseId: "b2", isError: false });
+      expect(results[5]?.content).toContain("222");
+      expect(results[6]).toMatchObject({ toolUseId: "b3", isError: true });
+      expect(results[6]?.content).toContain("[APPROVAL DENIED]");
+
+      // onApproval called only 3 times (w1, b1, b3), skipped for e1 and b2, never called for L3!
+      expect(onApproval).toHaveBeenCalledTimes(3);
+      expect(grants.list()).toEqual(["bash:node", "workspace:write"]);
+      expect(await readFile(join(workDir, "notes.md"), "utf8")).toBe("v3");
+      expect(existsSync(join(workDir, "out.txt"))).toBe(false);
+
+      // Backups were STILL created for both w1 (v1) and e1 (v2) despite session grant
+      const backupDirs = await readdir(join(workDir, ".tau/backups"));
+      expect(backupDirs.length).toBe(2);
+
+      // Clearing grants revokes all active permissions
+      agent.getSessionGrants().clear();
+      expect(agent.getSessionGrants().size).toBe(0);
     });
   });
 

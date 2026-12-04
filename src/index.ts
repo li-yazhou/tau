@@ -51,12 +51,16 @@ export type {
 export {
   backupBeforeWrite,
   DefaultSecurityPolicy,
+  deriveBashGrantKey,
   FORBIDDEN_BASH_RULES,
   isStrictReadOnlyBashCommand,
   matchForbiddenBashCommand,
+  normalizeApprovalOutcome,
+  SessionGrantStore,
 } from "./security/index.js";
 export type {
   ApprovalHandler,
+  ApprovalOutcome,
   ApprovalRequest,
   BackupRecord,
   ForbiddenCommandRule,
@@ -65,6 +69,7 @@ export type {
   RiskLevel,
   SecurityGuardConfig,
   SecurityPolicy,
+  SessionGrantReaderWriter,
 } from "./security/index.js";
 export { JsonlSessionStore } from "./session/jsonl-store.js";
 export { estimateMessagesTokens, SessionCompactor } from "./session/compactor.js";

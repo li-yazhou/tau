@@ -1,6 +1,6 @@
 # Tau ($\tau = 2\pi$) 整体架构图
 
-> 实线蓝色节点表示 **V1（Phase 1–4 已实现）**，虚线琥珀色节点表示 **V2（Phase 5–9 规划扩展）**。
+> 实线蓝色节点表示 **已实现基座（`v0.1.0`）**，虚线琥珀色节点表示 **规划扩展特性**。
 > 整套架构遵循 **“单向分层 + 状态闭环 + 外置扩展”**：核心循环不绑定任何具体模型厂商、存储介质、沙箱环境或 UI 形态。
 
 ---
@@ -11,40 +11,41 @@
 graph TB
     subgraph L6["L6 · 交互控制面与可观测 (surfaces / observability / evals)"]
         CLI["CLI REPL · cli.ts"]
+        ACP["ACP Surface · acp.ts"]
         SERVER["Headless SSE Server · server.ts"]
-        SM["多会话 + 异步审批 · Phase 8"]
-        OBS["Tracer + Replay + Evals · Phase 9"]
+        SM["多会话控制面 + 异步审批"]
+        OBS["Tracer + Replay + Evals"]
     end
 
     subgraph L3["L3 · 核心编排引擎 (core)"]
         LOOP["TauAgent 主循环 · agent-loop.ts"]
         QUEUE["Steering / Follow-up 队列 · queue.ts"]
         CONTRACT["Zod 工具契约 · tool.ts"]
-        CONC["只读并发 + Doom-Loop 熔断 · Phase 7"]
+        CONC["只读并发 + Doom-Loop 熔断"]
     end
 
     subgraph L2["L2 · 模型适配 (ai)"]
         AI_PROTO["统一流式协议 · provider.ts"]
-        RETRY["指数退避重试 · Phase 7"]
+        RETRY["指数退避重试"]
         OPENAI["OpenAIProvider + SSE · openai.ts"]
     end
 
     subgraph L4["L4 · 上下文与记忆 (session)"]
         JSONL["树状 JSONL 存储 · jsonl-store.ts"]
         COMPACT["摘要压缩边界 · compactor.ts"]
-        MEM["AGENTS.md + memory.md · Phase 5"]
+        MEM["AGENTS.md + memory.md"]
     end
 
     subgraph L5A["L5 · 扩展微内核 (extensions / skills / mcp)"]
         REG["钩子总线 + 审批扩展 · registry.ts"]
-        EXT_V2["动态插件 + Skills 披露 · Phase 5"]
-        MCP["Stdio MCP 客户端桥接 · Phase 6"]
+        EXT_DYN["动态插件 + Skills 披露"]
+        MCP["Stdio MCP 客户端桥接"]
     end
 
     subgraph L5B["L5 · 工具与轻量沙箱 (tools)"]
         BASE_TOOLS["四件套 · read / write / edit / bash"]
-        V2_TOOLS["glob / grep / 输出落盘 / 子 Agent · Phase 7"]
-        EXEC["CommandExecutor · Local / Docker / Seatbelt · Phase 8"]
+        EXTRA_TOOLS["glob / grep / 输出落盘 / 子 Agent"]
+        EXEC["CommandExecutor · Local / Docker / Seatbelt"]
     end
 
     subgraph L1["L1 · Node.js 24 运行时基座"]
@@ -52,6 +53,7 @@ graph TB
     end
 
     CLI --> LOOP
+    ACP --> LOOP
     SERVER --> SM
     SM --> LOOP
     OBS -.-> LOOP
@@ -73,20 +75,20 @@ graph TB
     JSONL --> MEM
     COMPACT --> RUNTIME
 
-    REG --> EXT_V2
+    REG --> EXT_DYN
     REG --> MCP
     MCP --> RUNTIME
 
-    BASE_TOOLS --> V2_TOOLS
-    V2_TOOLS --> EXEC
+    BASE_TOOLS --> EXTRA_TOOLS
+    EXTRA_TOOLS --> EXEC
     EXEC --> RUNTIME
 
     classDef done fill:#e0f2fe,stroke:#0284c7,stroke-width:2px,color:#0c4a6e
-    classDef v2 fill:#fef3c7,stroke:#d97706,stroke-width:1.5px,stroke-dasharray: 5 5,color:#78350f
+    classDef planned fill:#fef3c7,stroke:#d97706,stroke-width:1.5px,stroke-dasharray: 5 5,color:#78350f
     classDef os fill:#f1f5f9,stroke:#64748b,stroke-width:1.5px,color:#1e293b
 
     class CLI,SERVER,LOOP,QUEUE,CONTRACT,AI_PROTO,OPENAI,JSONL,COMPACT,REG,BASE_TOOLS done
-    class SM,OBS,CONC,RETRY,MEM,EXT_V2,MCP,V2_TOOLS,EXEC v2
+    class ACP,SM,OBS,CONC,RETRY,MEM,EXT_DYN,MCP,EXTRA_TOOLS,EXEC planned
     class RUNTIME os
 ```
 
@@ -122,7 +124,7 @@ sequenceDiagram
         alt 无 tool_use
             Agent-->>Surface: turn_end completed
         else 包含 tool_use
-            Note over Agent,Tools: 相邻 readOnly 工具并发执行 - Phase 7
+            Note over Agent,Tools: 相邻 readOnly 工具并发执行
             Agent->>Tools: 并发执行 read / glob / grep
             Tools-->>Agent: 返回 ToolResult - 超 32KB 外部化落盘
 
@@ -193,4 +195,4 @@ graph LR
 | `src/core/` | `ai`、`session`、`extensions` 的**抽象接口** | 具体厂商实现、具体 CLI/HTTP 入口 |
 | `src/surfaces/` | 装配所有具体实现（Composition Root） | — |
 
-相关文档：[V1 原始设计](./nano-pi-design.md) · [V2 扩展路线图](./tau-v2-roadmap.md) · [TS Agent 学习指南](./ts-agent-learning-guide.md)
+相关文档：[基线原始设计](./archive/nano-pi-design.md) · [开发路线图](./roadmap.md) · [ACP 与 Paseo 接入](./features/261204-paseo-acp-integration.md) · [TS Agent Harness 指南](./notes/ts-agent-harness-guide.md)

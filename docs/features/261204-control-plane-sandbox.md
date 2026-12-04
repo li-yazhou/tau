@@ -1,0 +1,98 @@
+# 特性设计：多会话控制面、异步审批与轻量可插拔沙箱
+
+| 字段 | 内容 |
+| :--- | :--- |
+| **日期** | 2026-12-04 |
+| **状态** | `Draft`（规划中） |
+| **对应知识层** | L5（安全沙箱）+ L6（控制面与 HITL） |
+| **预计增量** | ~540 行 |
+| **关联文档** | [roadmap.md](../roadmap.md) · [architecture.md](../architecture.md) · [261204-paseo-acp-integration.md](./261204-paseo-acp-integration.md) · [RFP-0001](../rfp/0001-electron-desktop-surface.md) |
+
+---
+
+## 1. 目标
+
+1. 把 `bash.ts` 的底层命令执行抽象为可插拔 **`CommandExecutor`**，提供轻量级 **Docker / macOS Seatbelt 沙箱执行器**（配置即可切换，不做重型虚拟化）；
+2. 将 `server.ts` 升级为生产级多会话 **Headless Control Plane**，实现完整的 **Web/SSE 异步审批挂起与恢复（Human-in-the-Loop）**。
+
+> 注：在已通过 [ACP 接入 Paseo](./261204-paseo-acp-integration.md) 的前提下，本特性实施时可优先聚焦于通用的 `CommandExecutor` 轻量沙箱与异步审批协调机制，按需精简自研 Web 前端投入。
+
+---
+
+## 2. 新增与升级模块
+
+```plaintext
+src/
+├── tools/
+│   └── executor.ts              # CommandExecutor 接口 + LocalExecutor / DockerExecutor / SeatbeltExecutor
+└── surfaces/
+    ├── approval-coordinator.ts  # 管理 pendingApprovals Deferred 映射、超时自动拒绝与 Abort 清理
+    ├── session-manager.ts       # 按 sessionId 管理独立的 TauAgent + JSONL 存储实例
+    └── server.ts                # 升级多会话 REST + SSE 控制面与交互式 Web 控制台
+```
+
+---
+
+## 3. 协议与接口设计
+
+```typescript
+// src/tools/executor.ts
+export interface ExecRequest {
+  readonly command: string;
+  readonly cwd: string;
+  readonly timeoutMs: number;
+  readonly signal: AbortSignal;
+  readonly onProgress?: (chunk: string) => void;
+}
+
+export interface ExecResponse {
+  readonly output: string;
+  readonly exitCode: number | null;
+  readonly signal: NodeJS.Signals | null;
+  readonly timedOut: boolean;
+  readonly aborted: boolean;
+  readonly truncated: boolean;
+}
+
+export interface CommandExecutor {
+  readonly name: string;
+  exec(req: ExecRequest): Promise<ExecResponse>;
+}
+```
+
+扩展 `AgentEvent`（`src/core/types.ts`）：
+
+```typescript
+| { type: "approval_required"; approvalId: string; toolName: string; command: string; reason: string }
+| { type: "approval_resolved"; approvalId: string; approved: boolean }
+```
+
+新增服务端点：
+- `GET  /sessions` / `POST /sessions` — 列举与创建会话
+- `GET  /sessions/:id/tree` — 获取会话完整树状节点与当前 `leafId`
+- `POST /sessions/:id/checkout` (`{ entryId }`) — 切换分支
+- `POST /sessions/:id/compact` — 触发上下文压缩
+- `POST /sessions/:id/run` (`{ prompt }`) — SSE 推送全量 `AgentEvent`（含 `approval_required`）
+- `POST /sessions/:id/approve` (`{ approvalId, approved }`) — 唤醒挂起的审批钩子
+- `POST /sessions/:id/steer` (`{ text }`) / `POST /sessions/:id/abort` — 中途纠偏与中断
+
+---
+
+## 4. 关键工程细节
+
+- **轻量可插拔沙箱（通过环境变量 `TAU_SANDBOX=none|docker|seatbelt` 切换）**：
+  - `LocalExecutor`：复用现有 `detached: true` + 进程组级联清理；
+  - `DockerExecutor`：通过 `docker run --rm --network=none --memory=512m -v <cwd>:/workspace -w /workspace <image> bash -c <cmd>` 隔离文件系统与网络，超时或 Abort 清理容器；
+  - `SeatbeltExecutor`（macOS）：调用系统自带 `sandbox-exec` 限制仅允许读写当前 `cwd` 与 `/tmp`、默认禁外网。
+- **异步审批防泄漏**：`ApprovalCoordinator` 创建带超时的 Deferred Promise（默认 60s），若超时或 SSE 客户端断开触发 `AbortSignal`，自动按“拒绝”结算并删除 Map 项。
+- **前端调试台升级**：内置 HTML 页面增加会话切换器、分支树侧栏、实时审批确认栏（Allow / Deny 按钮）与 Steering 输入框。
+
+---
+
+## 5. 实现清单
+
+- [ ] 实现 `src/tools/executor.ts`（`CommandExecutor` + `LocalExecutor` / `DockerExecutor` / `SeatbeltExecutor`）并重构 `src/tools/bash.ts` 使用该接口
+- [ ] 在 `src/core/types.ts` 扩展审批事件，实现 `src/surfaces/approval-coordinator.ts`
+- [ ] 实现 `src/surfaces/session-manager.ts`（多会话隔离与 `.tau/sessions/<id>.jsonl` 持久化）
+- [ ] 升级 `src/surfaces/server.ts` 暴露多会话 + 分支 + 审批 API 及新版 Web 调试台
+- [ ] 编写测试 `tests/sandbox-server.test.ts`（覆盖 Executor 命令构建与隔离、多会话隔离、SSE 审批挂起 → `/approve` 恢复执行的完整闭环）

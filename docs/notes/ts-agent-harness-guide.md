@@ -33,7 +33,7 @@
    - 跳过浏览器和前端框架教程，直接基于 Node.js 22+ 或 Bun 练习异步流（`AsyncIterable`）、`AbortSignal` 级联取消、子进程/PTY 封装、Zod 校验与 pnpm Monorepo 配置。
    - 补齐泛型约束、可辨识联合类型（Discriminated Unions）、映射类型和 `declare module`（模块扩展）这几块框架级类型能力。
 2. **阶段 2：“先造轮子，再读源码”（3–4 周）**
-   - **第一步（动手写 `nano-pi`）**：不依赖大框架，用 1,000–1,500 行纯 TS 手写迷你 Coding Agent（见 [nano-pi-design.md](./nano-pi-design.md)），覆盖 LLM 流式输出、Tool Calling 循环、Zod 参数校验、四件套工具、JSONL 树状持久化与中途打断恢复。
+   - **第一步（动手写 `nano-pi`）**：不依赖大框架，用 1,000–1,500 行纯 TS 手写迷你 Coding Agent（见 [nano-pi-design.md](../archive/nano-pi-design.md)），覆盖 LLM 流式输出、Tool Calling 循环、Zod 参数校验、四件套工具、JSONL 树状持久化与中途打断恢复。
    - **第二步（精读 OpenCode）**：重点看 `serve` 控制面架构、会话状态管理、权限审批流以及 MCP/LSP 如何接入主循环。
    - **第三步（拆解 DeepSeek Harness）**：重点研究 Cordis 插件微内核（模型/沙箱/存储/循环全插件化）以及 Prompt/Context 的分层组装与缓存策略。
 3. **阶段 3：双向反哺**

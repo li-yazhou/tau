@@ -25,11 +25,13 @@ A minimal, strictly-typed, highly customizable personal TypeScript Agent Harness
 tau/
 ├── AGENTS.md                      # 项目级 Agent 协作规范、环境约定与防回归指南
 ├── CHANGELOG.md                   # 版本与里程碑变更记录
-├── docs/                          # 架构图、设计方案与学习指南
+├── docs/                          # 架构图、路线图、特性设计与笔记
 │   ├── architecture.md            # 六层拓扑、时序与树状会话架构图
-│   ├── nano-pi-design.md          # V1 原始设计方案（Phase 1–4 起点）
-│   ├── tau-v2-roadmap.md          # V2 扩展路线图（Phase 5–9 + Non-Goals）
-│   └── ts-agent-learning-guide.md # TS Agent 6 层知识体系
+│   ├── roadmap.md                 # 按特性组织的开发路线图总索引（含 Non-Goals）
+│   ├── features/                  # 独立功能设计与技术选型（YYMMDD-<slug>.md）
+│   ├── rfp/                       # 方向评估与架构权衡决策留档
+│   ├── notes/                     # 学习笔记与专题参考（ts-agent-harness-guide.md）
+│   └── archive/                   # 历史设计基线归档（nano-pi-design.md）
 └── src/
     ├── ai/                        # 厂商无关的模型协议与流式适配
     ├── core/                      # 核心 Agent Loop、工具契约与队列控制面
@@ -50,4 +52,4 @@ pnpm dev               # 启动交互式 CLI
 pnpm serve             # 启动 Headless HTTP/SSE 服务（http://127.0.0.1:3030）
 ```
 
-详见 [docs/architecture.md](./docs/architecture.md) 与 [docs/tau-v2-roadmap.md](./docs/tau-v2-roadmap.md)。
+详见 [docs/architecture.md](./docs/architecture.md) 与 [docs/roadmap.md](./docs/roadmap.md)。

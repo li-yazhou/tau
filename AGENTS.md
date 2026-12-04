@@ -7,13 +7,14 @@
 ## 1. 项目定位与当前进度
 
 - **项目名称**：`tau`（$\tau = 2\pi$，one full turn），由学习原型 `nano-pi` 演进而来，定位为**面向个人“学习沉淀 + 实战干活”的高度定制化 TypeScript Agent Harness**。
-- **已完成里程碑**：**V1（Phase 1 – Phase 4，Tag `v0.1.0`）** 已完整落地并通过单测与实机验证（OpenAI-compatible SSE 适配、核心 `TauAgent` 循环与队列控制面、四件套工具、JSONL 树状持久化与摘要压缩、插件钩子与危险命令审批、终端 CLI 与 Headless HTTP/SSE 调试台）。
-- **下一步路线**：严格按 [docs/tau-v2-roadmap.md](docs/tau-v2-roadmap.md) 的 **Phase 5 → Phase 9（B → C → D → E → F）** 顺序增量推进：
-  - Phase 5：动态插件热加载 + Skills 渐进式披露 + `AGENTS.md`/`TAU.md` 与 `.tau/memory.md`
-  - Phase 6：手写极简 `stdio` JSON-RPC 2.0 MCP 客户端与工具桥接
-  - Phase 7：`glob`/`grep` 只读检索 + 输出外部化落盘 + 指数退避重试与 Doom-Loop 熔断 + 只读并发批次与 `delegate_explore` 子 Agent
-  - Phase 8：轻量可插拔沙箱（`CommandExecutor`: Local / Docker / Seatbelt）+ 多会话控制面与 Web/SSE 异步审批挂起恢复
-  - Phase 9：TTFT/Token/Cache 可观测追踪 + JSONL 离线回放 + Trajectory Evals
+- **已完成基线**：**核心 Harness 基座（Tag `v0.1.0`）** 已完整落地并通过单测与实机验证（OpenAI-compatible SSE 适配、核心 `TauAgent` 循环与队列控制面、四件套工具、JSONL 树状持久化与摘要压缩、插件钩子与危险命令审批、终端 CLI 与 Headless HTTP/SSE 调试台）。
+- **特性路线图**：以特性为单位按 [docs/roadmap.md](docs/roadmap.md) 灵活推进（不预设版本号或 Phase 编号）：
+  - **优先推进 · ACP Surface 与 Paseo 接入**：标准 ACP Surface（`src/surfaces/acp.ts`）与 Paseo Provider 插件（见 [docs/features/261204-paseo-acp-integration.md](docs/features/261204-paseo-acp-integration.md)）
+  - **动态插件、Skills 与项目记忆**：动态插件热加载 + Skills 渐进式披露 + `AGENTS.md`/`TAU.md` 与 `.tau/memory.md`
+  - **极简 stdio MCP 客户端**：手写 `stdio` JSON-RPC 2.0 MCP 客户端与工具桥接
+  - **检索、韧性与子 Agent**：`glob`/`grep` 只读检索 + 输出外部化落盘 + 指数退避重试与 Doom-Loop 熔断 + 只读并发批次与 `delegate_explore` 子 Agent
+  - **轻量沙箱与多会话控制面**：`CommandExecutor`（Local / Docker / Seatbelt）+ 多会话控制面与 Web/SSE 异步审批挂起恢复
+  - **可观测性与 Evals**：TTFT/Token/Cache 可观测追踪 + JSONL 离线回放 + Trajectory Evals
 
 ---
 
@@ -54,12 +55,13 @@
    - 任何被 `abort()` 或 `steer()` 跳过的 `tool_use` 都必须补齐合成 `tool_result(isError: true)`，否则下一轮 LLM 请求会因 `tool_use`/`tool_result` 不配对报 400。
 3. **Ollama Cloud 思考链字段兼容**（`src/ai/adapters/openai.ts`）：
    - 必须同时解析 `delta.reasoning_content` 与 `delta.reasoning`。
-4. **WebStorm Mermaid 渲染兼容**（`docs/*.md`）：
+4. **WebStorm Mermaid 渲染兼容**（`docs/**/*.md`）：
    - 避免嵌套 `subgraph`、子图内 `direction` 指令与节点内联 `:::class` 简写；`sequenceDiagram` 中**禁止使用 `Loop` 作为 participant ID**（与保留关键字 `loop` 冲突）；配色统一使用浅底深字高对比柔和色系。
 
 ---
 
 ## 5. 开发与提交流程
 
-- **工作节奏**：每完成一个 Phase，先跑通 `tsc --noEmit` + `vitest run`，并同步勾选 [docs/tau-v2-roadmap.md](docs/tau-v2-roadmap.md) 对应清单项、在 [CHANGELOG.md](CHANGELOG.md) 的 `[Unreleased]` 区块记录摘要。
-- **Git 提交**：采用 Conventional Commits（如 `feat(phase5): ...`、`fix:`、`docs:`），除非用户明确要求，不要擅自 `git commit` 或 `git push`。
+- **文档组织约定**：路线图以特性为单位组织（不预设版本号或 Phase 编号）；中大型特性的详细设计与技术选型以 `YYMMDD-<slug>.md` 写入 `docs/features/` 并由 [docs/roadmap.md](docs/roadmap.md) 引用；重大方向评估或暂缓决策留档在 `docs/rfp/`；学习笔记与专题参考放 `docs/notes/`；历史设计基线放 `docs/archive/`。
+- **工作节奏**：每完成一个特性，先跑通 `tsc --noEmit` + `vitest run`，并同步更新 [docs/roadmap.md](docs/roadmap.md) 状态与对应 `docs/features/` 文档的实现清单、在 [CHANGELOG.md](CHANGELOG.md) 的 `[Unreleased]` 区块记录摘要。
+- **Git 提交**：采用 Conventional Commits（如 `feat(acp): ...`、`fix:`、`docs:`），除非用户明确要求，不要擅自 `git commit` 或 `git push`。

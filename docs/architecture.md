@@ -1,6 +1,6 @@
 # Tau ($\tau = 2\pi$) 整体架构图
 
-> 实线蓝色节点表示 **已实现基座（`v0.1.0`）**，虚线琥珀色节点表示 **规划扩展特性**。
+> 实线蓝色节点表示 **已实现能力（`v0.1.1`）**，虚线琥珀色节点表示 **规划扩展特性**。
 > 整套架构遵循 **“单向分层 + 状态闭环 + 外置扩展”**：核心循环不绑定任何具体模型厂商、存储介质、沙箱环境或 UI 形态。
 
 ---
@@ -89,8 +89,8 @@ graph TB
     classDef planned fill:#fef3c7,stroke:#d97706,stroke-width:1.5px,stroke-dasharray: 5 5,color:#78350f
     classDef os fill:#f1f5f9,stroke:#64748b,stroke-width:1.5px,color:#1e293b
 
-    class CLI,SERVER,LOOP,QUEUE,CONTRACT,AI_PROTO,OPENAI,JSONL,COMPACT,REG,SECURITY,BASE_TOOLS,EXEC done
-    class ACP,SM,OBS,CONC,RETRY,MEM,EXT_DYN,MCP,EXTRA_TOOLS planned
+    class CLI,ACP,SERVER,LOOP,QUEUE,CONTRACT,AI_PROTO,OPENAI,JSONL,COMPACT,REG,SECURITY,BASE_TOOLS,EXEC done
+    class SM,OBS,CONC,RETRY,MEM,EXT_DYN,MCP,EXTRA_TOOLS planned
     class RUNTIME os
 ```
 

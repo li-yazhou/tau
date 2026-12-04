@@ -7,7 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-05
+
+完成项目正式定名 `tau`、CLI 启动横幅、P0 安全底线与会话级审批优化，以及标准 ACP v1 Surface 与 Paseo Provider 插件接入。
+
 ### Added
+- **标准 ACP Surface 与 Paseo Provider 插件（MVP）**（[docs/features/261204-paseo-acp-integration.md](docs/features/261204-paseo-acp-integration.md)）：
+  - 新增零重型依赖的 JSON-RPC 2.0 ACP v1 stdio 入口（`src/surfaces/acp.ts`、`pnpm acp`），实现 `initialize`、`authenticate`、`session/new`、`session/prompt`、流式 `session/update`（`agent_thought_chunk` / `agent_message_chunk` / `tool_call` / `tool_call_update`）、`session/cancel` 与双向 `session/request_permission`（原生映射 `allow_once` / `allow_always` 会话授权 / `reject_once`，同时保留 L3 物理删除硬禁）。
+  - 新增 Paseo Provider 插件（`integrations/paseo-provider-tau/`，基于 `@getpaseo/plugin@0.19.1` 的 `runAcpProvider` 与 `assets/tau.svg` 图标），通过 `tsc --noEmit`、真实 Paseo SDK `session.opened` 握手与本机 Paseo `0.19.1` 加载诊断（`Status: Ready`）。
+  - 新增 ACP 协议全链路单测 `tests/acp.test.ts`。
 - **审批体验优化与会话级授权（安全护栏二期迭代）**（[docs/features/261204-approval-ux-session-grants.md](docs/features/261204-approval-ux-session-grants.md)）：
   - 新增 `ApprovalOutcome`（`"allow_once" | "allow_session" | "deny"`）与内存级 `SessionGrantStore`（`src/security/grants.ts`），对齐 ACP 权限语义；CLI 升级为 `[y/s/N]` 并新增 `/grants`、`/grants clear` 命令，且仅对简单命令提供 `grantKey` 防止复合命令搭便车，L3 红线永不可被会话授权绕过。
   - 升级 `DefaultSecurityPolicy`（`src/security/policy.ts`）：支持引号感知的纯只读管道、纯只读 `;`/`&&` 复合语句、无害 stderr 重定向（`2>/dev/null` / `2>&1`）与同目录无操作 `cd <cwd>`，补齐 `find`（严禁 `-delete`/`-exec`）、`sort`（严禁 `-o`）、`uniq`/`cut`/`tr`/`sw_vers`/`tsc --noEmit` 等零副作用只读白名单，并在 `bash` 工具描述中引导避免冗余 `cd`。

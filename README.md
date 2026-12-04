@@ -32,13 +32,16 @@ tau/
 │   ├── rfp/                       # 方向评估与暂缓决策留档（YYMMDD-<slug>.md）
 │   ├── notes/                     # 学习笔记与专题参考（ts-agent-harness-guide.md）
 │   └── archive/                   # 历史设计基线归档（nano-pi-design.md）
+├── integrations/
+│   └── paseo-provider-tau/        # Paseo ACP Provider 插件（基于 runAcpProvider）
 └── src/
     ├── ai/                        # 厂商无关的模型协议与流式适配
     ├── core/                      # 核心 Agent Loop、工具契约与队列控制面
+    ├── security/                  # Fail-Closed 分级策略、路径防逃逸、写前备份与会话授权
     ├── session/                   # 树状 Append-only 会话持久化与上下文压缩
-    ├── tools/                     # 极简四件套工具（read / write / edit / bash）
+    ├── tools/                     # 极简四件套工具（read / write / edit / bash）与 Seatbelt 沙箱
     ├── extensions/                # 类型安全插件与钩子体系
-    └── surfaces/                  # 交互入口（CLI / Headless HTTP+SSE Server）
+    └── surfaces/                  # 交互入口（CLI / ACP stdio / Headless HTTP+SSE Server）
 ```
 
 ## Quick Start
@@ -49,6 +52,7 @@ pnpm install
 pnpm typecheck
 pnpm test
 pnpm dev               # 启动交互式 CLI
+pnpm acp               # 启动标准 ACP stdio 服务（供 Paseo / IDE 接入）
 pnpm serve             # 启动 Headless HTTP/SSE 服务（http://127.0.0.1:3030）
 ```
 

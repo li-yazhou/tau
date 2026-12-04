@@ -1,6 +1,6 @@
 {
   "name": "tau",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Tau (τ = 2π) — a minimal, extensible personal TypeScript Agent Harness for learning and shipping.",
   "type": "module",
   "engines": {
@@ -9,6 +9,7 @@
   "scripts": {
     "dev": "tsx src/surfaces/cli.ts",
     "serve": "tsx src/surfaces/server.ts",
+    "acp": "tsx src/surfaces/acp.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest"

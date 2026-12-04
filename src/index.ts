@@ -90,5 +90,7 @@ export type {
   HookHandler,
   TauExtension,
 } from "./extensions/types.js";
+export { AcpStdioServer, createAcpServer } from "./surfaces/acp.js";
+export type { AcpServerOptions, AcpSessionFactoryParams } from "./surfaces/acp.js";
 export { createTauServer } from "./surfaces/server.js";
 export type { TauServerOptions } from "./surfaces/server.js";

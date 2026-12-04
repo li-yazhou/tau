@@ -3,7 +3,7 @@
 | 字段 | 内容 |
 | :--- | :--- |
 | **日期** | 2026-12-04 |
-| **状态** | `Accepted`（紧随 [安全底线与纵深防御](./261204-safety-guardrails.md) 之后优先推进） |
+| **状态** | `Done (MVP)`（标准 ACP Surface 与 Paseo Provider 插件已落地，通过 34 项单测与本机 Paseo `0.19.1` 实机加载及诊断 `Status: Ready` 验证） |
 | **选型结论** | 为 `tau` 新增标准 **ACP（Agent Client Protocol）** Surface，通过 Paseo `runAcpProvider()` 插件接入 |
 | **执行节奏** | **安全底线先行，紧接 ACP MVP**：先完成 Fail-Closed 策略引擎、写前备份与 Seatbelt 物理边界，再打通 ACP Surface + Paseo 插件，复用统一 `ApprovalHandler` 对接 `session/request_permission` |
 | **关联文档** | [安全底线与纵深防御](./261204-safety-guardrails.md) · [审批体验优化与会话级授权](./261204-approval-ux-session-grants.md) · [Electron 桌面端评估](../rfp/261203-electron-desktop-surface.md) · [architecture.md](../architecture.md) · [roadmap.md](../roadmap.md) |
@@ -139,11 +139,11 @@ graph TB
 
 ### 5.4 实现清单
 
-- [ ] 在 `tau` 中新增 `src/surfaces/acp.ts` 及 `tau --acp` / `pnpm acp` 入口（保证 `stdout` 仅输出 JSON-RPC 帧，日志统一走 `stderr`）
-- [ ] 实现 ACP 核心闭环：`initialize`、`session/new`、`session/prompt` + 流式 `session/update`（thinking / text / tool_call）、`session/cancel`（映射到 `agent.abort()`）
-- [ ] 将 [安全底线](./261204-safety-guardrails.md) 的统一 `ApprovalHandler` 桥接到 ACP `session/request_permission`
-- [ ] 编写极简 Paseo Provider 插件（`runAcpProvider`），在本机 Paseo 中验证流式对话、工具调用、中断与审批卡片闭环
-- [ ] 编写单元测试覆盖 ACP 协议交互与异常中止场景
+- [x] 在 `tau` 中新增 `src/surfaces/acp.ts` 及 `pnpm acp` 入口（保证 `stdout` 仅输出 JSON-RPC 2.0 帧，日志统一走 `stderr`，且支持回退加载 `tau` 仓库 `.env`）
+- [x] 实现 ACP 核心闭环：`initialize`、`authenticate`、`session/new`、`session/prompt` + 流式 `session/update`（thinking / text / tool_call / tool_call_update）、`session/cancel`（映射到 `agent.abort()` 并返回 `stopReason: "cancelled"`）
+- [x] 将 [安全底线](./261204-safety-guardrails.md) 与 [会话授权](./261204-approval-ux-session-grants.md) 的统一 `ApprovalHandler` 桥接到 ACP `session/request_permission`（`allow_once` / `allow_always` / `reject_once`，L3 红线仍由内核硬拒绝）
+- [x] 在 `integrations/paseo-provider-tau/` 编写 Paseo Provider 插件（基于 `@getpaseo/plugin@0.19.1` 的 `runAcpProvider`），通过 `tsc --noEmit`、真实 Paseo `session.opened` 握手，并已安装到本机 Paseo `0.19.1` 达到 `STATUS: running` / `Status: Ready`
+- [x] 编写单元测试 `tests/acp.test.ts` 覆盖 ACP 协议交互、权限审批（含 `allow_always` 与 L3 硬禁）与 `session/cancel` 异常中止场景
 - [ ] （后续增量）支持 `session/load` 历史会话回放，并在 Skills / MCP 特性落地后承接 `appendSystemPrompt` 与 `mcpServers` 透传
 
 ---

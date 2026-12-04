@@ -45,7 +45,7 @@ function getPackageVersion(): string {
   } catch {
     // Fallback if package.json cannot be read
   }
-  return "0.1.0";
+  return "0.1.1";
 }
 
 async function main(): Promise<void> {

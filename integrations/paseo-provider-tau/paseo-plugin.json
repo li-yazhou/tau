@@ -1,0 +1,8 @@
+{
+  "id": "paseo-provider-tau",
+  "name": "Tau Provider",
+  "media": [],
+  "requirements": {
+    "paseo": ">=0.18.1"
+  }
+}

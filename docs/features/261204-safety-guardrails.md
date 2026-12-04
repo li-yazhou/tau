@@ -6,7 +6,7 @@
 | **状态** | `Done`（P0 生命线 · 已完整落地并通过 29 项单元测试与严格类型检查） |
 | **对应知识层** | L3（内核级强制拦截）+ L5（路径守卫、策略引擎、写前备份与 Seatbelt 沙箱） |
 | **预计增量** | ~420 行 |
-| **关联文档** | [roadmap.md](../roadmap.md) · [architecture.md](../architecture.md) · [测试报告](../archive/261204-safety-guardrails-test-report.md) · [261204-paseo-acp-integration.md](./261204-paseo-acp-integration.md) · [261204-control-plane-sandbox.md](./261204-control-plane-sandbox.md) |
+| **关联文档** | [roadmap.md](../roadmap.md) · [architecture.md](../architecture.md) · [测试报告](../archive/261204-safety-guardrails-test-report.md) · [261204-approval-ux-session-grants.md](./261204-approval-ux-session-grants.md) · [261204-paseo-acp-integration.md](./261204-paseo-acp-integration.md) · [261204-control-plane-sandbox.md](./261204-control-plane-sandbox.md) |
 
 ---
 

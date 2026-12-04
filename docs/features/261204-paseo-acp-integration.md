@@ -6,7 +6,7 @@
 | **状态** | `Accepted`（紧随 [安全底线与纵深防御](./261204-safety-guardrails.md) 之后优先推进） |
 | **选型结论** | 为 `tau` 新增标准 **ACP（Agent Client Protocol）** Surface，通过 Paseo `runAcpProvider()` 插件接入 |
 | **执行节奏** | **安全底线先行，紧接 ACP MVP**：先完成 Fail-Closed 策略引擎、写前备份与 Seatbelt 物理边界，再打通 ACP Surface + Paseo 插件，复用统一 `ApprovalHandler` 对接 `session/request_permission` |
-| **关联文档** | [安全底线与纵深防御](./261204-safety-guardrails.md) · [Electron 桌面端评估](../rfp/261203-electron-desktop-surface.md) · [architecture.md](../architecture.md) · [roadmap.md](../roadmap.md) |
+| **关联文档** | [安全底线与纵深防御](./261204-safety-guardrails.md) · [审批体验优化与会话级授权](./261204-approval-ux-session-grants.md) · [Electron 桌面端评估](../rfp/261203-electron-desktop-surface.md) · [architecture.md](../architecture.md) · [roadmap.md](../roadmap.md) |
 
 ---
 

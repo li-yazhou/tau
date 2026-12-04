@@ -42,10 +42,11 @@ graph TB
         MCP["Stdio MCP 客户端桥接"]
     end
 
-    subgraph L5B["L5 · 工具与轻量沙箱 (tools)"]
+    subgraph L5B["L5 · 工具、安全护栏与轻量沙箱 (tools / security)"]
+        SECURITY["安全底线 · PolicyEngine / Backup / PathGuard"]
         BASE_TOOLS["四件套 · read / write / edit / bash"]
         EXTRA_TOOLS["glob / grep / 输出落盘 / 子 Agent"]
-        EXEC["CommandExecutor · Local / Docker / Seatbelt"]
+        EXEC["CommandExecutor · Seatbelt / Local / Docker"]
     end
 
     subgraph L1["L1 · Node.js 24 运行时基座"]
@@ -65,7 +66,8 @@ graph TB
     LOOP --> AI_PROTO
     LOOP --> JSONL
     LOOP --> REG
-    LOOP --> BASE_TOOLS
+    LOOP --> SECURITY
+    SECURITY --> BASE_TOOLS
 
     AI_PROTO --> RETRY
     RETRY --> OPENAI
@@ -88,7 +90,7 @@ graph TB
     classDef os fill:#f1f5f9,stroke:#64748b,stroke-width:1.5px,color:#1e293b
 
     class CLI,SERVER,LOOP,QUEUE,CONTRACT,AI_PROTO,OPENAI,JSONL,COMPACT,REG,BASE_TOOLS done
-    class ACP,SM,OBS,CONC,RETRY,MEM,EXT_DYN,MCP,EXTRA_TOOLS,EXEC planned
+    class ACP,SM,OBS,CONC,RETRY,MEM,EXT_DYN,MCP,SECURITY,EXTRA_TOOLS,EXEC planned
     class RUNTIME os
 ```
 
@@ -195,4 +197,4 @@ graph LR
 | `src/core/` | `ai`、`session`、`extensions` 的**抽象接口** | 具体厂商实现、具体 CLI/HTTP 入口 |
 | `src/surfaces/` | 装配所有具体实现（Composition Root） | — |
 
-相关文档：[基线原始设计](./archive/nano-pi-design.md) · [开发路线图](./roadmap.md) · [ACP 与 Paseo 接入](./features/261204-paseo-acp-integration.md) · [TS Agent Harness 指南](./notes/ts-agent-harness-guide.md)
+相关文档：[基线原始设计](./archive/nano-pi-design.md) · [开发路线图](./roadmap.md) · [安全底线设计](./features/261204-safety-guardrails.md) · [ACP 与 Paseo 接入](./features/261204-paseo-acp-integration.md) · [TS Agent Harness 指南](./notes/ts-agent-harness-guide.md)

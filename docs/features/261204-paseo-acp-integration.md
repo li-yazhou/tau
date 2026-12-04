@@ -3,10 +3,10 @@
 | 字段 | 内容 |
 | :--- | :--- |
 | **日期** | 2026-12-04 |
-| **状态** | `Accepted`（已决策采纳方案 B，并优先推进 ACP MVP） |
+| **状态** | `Accepted`（紧随 [安全底线与纵深防御](./261204-safety-guardrails.md) 之后优先推进） |
 | **选型结论** | 为 `tau` 新增标准 **ACP（Agent Client Protocol）** Surface，通过 Paseo `runAcpProvider()` 插件接入 |
-| **执行节奏** | **优先推进**：趁当前核心接口简洁，先打通最小 ACP MVP + Paseo 插件，后续所有特性开发可直接在 Paseo 中 dogfooding |
-| **关联文档** | [RFP-0001（Electron 桌面端评估）](../rfp/0001-electron-desktop-surface.md) · [architecture.md](../architecture.md) · [roadmap.md](../roadmap.md) |
+| **执行节奏** | **安全底线先行，紧接 ACP MVP**：先完成 Fail-Closed 策略引擎、写前备份与 Seatbelt 物理边界，再打通 ACP Surface + Paseo 插件，复用统一 `ApprovalHandler` 对接 `session/request_permission` |
+| **关联文档** | [安全底线与纵深防御](./261204-safety-guardrails.md) · [RFP-0001（Electron 桌面端评估）](../rfp/0001-electron-desktop-surface.md) · [architecture.md](../architecture.md) · [roadmap.md](../roadmap.md) |
 
 ---
 
@@ -133,7 +133,7 @@ graph TB
 | **MVP（本阶段）** | `session/new` | 接收 `cwd`（Paseo worktree 路径）等参数，按会话初始化 `TauAgent` + `JsonlSessionStore` 并返回 `sessionId` |
 | **MVP（本阶段）** | `session/prompt` + `session/update` | 驱动 `agent.run()`，流式推送 `agent_thought_chunk`、`agent_message_chunk`、`tool_call`、`tool_call_update` |
 | **MVP（本阶段）** | `session/cancel` | 触发 `agent.abort()`，安全中止当前轮次并保持消息协议自洽 |
-| **MVP（本阶段）** | `session/request_permission` | 挂载到 `ExtensionRegistry` 高危命令审批回调，实现 Paseo 异步审批卡片挂起与恢复 |
+| **MVP（本阶段）** | `session/request_permission` | 直接承接 [安全底线](./261204-safety-guardrails.md) 的统一 `ApprovalHandler` 回调，在 Paseo 原生弹出审批卡片（L3 物理删除等红线仍由内核硬拒绝） |
 | **二期增量** | `session/load` | 基于 `JsonlSessionStore` 恢复既有会话并向客户端回放历史 `session/update` |
 | **随 Skills / MCP 特性接通** | `appendSystemPrompt` / `mcpServers` | 承接 Paseo 注入的系统指令、Skills 发现与 MCP 工具桥接 |
 
@@ -141,7 +141,7 @@ graph TB
 
 - [ ] 在 `tau` 中新增 `src/surfaces/acp.ts` 及 `tau --acp` / `pnpm acp` 入口（保证 `stdout` 仅输出 JSON-RPC 帧，日志统一走 `stderr`）
 - [ ] 实现 ACP 核心闭环：`initialize`、`session/new`、`session/prompt` + 流式 `session/update`（thinking / text / tool_call）、`session/cancel`（映射到 `agent.abort()`）
-- [ ] 将 `ExtensionRegistry` 高危命令审批回调桥接到 ACP `session/request_permission`
+- [ ] 将 [安全底线](./261204-safety-guardrails.md) 的统一 `ApprovalHandler` 桥接到 ACP `session/request_permission`
 - [ ] 编写极简 Paseo Provider 插件（`runAcpProvider`），在本机 Paseo 中验证流式对话、工具调用、中断与审批卡片闭环
 - [ ] 编写单元测试覆盖 ACP 协议交互与异常中止场景
 - [ ] （后续增量）支持 `session/load` 历史会话回放，并在 Skills / MCP 特性落地后承接 `appendSystemPrompt` 与 `mcpServers` 透传

@@ -9,11 +9,12 @@
 - **项目名称**：`tau`（$\tau = 2\pi$，one full turn），由学习原型 `nano-pi` 演进而来，定位为**面向个人“学习沉淀 + 实战干活”的高度定制化 TypeScript Agent Harness**。
 - **已完成基线**：**核心 Harness 基座（Tag `v0.1.0`）** 已完整落地并通过单测与实机验证（OpenAI-compatible SSE 适配、核心 `TauAgent` 循环与队列控制面、四件套工具、JSONL 树状持久化与摘要压缩、插件钩子与危险命令审批、终端 CLI 与 Headless HTTP/SSE 调试台）。
 - **特性路线图**：以特性为单位按 [docs/roadmap.md](docs/roadmap.md) 灵活推进（不预设版本号或 Phase 编号）：
-  - **优先推进 · ACP Surface 与 Paseo 接入**：标准 ACP Surface（`src/surfaces/acp.ts`）与 Paseo Provider 插件（见 [docs/features/261204-paseo-acp-integration.md](docs/features/261204-paseo-acp-integration.md)）
+  - **最高优先级（P0 生命线）· 安全底线与纵深防御**：默认拒绝分级策略、物理删除绝对红线、写前自动备份、路径防逃逸与 macOS Seatbelt 沙箱（见 [docs/features/261204-safety-guardrails.md](docs/features/261204-safety-guardrails.md)）
+  - **紧随推进 · ACP Surface 与 Paseo 接入**：标准 ACP Surface（`src/surfaces/acp.ts`）与 Paseo Provider 插件（见 [docs/features/261204-paseo-acp-integration.md](docs/features/261204-paseo-acp-integration.md)）
   - **动态插件、Skills 与项目记忆**：动态插件热加载 + Skills 渐进式披露 + `AGENTS.md`/`TAU.md` 与 `.tau/memory.md`
   - **极简 stdio MCP 客户端**：手写 `stdio` JSON-RPC 2.0 MCP 客户端与工具桥接
   - **检索、韧性与子 Agent**：`glob`/`grep` 只读检索 + 输出外部化落盘 + 指数退避重试与 Doom-Loop 熔断 + 只读并发批次与 `delegate_explore` 子 Agent
-  - **轻量沙箱与多会话控制面**：`CommandExecutor`（Local / Docker / Seatbelt）+ 多会话控制面与 Web/SSE 异步审批挂起恢复
+  - **多会话控制面、异步审批与 Docker 沙箱扩展**：`DockerExecutor` + 多会话控制面与 Web/SSE 异步审批挂起恢复
   - **可观测性与 Evals**：TTFT/Token/Cache 可观测追踪 + JSONL 离线回放 + Trajectory Evals
 
 ---
@@ -37,6 +38,7 @@
 ## 3. 架构硬约束与 Non-Goals
 
 - **单向分层与零重型依赖**：严格遵守 [docs/architecture.md](docs/architecture.md) 中的依赖方向表——核心循环 `src/core/` 只依赖抽象接口，不耦合具体厂商、存储、沙箱或 UI；避免引入庞大第三方 Agent/SDK 框架，保持全仓库精炼可读。
+- **安全底线红线（不可回归）**：任何文件修改/命令执行默认走 Fail-Closed 审批（未注入审批器即拒绝）、覆写前强制自动备份、物理删除（`rm` / `unlink` / `git clean` 等）永久硬禁、macOS 下默认启用 `SeatbeltExecutor` 锁死工作区写边界（详见 [docs/features/261204-safety-guardrails.md](docs/features/261204-safety-guardrails.md)）。
 - **明确不做（Non-Goals）**：
   1. 不做重型沙箱内核（Firecracker / 自研 seccomp / 容器编排集群），仅做轻量 `CommandExecutor` 包装。
   2. 不做完整 LSP 客户端集成。

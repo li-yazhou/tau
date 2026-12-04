@@ -1,21 +1,21 @@
-# 特性设计：多会话控制面、异步审批与轻量可插拔沙箱
+# 特性设计：多会话控制面、异步审批与 Docker 沙箱扩展
 
 | 字段 | 内容 |
 | :--- | :--- |
 | **日期** | 2026-12-04 |
 | **状态** | `Draft`（规划中） |
-| **对应知识层** | L5（安全沙箱）+ L6（控制面与 HITL） |
-| **预计增量** | ~540 行 |
-| **关联文档** | [roadmap.md](../roadmap.md) · [architecture.md](../architecture.md) · [261204-paseo-acp-integration.md](./261204-paseo-acp-integration.md) · [RFP-0001](../rfp/0001-electron-desktop-surface.md) |
+| **对应知识层** | L5（Docker 沙箱扩展）+ L6（多会话控制面与 Web/SSE HITL） |
+| **预计增量** | ~400 行 |
+| **关联文档** | [roadmap.md](../roadmap.md) · [architecture.md](../architecture.md) · [261204-safety-guardrails.md](./261204-safety-guardrails.md) · [261204-paseo-acp-integration.md](./261204-paseo-acp-integration.md) · [RFP-0001](../rfp/0001-electron-desktop-surface.md) |
 
 ---
 
 ## 1. 目标
 
-1. 把 `bash.ts` 的底层命令执行抽象为可插拔 **`CommandExecutor`**，提供轻量级 **Docker / macOS Seatbelt 沙箱执行器**（配置即可切换，不做重型虚拟化）；
-2. 将 `server.ts` 升级为生产级多会话 **Headless Control Plane**，实现完整的 **Web/SSE 异步审批挂起与恢复（Human-in-the-Loop）**。
+1. 在 [安全底线与纵深防御](./261204-safety-guardrails.md) 已落地的 `CommandExecutor` / `LocalExecutor` / `SeatbeltExecutor` 基础上，扩展跨平台的轻量级 **`DockerExecutor`**（配置即可切换，不做重型虚拟化）；
+2. 将 `server.ts` 升级为生产级多会话 **Headless Control Plane**，实现完整的 **Web/SSE 异步审批挂起与恢复（Human-in-the-Loop）**，接入统一 `ApprovalHandler`。
 
-> 注：在已通过 [ACP 接入 Paseo](./261204-paseo-acp-integration.md) 的前提下，本特性实施时可优先聚焦于通用的 `CommandExecutor` 轻量沙箱与异步审批协调机制，按需精简自研 Web 前端投入。
+> 注：在已通过 [ACP 接入 Paseo](./261204-paseo-acp-integration.md) 的前提下，本特性实施时可按需精简自研 Web 前端投入，重点聚焦于 `DockerExecutor` 与通用多会话控制面。
 
 ---
 
@@ -91,7 +91,7 @@ export interface CommandExecutor {
 
 ## 5. 实现清单
 
-- [ ] 实现 `src/tools/executor.ts`（`CommandExecutor` + `LocalExecutor` / `DockerExecutor` / `SeatbeltExecutor`）并重构 `src/tools/bash.ts` 使用该接口
+- [ ] 在 `src/tools/executor.ts` 扩展 `DockerExecutor`（复用 [安全底线](./261204-safety-guardrails.md) 已落地的 `CommandExecutor` 接口）
 - [ ] 在 `src/core/types.ts` 扩展审批事件，实现 `src/surfaces/approval-coordinator.ts`
 - [ ] 实现 `src/surfaces/session-manager.ts`（多会话隔离与 `.tau/sessions/<id>.jsonl` 持久化）
 - [ ] 升级 `src/surfaces/server.ts` 暴露多会话 + 分支 + 审批 API 及新版 Web 调试台

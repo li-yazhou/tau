@@ -36,7 +36,7 @@ export function createBashTool(options: BashToolOptions = {}): AgentTool<typeof 
   return defineTool({
     name: "bash",
     description:
-      "Execute a shell command in the workspace directory (confined by macOS Seatbelt sandbox when available). Streams stdout/stderr live and kills the entire process group on timeout or abort.",
+      "Execute a shell command. Already runs in the workspace root (avoid redundant 'cd <cwd> && ...'). Prefer single read-only commands when inspecting files. Confined by macOS Seatbelt sandbox when available; streams stdout/stderr live and kills the entire process group on timeout or abort.",
     parameters: bashParameters,
     async execute(args, ctx) {
       if (ctx.signal.aborted) {

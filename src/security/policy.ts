@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { relative, resolve } from "node:path";
 import { resolveSafePath } from "./path-guard.js";
 import type {
@@ -104,15 +104,73 @@ export const FORBIDDEN_BASH_RULES: readonly ForbiddenCommandRule[] = [
 ];
 
 /**
+ * Quote-aware removal of strictly zero-side-effect stderr/fd redirections:
+ * `2>/dev/null`, `2> /dev/null`, `2>&1`, `1>&2`.
+ * Never strips real file redirections (`> file`, `>> file`, `2> file`) or anything inside quotes.
+ */
+function stripHarmlessFdRedirections(command: string): string {
+  let out = "";
+  let quote: "'" | '"' | null = null;
+
+  for (let i = 0; i < command.length; i++) {
+    const ch = command[i];
+    if (ch === undefined) continue;
+
+    if (quote === "'") {
+      out += ch;
+      if (ch === "'") quote = null;
+      continue;
+    }
+
+    if (quote === '"') {
+      out += ch;
+      if (ch === "\\" && i + 1 < command.length) {
+        out += command[++i] ?? "";
+      } else if (ch === '"') {
+        quote = null;
+      }
+      continue;
+    }
+
+    if (ch === "\\" && i + 1 < command.length) {
+      out += ch + (command[++i] ?? "");
+      continue;
+    }
+
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      out += ch;
+      continue;
+    }
+
+    const prev = i === 0 ? " " : (command[i - 1] ?? " ");
+    const atBoundary = /[\s;&|]/.test(prev);
+    if (atBoundary) {
+      const rest = command.slice(i);
+      const match = /^(?:2>\s*\/dev\/null|2>&1|1>&2)(?=$|[\s;&|])/.exec(rest);
+      if (match) {
+        out += " ";
+        i += match[0].length - 1;
+        continue;
+      }
+    }
+
+    out += ch;
+  }
+
+  return out;
+}
+
+/**
  * Quote-aware check for shell control/expansion syntax that disqualifies
  * L0 read-only execution or reusable session-prefix granting.
  * - Newlines are always rejected.
  * - Single-quoted strings are fully literal in bash.
  * - Double-quoted strings still expand backticks, `$(...)`, and `${...}`, so those are rejected.
- * - Unquoted `;`, `&`, `>`, `<`, `(`, `)`, backticks, and `$(` / `${` are always rejected.
- * - Unquoted `|` is rejected unless `allowSinglePipe` is true (and `||` is always rejected).
+ * - Unquoted `>`, `<`, `(`, `)`, backticks, `$(`, `${`, single `&`, and `||` are always rejected.
+ * - Unquoted `;`, `&&`, and single `|` are rejected unless `allowReadOnlyComposition` is true.
  */
-function hasUnsafeShellControl(command: string, allowSinglePipe: boolean): boolean {
+function hasUnsafeShellControl(command: string, allowReadOnlyComposition: boolean): boolean {
   if (/[\n\r]/.test(command)) {
     return true;
   }
@@ -153,28 +211,108 @@ function hasUnsafeShellControl(command: string, allowSinglePipe: boolean): boole
       quote = ch;
       continue;
     }
-    if (
-      ch === ";" ||
-      ch === "&" ||
-      ch === ">" ||
-      ch === "<" ||
-      ch === "`" ||
-      ch === "(" ||
-      ch === ")"
-    ) {
+    if (ch === ">" || ch === "<" || ch === "`" || ch === "(" || ch === ")") {
       return true;
     }
     if (ch === "$" && (next === "(" || next === "{")) {
       return true;
     }
+    if (ch === ";") {
+      if (!allowReadOnlyComposition) {
+        return true;
+      }
+      continue;
+    }
+    if (ch === "&") {
+      // Single `&` (backgrounding) is ALWAYS rejected; `&&` is allowed only in read-only composition mode
+      if (allowReadOnlyComposition && next === "&" && command[i + 2] !== "&") {
+        i++;
+        continue;
+      }
+      return true;
+    }
     if (ch === "|") {
-      if (!allowSinglePipe || next === "|") {
+      if (!allowReadOnlyComposition || next === "|") {
         return true;
       }
     }
   }
 
   return quote !== null;
+}
+
+/**
+ * Splits a shell command on unquoted `;` and `&&` into individual statements.
+ * Rejects unclosed quotes or empty statements (except benign trailing `;`).
+ */
+function splitReadOnlyStatements(command: string): string[] | null {
+  const statements: string[] = [];
+  let current = "";
+  let quote: "'" | '"' | null = null;
+
+  for (let i = 0; i < command.length; i++) {
+    const ch = command[i];
+    if (ch === undefined) continue;
+
+    if (quote !== null) {
+      current += ch;
+      if (ch === quote) {
+        quote = null;
+      } else if (ch === "\\" && quote === '"' && i + 1 < command.length) {
+        current += command[++i] ?? "";
+      }
+      continue;
+    }
+
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      current += ch;
+    } else if (ch === "\\" && i + 1 < command.length) {
+      current += ch + (command[++i] ?? "");
+    } else if (ch === ";") {
+      const trimmed = current.trim();
+      if (!trimmed) return null;
+      statements.push(trimmed);
+      current = "";
+    } else if (ch === "&" && command[i + 1] === "&") {
+      const trimmed = current.trim();
+      if (!trimmed) return null;
+      statements.push(trimmed);
+      current = "";
+      i++;
+    } else {
+      current += ch;
+    }
+  }
+
+  if (quote !== null) {
+    return null;
+  }
+  const tail = current.trim();
+  if (tail) {
+    statements.push(tail);
+  }
+  return statements.length > 0 ? statements : null;
+}
+
+function canonicalizeDir(dir: string): string {
+  const abs = resolve(dir);
+  try {
+    return realpathSync(abs);
+  } catch {
+    return abs;
+  }
+}
+
+function isSameCwdNoOpCd(segment: string, cwd: string | undefined): boolean {
+  if (!cwd) return false;
+  const tokens = tokenizeSimpleCommand(segment);
+  if (!tokens || tokens.length !== 2 || tokens[0] !== "cd") {
+    return false;
+  }
+  const target = tokens[1];
+  if (!target) return false;
+  return canonicalizeDir(resolve(cwd, target)) === canonicalizeDir(cwd);
 }
 
 const SAFE_NO_ARG_PATH_COMMANDS = new Set([
@@ -468,39 +606,68 @@ function isStrictReadOnlySingleSegment(segment: string): boolean {
 }
 
 /**
- * Strictly checks whether a bash command (or pure read-only pipeline) is guaranteed read-only (L0).
- * Errs on the side of caution: any redirection, chaining (`&&`/`||`/`;`), command substitution,
- * forbidden L3 pattern, or non-readonly pipe segment returns false.
+ * Strictly checks whether a bash command (including pure read-only pipelines,
+ * `;`/`&&`-chained read-only statements, harmless `2>/dev/null`/`2>&1`, and no-op `cd <cwd>`)
+ * is guaranteed read-only (L0).
+ * Errs on the side of caution: any real file redirection, backgrounding `&`, `||`,
+ * command substitution, forbidden L3 pattern, `cd` outside `cwd`, or non-readonly segment returns false.
  */
-export function isStrictReadOnlyBashCommand(command: string): boolean {
+export function isStrictReadOnlyBashCommand(command: string, cwd?: string): boolean {
   const trimmed = command.trim();
-  if (!trimmed || hasUnsafeShellControl(trimmed, true)) {
-    return false;
-  }
-  if (matchForbiddenBashCommand(trimmed)) {
+  if (!trimmed || matchForbiddenBashCommand(trimmed)) {
     return false;
   }
 
-  const segments = splitReadOnlyPipeline(trimmed);
-  if (!segments || segments.length === 0) {
+  const normalized = stripHarmlessFdRedirections(trimmed).trim();
+  if (!normalized || hasUnsafeShellControl(normalized, true)) {
     return false;
   }
 
-  return segments.every((segment) => isStrictReadOnlySingleSegment(segment));
+  const statements = splitReadOnlyStatements(normalized);
+  if (!statements || statements.length === 0) {
+    return false;
+  }
+
+  return statements.every((stmt) => {
+    if (isSameCwdNoOpCd(stmt, cwd)) {
+      return true;
+    }
+    const segments = splitReadOnlyPipeline(stmt);
+    if (!segments || segments.length === 0) {
+      return false;
+    }
+    return segments.every((segment) => isStrictReadOnlySingleSegment(segment));
+  });
 }
 
 /**
  * Derives a safe session-level grant key for a simple bash command (e.g. `bash:pnpm test`).
+ * Strips harmless `2>/dev/null` / `2>&1` and an optional leading no-op `cd <same-cwd> &&`.
  * Returns undefined for compound, piped, redirected, or substituted commands so they
  * can only be approved once (`allow_once`) and never piggyback on a session prefix grant.
  */
-export function deriveBashGrantKey(command: string): string | undefined {
+export function deriveBashGrantKey(command: string, cwd?: string): string | undefined {
   const trimmed = command.trim();
-  if (!trimmed || hasUnsafeShellControl(trimmed, false)) {
+  if (!trimmed) {
     return undefined;
   }
 
-  const tokens = tokenizeSimpleCommand(trimmed);
+  let normalized = stripHarmlessFdRedirections(trimmed).trim();
+
+  // Allow stripping a single leading no-op `cd <same-cwd> && <simple-command>`
+  if (cwd) {
+    const stmts = splitReadOnlyStatements(normalized);
+    if (stmts && stmts.length === 2 && stmts[0] && stmts[1] && isSameCwdNoOpCd(stmts[0], cwd)) {
+      // Verify the separator between stmts[0] and stmts[1] wasn't hidden behind unsafe control in stmts[1]
+      normalized = stmts[1];
+    }
+  }
+
+  if (!normalized || hasUnsafeShellControl(normalized, false)) {
+    return undefined;
+  }
+
+  const tokens = tokenizeSimpleCommand(normalized);
   if (!tokens || tokens.length === 0) {
     return undefined;
   }
@@ -633,11 +800,11 @@ export class DefaultSecurityPolicy implements SecurityPolicy {
         };
       }
 
-      if (isStrictReadOnlyBashCommand(command)) {
+      if (isStrictReadOnlyBashCommand(command, cwd)) {
         return { action: "allow", riskLevel: "read" };
       }
 
-      const grantKey = deriveBashGrantKey(command);
+      const grantKey = deriveBashGrantKey(command, cwd);
       return {
         action: "ask",
         request: {

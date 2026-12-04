@@ -225,9 +225,14 @@ describe("Safety Guardrails (P0 Security Baseline)", () => {
         "find src -type f | sort | uniq",
         "git log --oneline -n 10 | cut -d' ' -f1 | head -n 5",
         'grep -n "export" src/index.ts | wc -l',
+        // Real LLM read-only patterns: no-op cd <cwd>, 2>/dev/null, 2>&1, and pure read-only ; / && chains
+        `cd ${workDir} && git status --short 2>/dev/null | head -30; echo "---"; cat package.json 2>/dev/null | head -40`,
+        `cd ${workDir} && ls -a | head -20; echo "--- tests ---"; find . -path ./node_modules -prune -o -name '*.test.ts' -print 2>/dev/null`,
+        "ls && pwd",
+        "git status 2>&1 | head -n 5",
       ];
       for (const command of readOnlyCommands) {
-        expect(isStrictReadOnlyBashCommand(command), `Expected L0 allow: ${command}`).toBe(true);
+        expect(isStrictReadOnlyBashCommand(command, workDir), `Expected L0 allow: ${command}`).toBe(true);
         expect(
           policy.evaluate({ toolName: "bash", input: { command }, cwd: workDir })
         ).toEqual({ action: "allow", riskLevel: "read" });
@@ -237,8 +242,15 @@ describe("Safety Guardrails (P0 Security Baseline)", () => {
         "pnpm test",
         "node script.js",
         "echo hi > out.txt",
-        "ls && pwd",
+        "echo hi > /dev/null",
+        "git status 2>err.log",
+        "ls & pwd",
         "ls || pwd",
+        "ls && pnpm test",
+        "git status; echo bad > out.txt",
+        "cd /etc && cat passwd",
+        `cd ${workDir} && ls -a | head -20; find src -name '*.ts' | xargs wc -l | tail -1`,
+        `cd ${workDir} && ./node_modules/.bin/vitest run 2>&1 | tail -25`,
         "ls | tee out.txt",
         "cat README.md | sh",
         "sort -o out.txt README.md",
@@ -256,7 +268,7 @@ describe("Safety Guardrails (P0 Security Baseline)", () => {
         "mv a.txt b.txt",
       ];
       for (const command of approvalCommands) {
-        expect(isStrictReadOnlyBashCommand(command), `Expected NOT L0: ${command}`).toBe(false);
+        expect(isStrictReadOnlyBashCommand(command, workDir), `Expected NOT L0: ${command}`).toBe(false);
         const decision = policy.evaluate({
           toolName: "bash",
           input: { command },
@@ -264,6 +276,15 @@ describe("Safety Guardrails (P0 Security Baseline)", () => {
         });
         expect(decision.action, `Expected L2 ask: ${command}`).toBe("ask");
       }
+
+      // L3 red line still hard-denies even with no-op cd <cwd> &&
+      expect(
+        policy.evaluate({
+          toolName: "bash",
+          input: { command: `cd ${workDir} && rm notes.md` },
+          cwd: workDir,
+        }).action
+      ).toBe("deny");
     });
 
     it("derives scoped bash grantKeys only for simple commands without chaining or redirection", () => {
@@ -273,12 +294,16 @@ describe("Safety Guardrails (P0 Security Baseline)", () => {
         "bash:./node_modules/.bin/vitest"
       );
       expect(deriveBashGrantKey("node script.js")).toBe("bash:node");
+      expect(deriveBashGrantKey(`cd ${workDir} && ./node_modules/.bin/vitest run 2>&1`, workDir)).toBe(
+        "bash:./node_modules/.bin/vitest"
+      );
 
       // Compound, piped, or redirected commands must NOT receive a reusable session grantKey
-      expect(deriveBashGrantKey("pnpm test && echo hi")).toBeUndefined();
-      expect(deriveBashGrantKey("echo hi > out.txt")).toBeUndefined();
-      expect(deriveBashGrantKey("ls | tee out.txt")).toBeUndefined();
-      expect(deriveBashGrantKey("echo $(whoami)")).toBeUndefined();
+      expect(deriveBashGrantKey("pnpm test && echo hi", workDir)).toBeUndefined();
+      expect(deriveBashGrantKey("cd /etc && pnpm test", workDir)).toBeUndefined();
+      expect(deriveBashGrantKey("echo hi > out.txt", workDir)).toBeUndefined();
+      expect(deriveBashGrantKey("ls | tee out.txt", workDir)).toBeUndefined();
+      expect(deriveBashGrantKey("echo $(whoami)", workDir)).toBeUndefined();
     });
   });
 

@@ -55,16 +55,22 @@ export type ApprovalHandler = (
 
 ### 3.2 L0 严格只读 `bash` 精准扩容
 
-在坚持 **禁止任何重定向（`>`/`>>`/`<`）、命令替换（`$(...)`/`` `...` ``）、分号/逻辑链（`;`/`&&`/`||`）与工作区外路径** 的前提下，精准支持两类零写副作用场景：
+在坚持 **禁止任何真实文件写重定向（`> file` / `>> file` / `<`）、命令替换（`$(...)` / `` `...` ``）、后台符 `&`、逻辑或 `||` 与工作区外路径** 的前提下，结合真实模型（DeepSeek）实机反馈，精准支持以下零写副作用场景：
 
-1. **纯只读管道（Read-only Pipeline）**：
-   - 允许按未转义/未加引号的 `|` 拆分为多个子命令，**仅当每一段子命令都独立通过 L0 严格只读校验**时放行（例如 `git log --oneline -n 20 | wc -l`、`ls src | sort`、`grep -n foo src/index.ts | head -n 10`）。
-   - 只要管道中任意一段不属于严格只读（如 `| sh`、`| tee out.txt`、`| xargs ...`），整体立刻退回 L2 审批（或命中 L3 硬禁）。
-2. **补充零副作用诊断/检索命令**：
+1. **零副作用 stderr 重定向剥离**：
+   - 仅在引号外精准剥离 `2>/dev/null`（含 `2> /dev/null`）、`2>&1`、`1>&2`；任何指向真实文件的重定向（如 `> out.txt`、`2> err.log`、`>/dev/null`）仍严格拦截。
+2. **纯只读复合语句（`&&` / `;`）、纯只读管道（`|`）与同目录无操作 `cd`**：
+   - 先执行 L3 绝对红线硬禁检查；
+   - 按未加引号的 `;` / `&&` 拆分语句，若某段为 `cd <dir>` 且规范化后**严格等于当前 `cwd`**（常见模型冗余前缀），视为无操作放行（`cd` 到其他目录仍拦）；
+   - 每条语句按未加引号的单 `|` 拆分，**仅当全部语句的全部管道段均独立通过 L0 严格只读校验**时放行（例如 `cd <cwd> && git status --short 2>/dev/null | head -30; echo "---"; cat package.json 2>/dev/null | head -40`）。
+   - 只要任意一段不属于严格只读（如 `| tee out.txt`、`| sh`、`&& pnpm test`、`| xargs wc -l`），整体立刻退回 L2 审批（或命中 L3 硬禁）。
+3. **补充零副作用诊断/检索命令**：
    - 纯文本只读过滤器：`sort`、`uniq`、`cut`、`tr`（禁止 `sort -o` 写文件参数！）
    - 系统环境信息：`sw_vers`
    - 工作区只读 `find`：仅当不含 `-delete`、`-exec`、`-execdir`、`-ok`、`-okdir`、`-fprint`、`-fprint0`、`-fprintf`、`-fls` 且路径不逃逸工作区
    - 纯类型检查：`tsc --noEmit` 与 `./node_modules/.bin/tsc --noEmit`（仅限含 `--noEmit` 且无 `--outDir`/`--emitDeclarationOnly` 等写盘参数）
+4. **工具提示词源头减噪**：
+   - 在 `src/tools/bash.ts` 工具描述中明确告知模型命令已在工作区根目录执行，避免冗余拼接 `cd <cwd> && ...`，同时 `deriveBashGrantKey` 对仅带单个无操作 `cd <same-cwd> &&` + 无害 `2>&1` 的简单命令仍能正确提取会话前缀 `grantKey`。
 
 ### 3.3 CLI 交互升级（`[y/s/N]`）
 
@@ -101,5 +107,6 @@ src/
 - [x] 升级 `src/security/policy.ts`：支持纯只读管道校验、补齐无副作用只读白名单（含 `sort -o` / `find -exec` / `tsc` 写盘参数防护）并生成精确 `grantKey`
 - [x] 在 `src/core/agent-loop.ts` 接入 `SessionGrantStore`（确保 L3 永不命中会话授权、Fail-Closed 不回归）
 - [x] 更新 `src/surfaces/cli.ts` 支持 `[y/s/N]` 与 `/grants` / `/grants clear`
-- [x] 扩充 `tests/security.test.ts`（覆盖只读管道放行、管道夹带写命令拦截、`sort -o`/`find -delete` 防绕过、`allow_session` 记忆与 L3 不可绕过、授权撤销）
+- [x] 实机反馈增强：支持零副作用 `2>/dev/null` / `2>&1` 剥离、同目录无操作 `cd <cwd>`、纯只读 `;`/`&&` 复合语句校验，并在 `src/tools/bash.ts` 描述中引导模型避免冗余 `cd`
+- [x] 扩充 `tests/security.test.ts`（覆盖只读管道与复合只读语句、真实 DeepSeek 实机命令回归、管道夹带写命令拦截、`2>err.log`/`cd /etc`/`sort -o`/`find -delete` 防绕过、`allow_session` 记忆与 L3 不可绕过、授权撤销）
 - [x] 全量跑通 `./node_modules/.bin/tsc --noEmit` 与 `./node_modules/.bin/vitest run`

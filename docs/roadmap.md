@@ -19,8 +19,8 @@
 | **审批体验优化与会话级授权** | ✅ 已完成 (`v0.1.1`) | L3 + L5 + L6 | `[y/s/N]` 会话级授权记忆（对齐 ACP 权限语义）+ L0 纯只读管道精准扩容，消除审批疲劳；见 [261204-approval-ux-session-grants.md](./features/261204-approval-ux-session-grants.md) | ~160 行 |
 | **ACP Surface 与 Paseo 接入** | ✅ 已完成 (`v0.1.1` MVP) | L6 协议与控制面 | 标准 ACP Surface（`src/surfaces/acp.ts`）与 Paseo Provider 插件（`integrations/paseo-provider-tau/`）；见 [261204-paseo-acp-integration.md](./features/261204-paseo-acp-integration.md) | ~300 行 |
 | **联网搜索与网页抓取工具（DeepSeek / Ollama）** | ✅ 已完成 | L3 + L5 | 可插拔 `WebSearchProvider`（DeepSeek + Ollama）、`web_search` / `web_fetch`（L2 审批 + SSRF/防注入护栏）；见 [261205-web-search-tools.md](./features/261205-web-search-tools.md) | ~240 行 |
-| **动态插件加载、Skills 渐进披露与项目记忆** | 🚧 下一步优先推进 | L4 + L5 | 动态扩展热加载、Skills 按需披露、`AGENTS.md` / `.tau/memory.md`；见 [261204-extensions-skills-memory.md](./features/261204-extensions-skills-memory.md) | ~380 行 |
-| **极简 stdio MCP 客户端** | 📋 规划中 | L5 生态协议 | 零重型依赖 `stdio` JSON-RPC 2.0 MCP 客户端与工具桥接；见 [261204-stdio-mcp-client.md](./features/261204-stdio-mcp-client.md) | ~350 行 |
+| **动态插件加载、Skills 渐进披露与项目记忆** | ✅ 已完成 | L4 + L5 | 动态扩展热加载、Skills 按需披露、`AGENTS.md` / `.tau/memory.md`；见 [261204-extensions-skills-memory.md](./features/261204-extensions-skills-memory.md) | ~380 行 |
+| **极简 stdio MCP 客户端** | 🚧 下一步优先推进 | L5 生态协议 | 零重型依赖 `stdio` JSON-RPC 2.0 MCP 客户端与工具桥接；见 [261204-stdio-mcp-client.md](./features/261204-stdio-mcp-client.md) | ~350 行 |
 | **只读检索、输出外部化、韧性护栏与子 Agent 并发** | 📋 规划中 | L2 + L3 + L4 | `glob`/`grep`、超长输出落盘、指数退避重试、Doom-Loop 熔断、并发批次与 `delegate_explore`；见 [261204-retrieval-resilience-subagent.md](./features/261204-retrieval-resilience-subagent.md) | ~520 行 |
 | **多会话控制面、异步审批与 Docker 沙箱扩展** | 📋 规划中 | L5 + L6 | `DockerExecutor` 沙箱扩展、多会话控制面与 Web/SSE 异步审批；见 [261204-control-plane-sandbox.md](./features/261204-control-plane-sandbox.md) | ~400 行 |
 | **可观测性、离线回放与 Trajectory Evals** | 📋 规划中 | L6 生产闭环 | TTFT/Token/Cache 追踪、JSONL 离线回放与轨迹评测；见 [261204-observability-evals.md](./features/261204-observability-evals.md) | ~350 行 |

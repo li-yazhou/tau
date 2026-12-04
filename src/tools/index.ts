@@ -27,6 +27,7 @@ export {
   type SafePathOptions,
 } from "./path-guard.js";
 export { readTool } from "./read.js";
+export { createLoadSkillTool } from "./skill.js";
 export { createWebTools, wrapUntrustedWebContent } from "./web-search.js";
 export {
   createWebSearchProvider,

@@ -4,10 +4,15 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { OpenAIProvider } from "../ai/adapters/openai.js";
 import { TauAgent } from "../core/agent-loop.js";
+import { DynamicExtensionManager } from "../extensions/loader.js";
+import { ExtensionRegistry } from "../extensions/registry.js";
 import { JsonlSessionStore } from "../session/jsonl-store.js";
+import { composeSystemPrompt, loadProjectContext } from "../session/memory.js";
+import { discoverSkills } from "../skills/index.js";
 import {
   createBashTool,
   createDefaultCommandExecutor,
+  createLoadSkillTool,
   createWebSearchProvider,
   createWebTools,
   editTool,
@@ -280,28 +285,59 @@ if (isDirectExecution) {
       console.warn(msg);
     },
   });
-  const serverTools = [
-    readTool,
-    writeTool,
-    editTool,
-    createBashTool({ executor }),
-    ...(searchProvider ? createWebTools(searchProvider) : []),
-  ];
-  const agent = new TauAgent({
-    provider,
-    model,
-    tools: serverTools,
-    sessionStore,
-    systemPrompt:
-      "You are tau headless server agent. Safety policy: Fail-Closed mode is active; physical file deletion is permanently forbidden.",
-  });
+  void (async () => {
+    const cwd = process.cwd();
+    const extensions = new ExtensionRegistry({
+      onHookError: (event, err) => {
+        console.error(
+          `[extension error in ${event}] ${err instanceof Error ? err.message : String(err)}`
+        );
+      },
+    });
+    const extensionManager = new DynamicExtensionManager(cwd, extensions, {
+      onWarning: (filePath, message) => {
+        console.warn(`[extension warning: ${filePath}] ${message}`);
+      },
+      onError: (filePath, err) => {
+        console.error(
+          `[extension load failed: ${filePath}] ${err instanceof Error ? err.message : String(err)}`
+        );
+      },
+    });
+    await extensionManager.loadAll();
 
-  void agent.loadSession().then(() => {
+    const projectContext = loadProjectContext(cwd);
+    const skillRegistry = discoverSkills(cwd);
+    const serverTools = [
+      readTool,
+      writeTool,
+      editTool,
+      createBashTool({ executor }),
+      ...(searchProvider ? createWebTools(searchProvider) : []),
+      ...(skillRegistry.list().length > 0 ? [createLoadSkillTool(() => skillRegistry)] : []),
+    ];
+    const basePrompt =
+      "You are tau headless server agent. Safety policy: Fail-Closed mode is active; physical file deletion is permanently forbidden.";
+    const agent = new TauAgent({
+      provider,
+      model,
+      cwd,
+      tools: serverTools,
+      sessionStore,
+      extensions,
+      systemPrompt: composeSystemPrompt({
+        basePrompt,
+        projectContext,
+        skillsIndex: skillRegistry.buildPromptIndex(),
+      }),
+    });
+
+    await agent.loadSession();
     const server = createTauServer({ agent });
     server.listen(port, "127.0.0.1", () => {
       console.log(
         `tau headless server listening on http://127.0.0.1:${port} (safety: Fail-Closed, bash executor: ${executor.name})`
       );
     });
-  });
+  })();
 }

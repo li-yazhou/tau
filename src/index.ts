@@ -27,6 +27,7 @@ export {
   builtinTools,
   createBashTool,
   createDefaultCommandExecutor,
+  createLoadSkillTool,
   createWebSearchProvider,
   createWebTools,
   DeepSeekSearchProvider,
@@ -88,12 +89,40 @@ export type {
   SessionGrantReaderWriter,
 } from "./security/index.js";
 export { JsonlSessionStore } from "./session/jsonl-store.js";
+export {
+  appendProjectMemory,
+  composeSystemPrompt,
+  discoverProjectInstructions,
+  loadProjectContext,
+  readProjectMemory,
+} from "./session/memory.js";
+export type {
+  DiscoverInstructionsOptions,
+  ProjectContextBundle,
+} from "./session/memory.js";
 export { estimateMessagesTokens, SessionCompactor } from "./session/compactor.js";
 export type { CompactorOptions } from "./session/compactor.js";
 export type { SessionEntry } from "./session/types.js";
 export type { SessionStore } from "./session/store.js";
+export { discoverSkills, parseSkillFrontmatter } from "./skills/index.js";
+export type {
+  DiscoverSkillsOptions,
+  LoadedSkill,
+  ParsedSkillDocument,
+  SkillMetadata,
+  SkillRegistry,
+} from "./skills/index.js";
 export { ExtensionRegistry } from "./extensions/registry.js";
 export type { ExtensionRegistryOptions } from "./extensions/registry.js";
+export {
+  discoverExtensionFiles,
+  DynamicExtensionManager,
+  loadExtensionsFromDir,
+} from "./extensions/loader.js";
+export type {
+  DynamicExtensionLoaderOptions,
+  LoadedExtensionHandle,
+} from "./extensions/loader.js";
 export {
   createApprovalExtension,
   DEFAULT_DANGEROUS_BASH_PATTERNS,
@@ -102,6 +131,7 @@ export {
 export type { ApprovalExtensionOptions, DangerousPattern } from "./extensions/builtin/approval.js";
 export type {
   ExtensionAPI,
+  ExtensionCleanup,
   ExtensionEventMap,
   HookHandler,
   TauExtension,

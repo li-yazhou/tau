@@ -3,7 +3,7 @@
 | 字段 | 内容 |
 | :--- | :--- |
 | **日期** | 2026-12-04 |
-| **状态** | `Draft`（规划中） |
+| **状态** | `Done`（已完成） |
 | **对应知识层** | L4（上下文与记忆）+ L5（扩展微内核） |
 | **预计增量** | ~380 行 |
 | **关联文档** | [roadmap.md](../roadmap.md) · [architecture.md](../architecture.md) |
@@ -72,9 +72,9 @@ export interface ProjectContextBundle {
 
 ## 5. 实现清单
 
-- [ ] 实现 `src/skills/types.ts` 与 `src/skills/loader.ts`（轻量 YAML frontmatter 解析 + 字典序 Prompt 索引生成）
-- [ ] 实现 `src/tools/skill.ts`（`load_skill` 按需展开 SOP 正文）
-- [ ] 实现 `src/session/memory.ts`（自动发现 `AGENTS.md` / `TAU.md` + 读写 `.tau/memory.md`）
-- [ ] 实现 `src/extensions/loader.ts`（动态扫描加载 `.tau/extensions/` 并支持 `unload` / reload）
-- [ ] 在 CLI 中接入动态插件目录、Skills 与项目记忆，新增 `/skills`、`/extensions`、`/reload`、`/remember <note>` 命令
-- [ ] 编写单元测试 `tests/skills-memory-loader.test.ts`
+- [x] 实现 `src/skills/types.ts`、`src/skills/loader.ts` 与 `src/skills/index.ts`（轻量 YAML frontmatter 解析 + ASCII 字典序 Prompt 索引生成）
+- [x] 实现 `src/tools/skill.ts`（`load_skill` 按需展开 SOP 正文，`readOnly: true` 享 L0 自动放行）
+- [x] 实现 `src/session/memory.ts`（向上至 `.git` 根目录自动发现 `AGENTS.md` / `TAU.md` + 读写 `.tau/memory.md` + 缓存友好 `composeSystemPrompt`）
+- [x] 增强 `src/extensions/registry.ts`（`unregisterTool` + 可逆隔离 `useScoped` + 初始化抛错自动回滚）并实现 `src/extensions/loader.ts`（`DynamicExtensionManager` 动态扫描 `.tau/extensions/*.{ts,js,mjs}`、异常隔离与热重载）
+- [x] 在 `TauAgent` 新增 `setSystemPrompt` / `getActiveToolNames`，并在 CLI、ACP Surface 与 Headless Server 全部接入动态插件、Skills 与项目记忆；CLI 新增 `/skills`、`/extensions`、`/reload`、`/remember [note]` 命令
+- [x] 编写单元测试 `tests/skills-memory-loader.test.ts`（10 项用例全绿，全库 50/50 通过）

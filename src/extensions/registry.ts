@@ -45,12 +45,84 @@ export class ExtensionRegistry implements ExtensionAPI {
     this.registeredTools.push(tool);
   }
 
+  unregisterTool(tool: AgentTool): boolean {
+    const idx = this.registeredTools.lastIndexOf(tool);
+    if (idx === -1) {
+      return false;
+    }
+    this.registeredTools.splice(idx, 1);
+    return true;
+  }
+
   getRegisteredTools(): readonly AgentTool[] {
     return this.registeredTools;
   }
 
   async use(extension: TauExtension): Promise<void> {
     await extension(this);
+  }
+
+  /**
+   * Registers an extension within an isolated, reversible scope.
+   * Calling the returned disposer removes every hook and tool registered by
+   * this extension and runs its optional cleanup function.
+   * If initialization throws, partial registrations are rolled back automatically.
+   */
+  async useScoped(extension: TauExtension): Promise<() => void> {
+    const disposers: Array<() => void> = [];
+    let disposed = false;
+
+    const disposeAll = (): void => {
+      if (disposed) {
+        return;
+      }
+      disposed = true;
+      for (let i = disposers.length - 1; i >= 0; i--) {
+        const fn = disposers[i];
+        if (!fn) continue;
+        try {
+          fn();
+        } catch {
+          // Ensure a failing cleanup never prevents remaining hooks/tools from unloading
+        }
+      }
+      disposers.length = 0;
+    };
+
+    const scopedApi: ExtensionAPI = {
+      on: (event, handler) => {
+        const unsub = this.on(event, handler);
+        let removed = false;
+        const wrappedUnsub = (): void => {
+          if (removed) return;
+          removed = true;
+          unsub();
+        };
+        disposers.push(wrappedUnsub);
+        return wrappedUnsub;
+      },
+      registerTool: (tool) => {
+        this.registerTool(tool);
+        let removed = false;
+        disposers.push(() => {
+          if (removed) return;
+          removed = true;
+          this.unregisterTool(tool);
+        });
+      },
+    };
+
+    try {
+      const cleanup = await extension(scopedApi);
+      if (typeof cleanup === "function") {
+        disposers.push(cleanup);
+      }
+    } catch (err) {
+      disposeAll();
+      throw err;
+    }
+
+    return disposeAll;
   }
 
   async runBeforeLlmCall(

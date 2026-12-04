@@ -4,13 +4,22 @@ import * as readline from "node:readline/promises";
 import { stdin as input, stdout as output } from "node:process";
 import { OpenAIProvider } from "../ai/adapters/openai.js";
 import { TauAgent } from "../core/agent-loop.js";
+import type { AgentTool } from "../core/tool.js";
+import { DynamicExtensionManager } from "../extensions/loader.js";
 import { ExtensionRegistry } from "../extensions/registry.js";
 import type { ApprovalOutcome, ApprovalRequest } from "../security/types.js";
 import { SessionCompactor } from "../session/compactor.js";
 import { JsonlSessionStore } from "../session/jsonl-store.js";
 import {
+  appendProjectMemory,
+  composeSystemPrompt,
+  loadProjectContext,
+} from "../session/memory.js";
+import { discoverSkills } from "../skills/index.js";
+import {
   createBashTool,
   createDefaultCommandExecutor,
+  createLoadSkillTool,
   createWebSearchProvider,
   createWebTools,
   editTool,
@@ -94,6 +103,10 @@ async function main(): Promise<void> {
     ...(baseUrl ? { baseUrl } : {}),
   });
 
+  const cwd = process.cwd();
+  const baseSystemPrompt =
+    "You are tau, a concise and pragmatic personal coding & learning assistant. You have access to read, write, edit, and bash tools in the current workspace. Inspect files before editing, keep changes minimal, and report results accurately. Safety policy: physical file deletion is permanently forbidden—never attempt rm, unlink, rmdir, or git clean; if a file needs to be deleted, instruct the user to delete it manually.";
+
   const compactor = new SessionCompactor({ provider, model });
   const extensions = new ExtensionRegistry({
     onHookError: (event, err) => {
@@ -102,8 +115,42 @@ async function main(): Promise<void> {
       );
     },
   });
+  const extensionManager = new DynamicExtensionManager(cwd, extensions, {
+    onWarning: (filePath, message) => {
+      output.write(`${YELLOW}[extension warning: ${filePath}]${RESET} ${message}\n`);
+    },
+    onError: (filePath, err) => {
+      output.write(
+        `${RED}[extension load failed: ${filePath}]${RESET} ${err instanceof Error ? err.message : String(err)}\n`
+      );
+    },
+  });
+  await extensionManager.loadAll();
 
-  const rl = readline.createInterface({ input, output });
+  let projectContext = loadProjectContext(cwd);
+  let skillRegistry = discoverSkills(cwd);
+  const skillToolHolder: { dispose: (() => void) | null } = { dispose: null };
+
+  const syncSkillTool = async (): Promise<void> => {
+    skillToolHolder.dispose?.();
+    skillToolHolder.dispose = null;
+    if (skillRegistry.list().length > 0) {
+      const loadSkillTool = createLoadSkillTool(() => skillRegistry);
+      skillToolHolder.dispose = await extensions.useScoped((api) => {
+        api.registerTool(loadSkillTool);
+      });
+    }
+  };
+  await syncSkillTool();
+
+  const buildSystemPrompt = (): string =>
+    composeSystemPrompt({
+      basePrompt: baseSystemPrompt,
+      projectContext,
+      skillsIndex: skillRegistry.buildPromptIndex(),
+    });
+
+  let rl: readline.Interface | null = null;
   let isRunningTurn = false;
   let abortRequested = false;
   let rawModeSuspended = false;
@@ -112,14 +159,14 @@ async function main(): Promise<void> {
     if (input.isTTY && isRunningTurn && !rawModeSuspended) {
       rawModeSuspended = true;
       input.setRawMode(false);
-      rl.resume();
+      rl?.resume();
     }
   };
 
   const restoreRawMode = (): void => {
     if (input.isTTY && isRunningTurn && rawModeSuspended) {
       rawModeSuspended = false;
-      rl.pause();
+      rl?.pause();
       input.setRawMode(true);
       input.resume();
     }
@@ -154,6 +201,9 @@ async function main(): Promise<void> {
       const promptLine = req.grantKey
         ? `  Allow? [y] once / [s] session (${CYAN}${req.grantKey}${RESET}) / [N] deny: `
         : `  Allow this action once? [y/N] `;
+      if (!rl) {
+        return "deny";
+      }
       const answer = await rl.question(
         `\n${RED}[${tag}]${RESET} ${YELLOW}${req.summary}${RESET}\n` +
           `  Reason: ${DIM}${req.reason}${RESET}\n` +
@@ -180,6 +230,7 @@ async function main(): Promise<void> {
   const agent = new TauAgent({
     provider,
     model,
+    cwd,
     tools: cliTools,
     sessionStore,
     compactor,
@@ -187,11 +238,12 @@ async function main(): Promise<void> {
     security: {
       onApproval: requestCliApproval,
     },
-    systemPrompt:
-      "You are tau, a concise and pragmatic personal coding & learning assistant. You have access to read, write, edit, and bash tools in the current workspace. Inspect files before editing, keep changes minimal, and report results accurately. Safety policy: physical file deletion is permanently forbidden—never attempt rm, unlink, rmdir, or git clean; if a file needs to be deleted, instruct the user to delete it manually.",
+    systemPrompt: buildSystemPrompt(),
   });
 
   await agent.loadSession();
+
+  rl = readline.createInterface({ input, output });
 
   const onSigInt = (): void => {
     if (isRunningTurn) {
@@ -202,7 +254,7 @@ async function main(): Promise<void> {
       }
     } else {
       output.write("\nBye!\n");
-      rl.close();
+      rl?.close();
       process.exit(0);
     }
   };
@@ -214,7 +266,7 @@ async function main(): Promise<void> {
       version: getPackageVersion(),
       model,
       ...(baseUrl ? { baseUrl } : {}),
-      tools: cliTools.map((t) => t.name),
+      tools: agent.getActiveToolNames(),
       sandbox: executor.name,
       sessionPath,
       messageCount: agent.getMessages().length,
@@ -245,8 +297,84 @@ async function main(): Promise<void> {
         continue;
       }
       if (trimmed === "/tools") {
+        const activeTools = new Map<string, AgentTool>();
         for (const tool of cliTools) {
+          activeTools.set(tool.name, tool);
+        }
+        for (const tool of extensions.getRegisteredTools()) {
+          activeTools.set(tool.name, tool);
+        }
+        for (const tool of activeTools.values()) {
           output.write(`${YELLOW}${tool.name}${RESET}: ${DIM}${tool.description}${RESET}\n`);
+        }
+        continue;
+      }
+      if (trimmed === "/skills") {
+        const skills = skillRegistry.list();
+        if (skills.length === 0) {
+          output.write(`${DIM}(no skills found in .tau/skills/)${RESET}\n`);
+        } else {
+          output.write(`${GREEN}Discovered skills (${skills.length}):${RESET}\n`);
+          for (const skill of skills) {
+            output.write(
+              `  - ${CYAN}${skill.name}${RESET}: ${skill.description} ${DIM}(${skill.filePath})${RESET}\n`
+            );
+          }
+        }
+        continue;
+      }
+      if (trimmed === "/extensions") {
+        const loaded = extensionManager.list();
+        if (loaded.length === 0) {
+          output.write(`${DIM}(no dynamic extensions loaded from .tau/extensions/)${RESET}\n`);
+        } else {
+          output.write(`${GREEN}Loaded dynamic extensions (${loaded.length}):${RESET}\n`);
+          for (const ext of loaded) {
+            output.write(`  - ${CYAN}${ext.name}${RESET} ${DIM}(${ext.filePath})${RESET}\n`);
+          }
+        }
+        continue;
+      }
+      if (trimmed === "/reload") {
+        await extensionManager.reloadAll();
+        projectContext = loadProjectContext(cwd);
+        skillRegistry = discoverSkills(cwd);
+        await syncSkillTool();
+        agent.setSystemPrompt(buildSystemPrompt());
+        output.write(
+          `${GREEN}Reloaded:${RESET} ${extensionManager.list().length} extension(s), ` +
+            `${skillRegistry.list().length} skill(s), ` +
+            `${projectContext.instructionFiles.length} instruction file(s)` +
+            `${projectContext.memoryNotes ? ", project memory loaded" : ""}\n`
+        );
+        continue;
+      }
+      if (trimmed === "/remember") {
+        if (!projectContext.memoryNotes) {
+          output.write(
+            `${DIM}(.tau/memory.md is empty; use "/remember <note>" to save a persistent project note)${RESET}\n`
+          );
+        } else {
+          output.write(`${GREEN}Project memory (${projectContext.memoryFilePath}):${RESET}\n`);
+          output.write(`${projectContext.memoryNotes}\n`);
+        }
+        continue;
+      }
+      if (trimmed.startsWith("/remember ")) {
+        const note = trimmed.slice("/remember ".length).trim();
+        if (!note) {
+          output.write(`${DIM}Usage: /remember <note>${RESET}\n`);
+          continue;
+        }
+        try {
+          const saved = await appendProjectMemory(cwd, note);
+          projectContext = loadProjectContext(cwd);
+          agent.setSystemPrompt(buildSystemPrompt());
+          output.write(`${GREEN}Saved memory to ${saved.filePath}:${RESET} ${saved.entry}\n`);
+        } catch (err) {
+          output.write(
+            `${RED}Failed to save memory:${RESET} ${err instanceof Error ? err.message : String(err)}\n`
+          );
         }
         continue;
       }
@@ -413,6 +541,8 @@ async function main(): Promise<void> {
       }
     }
   } finally {
+    skillToolHolder.dispose?.();
+    extensionManager.unloadAll();
     rl.off("SIGINT", onSigInt);
     process.off("SIGINT", onSigInt);
     rl.close();

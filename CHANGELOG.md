@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **动态插件加载、Skills 渐进式披露与项目记忆**（[docs/features/261204-extensions-skills-memory.md](docs/features/261204-extensions-skills-memory.md)）：
+  - 新增 Skills 渐进式披露体系（`src/skills/types.ts`、`src/skills/loader.ts`、`src/tools/skill.ts`）：零第三方依赖解析 `.tau/skills/*/SKILL.md` YAML frontmatter（支持单行、引号与多行块标量），按 ASCII 字典序生成 Prompt Cache 友好的紧凑索引，并提供 `readOnly: true`（L0 自动放行）的 `load_skill` 工具按需展开 SOP 正文（无 Skills 时零 Token 开销）。
+  - 新增项目级指令发现与跨会话记忆（`src/session/memory.ts`）：从 `cwd` 向上至最近 `.git` 根目录由外到内合并 `AGENTS.md` / `TAU.md`，支持读写与追加 `.tau/memory.md`，并通过 `composeSystemPrompt` 保证静态系统提示前缀字节级稳定。
+  - 新增可逆作用域扩展与热重载加载器（`src/extensions/registry.ts` `useScoped` / `unregisterTool` + `src/extensions/loader.ts` `DynamicExtensionManager`）：扫描 `.tau/extensions/*.{ts,js,mjs}` 动态 ESM 加载，单文件语法/初始化错误完全隔离且自动回滚局部注册，`reloadAll()` 无钩子/工具泄漏。
+  - 在 `TauAgent` 新增 `setSystemPrompt` 与 `getActiveToolNames`，并在 CLI、ACP Surface（含 `load_skill` 的 `read` 映射）与 Headless Server 全面接入；CLI 新增 `/skills`、`/extensions`、`/reload`、`/remember [note]` 命令，新增单元测试 `tests/skills-memory-loader.test.ts`。
 - **联网搜索与网页抓取工具（DeepSeek / Ollama）**（[docs/features/261205-web-search-tools.md](docs/features/261205-web-search-tools.md)）：
   - 新增可插拔 `WebSearchProvider`（`src/tools/web-search-provider.ts`），零第三方依赖支持 **DeepSeek Search/Fetch API**（`POST /v1/tools/search` & `/fetch`）与 **Ollama Cloud Search/Fetch API**（`POST /api/web_search` & `/api/web_fetch`，含 200 空响应体限额检测），通过 `TAU_SEARCH_PROVIDER=auto|deepseek|ollama|none` 按需装配（未配置 Key 时零 Token 开销）。
   - 新增 `web_search` / `web_fetch` 工具（`src/tools/web-search.ts`）与 `validatePublicHttpUrl` SSRF 防护（`src/security/url-guard.ts`），默认归入 **L2 审批**（支持 `tool:web_search` / `tool:web_fetch` 会话授权，SSRF/内网地址在策略层直接 L3 硬拒），结果统一做 32KB 截断与防 Prompt Injection 边界包装。

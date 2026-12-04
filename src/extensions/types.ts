@@ -26,4 +26,8 @@ export interface ExtensionAPI {
   registerTool(tool: AgentTool): void;
 }
 
-export type TauExtension = (api: ExtensionAPI) => void | Promise<void>;
+export type ExtensionCleanup = () => void;
+
+export type TauExtension = (
+  api: ExtensionAPI
+) => void | ExtensionCleanup | Promise<void | ExtensionCleanup>;

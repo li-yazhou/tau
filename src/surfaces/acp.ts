@@ -5,12 +5,17 @@ import type { Readable, Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { OpenAIProvider } from "../ai/adapters/openai.js";
 import { TauAgent } from "../core/agent-loop.js";
+import { DynamicExtensionManager } from "../extensions/loader.js";
+import { ExtensionRegistry } from "../extensions/registry.js";
 import type { ApprovalHandler, ApprovalOutcome, ApprovalRequest } from "../security/types.js";
 import { SessionCompactor } from "../session/compactor.js";
 import { JsonlSessionStore } from "../session/jsonl-store.js";
+import { composeSystemPrompt, loadProjectContext } from "../session/memory.js";
+import { discoverSkills } from "../skills/index.js";
 import {
   createBashTool,
   createDefaultCommandExecutor,
+  createLoadSkillTool,
   createWebSearchProvider,
   createWebTools,
   editTool,
@@ -73,6 +78,7 @@ function mapToolKind(toolName: string): AcpToolKind {
     case "read":
     case "glob":
     case "grep":
+    case "load_skill":
       return "read";
     case "write":
     case "edit":
@@ -90,10 +96,14 @@ function mapToolKind(toolName: string): AcpToolKind {
 
 function formatToolTitle(toolName: string, input: Record<string, unknown>): string {
   const pathVal = typeof input["path"] === "string" ? input["path"] : undefined;
+  const nameVal = typeof input["name"] === "string" ? input["name"] : undefined;
   const cmdVal = typeof input["command"] === "string" ? input["command"] : undefined;
   const queryVal = typeof input["query"] === "string" ? input["query"] : undefined;
   const urlVal = typeof input["url"] === "string" ? input["url"] : undefined;
 
+  if (toolName === "load_skill" && nameVal) {
+    return `${toolName} ${nameVal}`;
+  }
   if (pathVal) {
     return `${toolName} ${pathVal}`;
   }
@@ -737,7 +747,7 @@ function createDefaultAcpAgentFactory(stderr: Writable): AcpServerOptions["creat
     },
   });
 
-  return ({ sessionId, cwd, onApproval }) => {
+  return async ({ sessionId, cwd, onApproval }) => {
     loadEnvWithFallback(cwd);
 
     const providerName = (
@@ -772,6 +782,33 @@ function createDefaultAcpAgentFactory(stderr: Writable): AcpServerOptions["creat
     const compactor = new SessionCompactor({ provider, model });
     const sessionPath = join(cwd, ".tau", "acp-sessions", `${sessionId}.jsonl`);
     const sessionStore = new JsonlSessionStore(sessionPath);
+    const extensions = new ExtensionRegistry({
+      onHookError: (event, err) => {
+        if (!stderr.writableEnded) {
+          stderr.write(
+            `[tau:acp] extension error in ${event}: ${err instanceof Error ? err.message : String(err)}\n`
+          );
+        }
+      },
+    });
+    const extensionManager = new DynamicExtensionManager(cwd, extensions, {
+      onWarning: (filePath, message) => {
+        if (!stderr.writableEnded) {
+          stderr.write(`[tau:acp] extension warning (${filePath}): ${message}\n`);
+        }
+      },
+      onError: (filePath, err) => {
+        if (!stderr.writableEnded) {
+          stderr.write(
+            `[tau:acp] extension load failed (${filePath}): ${err instanceof Error ? err.message : String(err)}\n`
+          );
+        }
+      },
+    });
+    await extensionManager.loadAll();
+
+    const projectContext = loadProjectContext(cwd);
+    const skillRegistry = discoverSkills(cwd);
     const searchProvider = createWebSearchProvider({
       onWarning: (msg) => {
         if (!stderr.writableEnded) {
@@ -785,7 +822,11 @@ function createDefaultAcpAgentFactory(stderr: Writable): AcpServerOptions["creat
       editTool,
       createBashTool({ executor }),
       ...(searchProvider ? createWebTools(searchProvider) : []),
+      ...(skillRegistry.list().length > 0 ? [createLoadSkillTool(() => skillRegistry)] : []),
     ];
+
+    const basePrompt =
+      "You are tau, a concise and pragmatic personal coding & learning assistant running via ACP. You have access to read, write, edit, and bash tools in the current workspace. Inspect files before editing, keep changes minimal, and report results accurately. Safety policy: physical file deletion is permanently forbidden—never attempt rm, unlink, rmdir, or git clean; if a file needs to be deleted, instruct the user to delete it manually.";
 
     return new TauAgent({
       provider,
@@ -794,9 +835,13 @@ function createDefaultAcpAgentFactory(stderr: Writable): AcpServerOptions["creat
       tools,
       sessionStore,
       compactor,
+      extensions,
       security: { onApproval },
-      systemPrompt:
-        "You are tau, a concise and pragmatic personal coding & learning assistant running via ACP. You have access to read, write, edit, and bash tools in the current workspace. Inspect files before editing, keep changes minimal, and report results accurately. Safety policy: physical file deletion is permanently forbidden—never attempt rm, unlink, rmdir, or git clean; if a file needs to be deleted, instruct the user to delete it manually.",
+      systemPrompt: composeSystemPrompt({
+        basePrompt,
+        projectContext,
+        skillsIndex: skillRegistry.buildPromptIndex(),
+      }),
     });
   };
 }

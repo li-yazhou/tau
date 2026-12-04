@@ -47,7 +47,7 @@ export interface AgentLoopConfig {
 export class TauAgent implements AgentRuntime {
   private readonly provider: LLMProvider;
   private readonly model: string;
-  private readonly systemPrompt: string;
+  private systemPrompt: string;
   private readonly baseTools: AgentTool[];
   private readonly cwd: string;
   private readonly maxTurns: number;
@@ -88,6 +88,18 @@ export class TauAgent implements AgentRuntime {
 
   getSessionGrants(): SessionGrantReaderWriter {
     return this.sessionGrants;
+  }
+
+  getSystemPrompt(): string {
+    return this.systemPrompt;
+  }
+
+  setSystemPrompt(prompt: string): void {
+    this.systemPrompt = prompt;
+  }
+
+  getActiveToolNames(): string[] {
+    return [...this.getActiveToolMap().keys()];
   }
 
   getMessages(): readonly Message[] {

@@ -39,7 +39,7 @@ tau/
     ├── core/                      # 核心 Agent Loop、工具契约与队列控制面
     ├── security/                  # Fail-Closed 分级策略、路径防逃逸、写前备份与会话授权
     ├── session/                   # 树状 Append-only 会话持久化与上下文压缩
-    ├── tools/                     # 极简四件套工具（read / write / edit / bash）与 Seatbelt 沙箱
+    ├── tools/                     # 四件套工具（read / write / edit / bash）、Seatbelt 沙箱与联网搜索/抓取
     ├── extensions/                # 类型安全插件与钩子体系
     └── surfaces/                  # 交互入口（CLI / ACP stdio / Headless HTTP+SSE Server）
 ```

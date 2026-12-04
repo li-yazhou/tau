@@ -8,6 +8,8 @@ import { JsonlSessionStore } from "../session/jsonl-store.js";
 import {
   createBashTool,
   createDefaultCommandExecutor,
+  createWebSearchProvider,
+  createWebTools,
   editTool,
   readTool,
   writeTool,
@@ -273,7 +275,18 @@ if (isDirectExecution) {
       console.warn(msg);
     },
   });
-  const serverTools = [readTool, writeTool, editTool, createBashTool({ executor })];
+  const searchProvider = createWebSearchProvider({
+    onWarning: (msg) => {
+      console.warn(msg);
+    },
+  });
+  const serverTools = [
+    readTool,
+    writeTool,
+    editTool,
+    createBashTool({ executor }),
+    ...(searchProvider ? createWebTools(searchProvider) : []),
+  ];
   const agent = new TauAgent({
     provider,
     model,

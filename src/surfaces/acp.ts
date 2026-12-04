@@ -11,6 +11,8 @@ import { JsonlSessionStore } from "../session/jsonl-store.js";
 import {
   createBashTool,
   createDefaultCommandExecutor,
+  createWebSearchProvider,
+  createWebTools,
   editTool,
   readTool,
   writeTool,
@@ -64,7 +66,7 @@ interface PendingClientRequest {
   readonly cleanup: () => void;
 }
 
-type AcpToolKind = "read" | "edit" | "execute" | "other";
+type AcpToolKind = "read" | "edit" | "search" | "fetch" | "execute" | "other";
 
 function mapToolKind(toolName: string): AcpToolKind {
   switch (toolName) {
@@ -75,6 +77,10 @@ function mapToolKind(toolName: string): AcpToolKind {
     case "write":
     case "edit":
       return "edit";
+    case "web_search":
+      return "search";
+    case "web_fetch":
+      return "fetch";
     case "bash":
       return "execute";
     default:
@@ -85,9 +91,18 @@ function mapToolKind(toolName: string): AcpToolKind {
 function formatToolTitle(toolName: string, input: Record<string, unknown>): string {
   const pathVal = typeof input["path"] === "string" ? input["path"] : undefined;
   const cmdVal = typeof input["command"] === "string" ? input["command"] : undefined;
+  const queryVal = typeof input["query"] === "string" ? input["query"] : undefined;
+  const urlVal = typeof input["url"] === "string" ? input["url"] : undefined;
 
   if (pathVal) {
     return `${toolName} ${pathVal}`;
+  }
+  if (queryVal) {
+    const compact = queryVal.replace(/\s+/g, " ").trim();
+    return compact.length > 72 ? `${toolName}: ${compact.slice(0, 72)}...` : `${toolName}: ${compact}`;
+  }
+  if (urlVal) {
+    return `${toolName} ${urlVal.slice(0, 80)}`;
   }
   if (cmdVal) {
     const compact = cmdVal.replace(/\s+/g, " ").trim();
@@ -757,7 +772,20 @@ function createDefaultAcpAgentFactory(stderr: Writable): AcpServerOptions["creat
     const compactor = new SessionCompactor({ provider, model });
     const sessionPath = join(cwd, ".tau", "acp-sessions", `${sessionId}.jsonl`);
     const sessionStore = new JsonlSessionStore(sessionPath);
-    const tools = [readTool, writeTool, editTool, createBashTool({ executor })];
+    const searchProvider = createWebSearchProvider({
+      onWarning: (msg) => {
+        if (!stderr.writableEnded) {
+          stderr.write(`${msg}\n`);
+        }
+      },
+    });
+    const tools = [
+      readTool,
+      writeTool,
+      editTool,
+      createBashTool({ executor }),
+      ...(searchProvider ? createWebTools(searchProvider) : []),
+    ];
 
     return new TauAgent({
       provider,

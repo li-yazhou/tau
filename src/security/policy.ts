@@ -1,6 +1,7 @@
 import { existsSync, realpathSync } from "node:fs";
 import { relative, resolve } from "node:path";
 import { resolveSafePath } from "./path-guard.js";
+import { validatePublicHttpUrl } from "./url-guard.js";
 import type {
   PolicyDecision,
   PolicyEvaluationContext,
@@ -815,6 +816,47 @@ export class DefaultSecurityPolicy implements SecurityPolicy {
           details: command,
           ...(grantKey ? { grantKey } : {}),
           command,
+        },
+      };
+    }
+
+    if (toolName === "web_search") {
+      const query = typeof input["query"] === "string" ? input["query"].trim() : "";
+      const count = typeof input["count"] === "number" ? input["count"] : undefined;
+      return {
+        action: "ask",
+        request: {
+          toolName: "web_search",
+          riskLevel: "exec",
+          summary: `web_search: ${query.replace(/\s+/g, " ").slice(0, 80) || "(empty query)"}`,
+          reason: "Outbound web search requires explicit user approval (L2)",
+          details: `Query: ${query || "(empty)"}${count !== undefined ? `\nMax results: ${count}` : ""}`,
+          grantKey: "tool:web_search",
+        },
+      };
+    }
+
+    if (toolName === "web_fetch") {
+      const url = typeof input["url"] === "string" ? input["url"].trim() : "";
+      if (url) {
+        try {
+          validatePublicHttpUrl(url);
+        } catch (err) {
+          return {
+            action: "deny",
+            reason: err instanceof Error ? err.message : String(err),
+          };
+        }
+      }
+      return {
+        action: "ask",
+        request: {
+          toolName: "web_fetch",
+          riskLevel: "exec",
+          summary: `web_fetch: ${url.slice(0, 80) || "(empty url)"}`,
+          reason: "Fetching an external web page requires explicit user approval (L2)",
+          details: `URL: ${url || "(empty)"}`,
+          grantKey: "tool:web_fetch",
         },
       };
     }

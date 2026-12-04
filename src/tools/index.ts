@@ -27,6 +27,22 @@ export {
   type SafePathOptions,
 } from "./path-guard.js";
 export { readTool } from "./read.js";
+export { createWebTools, wrapUntrustedWebContent } from "./web-search.js";
+export {
+  createWebSearchProvider,
+  DeepSeekSearchProvider,
+  OllamaSearchProvider,
+  type CreateWebSearchProviderOptions,
+  type HttpSearchProviderOptions,
+  type WebFetchOptions,
+  type WebFetchResponse,
+  type WebSearchOptions,
+  type WebSearchProvider,
+  type WebSearchProviderMode,
+  type WebSearchProviderName,
+  type WebSearchResponse,
+  type WebSearchResultItem,
+} from "./web-search-provider.js";
 export { writeTool } from "./write.js";
 
 /** Pi-style minimal 4-tool coding suite */

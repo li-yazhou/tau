@@ -11,6 +11,8 @@ import { JsonlSessionStore } from "../session/jsonl-store.js";
 import {
   createBashTool,
   createDefaultCommandExecutor,
+  createWebSearchProvider,
+  createWebTools,
   editTool,
   readTool,
   writeTool,
@@ -128,7 +130,18 @@ async function main(): Promise<void> {
       output.write(`${YELLOW}${msg}${RESET}\n`);
     },
   });
-  const cliTools = [readTool, writeTool, editTool, createBashTool({ executor })];
+  const searchProvider = createWebSearchProvider({
+    onWarning: (msg) => {
+      output.write(`${YELLOW}${msg}${RESET}\n`);
+    },
+  });
+  const cliTools = [
+    readTool,
+    writeTool,
+    editTool,
+    createBashTool({ executor }),
+    ...(searchProvider ? createWebTools(searchProvider) : []),
+  ];
 
   const requestCliApproval = async (req: ApprovalRequest): Promise<ApprovalOutcome> => {
     suspendRawMode();

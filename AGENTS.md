@@ -12,8 +12,8 @@
   - **安全底线与纵深防御（P0 生命线）**：内核级 Fail-Closed 分级策略（L0/L1/L2/L3）、物理删除绝对红线、写前自动快照（`.tau/backups/`）、`realpath` 防符号链接逃逸与 macOS `SeatbeltExecutor`（见 [docs/features/261204-safety-guardrails.md](docs/features/261204-safety-guardrails.md)）。
   - **审批体验优化与会话级授权**：`[y/s/N]` 内存级 `SessionGrantStore`（对齐 ACP 权限语义，`/grants` 查看与撤销）+ 引号感知的 L0 纯只读管道精准扩容（见 [docs/features/261204-approval-ux-session-grants.md](docs/features/261204-approval-ux-session-grants.md)）。
   - **ACP Surface 与 Paseo 接入（MVP）**：标准 JSON-RPC 2.0 ACP v1 stdio Surface（`src/surfaces/acp.ts`、`pnpm acp`）与 Paseo Provider 插件（`integrations/paseo-provider-tau/`，基于 `runAcpProvider`，见 [docs/features/261204-paseo-acp-integration.md](docs/features/261204-paseo-acp-integration.md)）。
+  - **联网搜索与网页抓取工具**：可插拔 DeepSeek / Ollama `WebSearchProvider` 与 `web_search` / `web_fetch`（L2 审批、SSRF 拦截、防 Prompt Injection 包装，见 [docs/features/261205-web-search-tools.md](docs/features/261205-web-search-tools.md)）。
 - **特性路线图**：以特性为单位按 [docs/roadmap.md](docs/roadmap.md) 灵活推进（不预设版本号或 Phase 编号）：
-  - **已定型待实现 · 联网搜索与网页抓取工具**：可插拔 DeepSeek / Ollama `WebSearchProvider` 与 `web_search` / `web_fetch`（L2 审批 + SSRF/防注入，见 [docs/features/261205-web-search-tools.md](docs/features/261205-web-search-tools.md)）
   - **优先推进 · 动态插件、Skills 与项目记忆**：动态插件热加载 + Skills 渐进式披露 + `AGENTS.md`/`TAU.md` 与 `.tau/memory.md`
   - **极简 stdio MCP 客户端**：手写 `stdio` JSON-RPC 2.0 MCP 客户端与工具桥接
   - **检索、韧性与子 Agent**：`glob`/`grep` 只读检索 + 输出外部化落盘 + 指数退避重试与 Doom-Loop 熔断 + 只读并发批次与 `delegate_explore` 子 Agent

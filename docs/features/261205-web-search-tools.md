@@ -3,7 +3,7 @@
 | 字段 | 内容 |
 | :--- | :--- |
 | **日期** | 2026-12-05 |
-| **状态** | `Accepted`（已定型待实现） |
+| **状态** | `Done`（已完整落地并通过 40 项单测与严格类型检查） |
 | **对应知识层** | L5（工具契约与外部检索能力）+ L3（L2 出网审批与防注入护栏） |
 | **预计增量** | ~240 行 |
 | **关联文档** | [roadmap.md](../roadmap.md) · [architecture.md](../architecture.md) · [261204-safety-guardrails.md](./261204-safety-guardrails.md) · [261204-approval-ux-session-grants.md](./261204-approval-ux-session-grants.md) |
@@ -121,10 +121,10 @@ export interface WebSearchProvider {
 
 ## 6. 实现清单
 
-- [ ] 实现 `src/tools/web-search-provider.ts`（`WebSearchProvider` 接口、`DeepSeekSearchProvider`、`OllamaSearchProvider`、`createWebSearchProvider` 工厂，含空 body 与超时处理）
-- [ ] 实现 `src/tools/web-search.ts`（`createWebTools`：`web_search` 与 `web_fetch`、URL SSRF 校验、32KB 截断、防 Prompt Injection 边界包装）
-- [ ] 在 `src/security/policy.ts` 为 `web_search` / `web_fetch` 提供清晰的 L2 审批摘要（展示 query / url）与 `grantKey`（`tool:web_search`、`tool:web_fetch`）
-- [ ] 在 `src/surfaces/cli.ts`、`src/surfaces/acp.ts`、`src/surfaces/server.ts` 按配置按需挂载 `web_search` / `web_fetch`
-- [ ] 更新 `.env.example` 补充 `TAU_SEARCH_PROVIDER` 与 `DEEPSEEK_API_KEY` 说明
-- [ ] 编写单元测试 `tests/web-search.test.ts`（Mock `fetch` 覆盖 DeepSeek & Ollama 正常响应、Ollama 200 空 body 限额错误、AbortSignal 取消、SSRF URL 拦截、防注入包装、L2 审批与会话授权记忆）
-- [ ] 全量跑通 `./node_modules/.bin/tsc --noEmit` 与 `./node_modules/.bin/vitest run`
+- [x] 实现 `src/tools/web-search-provider.ts`（`WebSearchProvider` 接口、`DeepSeekSearchProvider`、`OllamaSearchProvider`、`createWebSearchProvider` 工厂，含空 body 与超时处理）
+- [x] 实现 `src/security/url-guard.ts` 与 `src/tools/web-search.ts`（`createWebTools`：`web_search` 与 `web_fetch`、URL SSRF 校验、32KB 截断、防 Prompt Injection 边界包装）
+- [x] 在 `src/security/policy.ts` 为 `web_search` / `web_fetch` 提供清晰的 L2 审批摘要（展示 query / url）与 `grantKey`（`tool:web_search`、`tool:web_fetch`），并对 `web_fetch` SSRF URL 直接 L3 硬拒
+- [x] 在 `src/surfaces/cli.ts`、`src/surfaces/acp.ts`、`src/surfaces/server.ts` 按配置按需挂载 `web_search` / `web_fetch`
+- [x] 更新 `.env.example` 补充 `TAU_SEARCH_PROVIDER` 与 `DEEPSEEK_API_KEY` 说明
+- [x] 编写单元测试 `tests/web-search.test.ts`（Mock `fetch` 覆盖 DeepSeek & Ollama 正常响应、Ollama 200 空 body 限额错误、SSRF URL 拦截、防注入包装、32KB 截断、L2 审批与会话授权记忆）
+- [x] 全量跑通 `./node_modules/.bin/tsc --noEmit` 与 `./node_modules/.bin/vitest run`

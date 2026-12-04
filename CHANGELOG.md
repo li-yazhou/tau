@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **联网搜索与网页抓取工具（DeepSeek / Ollama）**（[docs/features/261205-web-search-tools.md](docs/features/261205-web-search-tools.md)）：
+  - 新增可插拔 `WebSearchProvider`（`src/tools/web-search-provider.ts`），零第三方依赖支持 **DeepSeek Search/Fetch API**（`POST /v1/tools/search` & `/fetch`）与 **Ollama Cloud Search/Fetch API**（`POST /api/web_search` & `/api/web_fetch`，含 200 空响应体限额检测），通过 `TAU_SEARCH_PROVIDER=auto|deepseek|ollama|none` 按需装配（未配置 Key 时零 Token 开销）。
+  - 新增 `web_search` / `web_fetch` 工具（`src/tools/web-search.ts`）与 `validatePublicHttpUrl` SSRF 防护（`src/security/url-guard.ts`），默认归入 **L2 审批**（支持 `tool:web_search` / `tool:web_fetch` 会话授权，SSRF/内网地址在策略层直接 L3 硬拒），结果统一做 32KB 截断与防 Prompt Injection 边界包装。
+  - 在 CLI、ACP Surface（含 `search`/`fetch` 工具类型映射）与 Headless Server 全部接入，新增单元测试 `tests/web-search.test.ts`。
+
 ## [0.1.1] - 2026-12-05
 
 完成项目正式定名 `tau`、CLI 启动横幅、P0 安全底线与会话级审批优化，以及标准 ACP v1 Surface 与 Paseo Provider 插件接入。

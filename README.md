@@ -29,7 +29,7 @@ tau/
 │   ├── architecture.md            # 六层拓扑、时序与树状会话架构图
 │   ├── roadmap.md                 # 按特性组织的开发路线图总索引（含 Non-Goals）
 │   ├── features/                  # 独立功能设计与技术选型（YYMMDD-<slug>.md）
-│   ├── rfp/                       # 方向评估与架构权衡决策留档
+│   ├── rfp/                       # 方向评估与暂缓决策留档（YYMMDD-<slug>.md）
 │   ├── notes/                     # 学习笔记与专题参考（ts-agent-harness-guide.md）
 │   └── archive/                   # 历史设计基线归档（nano-pi-design.md）
 └── src/

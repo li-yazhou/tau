@@ -22,7 +22,7 @@
 | **只读检索、输出外部化、韧性护栏与子 Agent 并发** | 📋 规划中 | L2 + L3 + L4 | `glob`/`grep`、超长输出落盘、指数退避重试、Doom-Loop 熔断、并发批次与 `delegate_explore`；见 [261204-retrieval-resilience-subagent.md](./features/261204-retrieval-resilience-subagent.md) | ~520 行 |
 | **多会话控制面、异步审批与 Docker 沙箱扩展** | 📋 规划中 | L5 + L6 | `DockerExecutor` 沙箱扩展、多会话控制面与 Web/SSE 异步审批；见 [261204-control-plane-sandbox.md](./features/261204-control-plane-sandbox.md) | ~400 行 |
 | **可观测性、离线回放与 Trajectory Evals** | 📋 规划中 | L6 生产闭环 | TTFT/Token/Cache 追踪、JSONL 离线回放与轨迹评测；见 [261204-observability-evals.md](./features/261204-observability-evals.md) | ~350 行 |
-| **Electron 桌面端界面** | ⏸️ 暂缓（P3） | L6 Surface | 评估决策与触发条件；见 [RFP-0001](./rfp/0001-electron-desktop-surface.md) | — |
+| **Electron 桌面端界面** | ⏸️ 暂缓（P3） | L6 Surface | 评估决策与触发条件；见 [261203-electron-desktop-surface.md](./rfp/261203-electron-desktop-surface.md) | — |
 
 ---
 

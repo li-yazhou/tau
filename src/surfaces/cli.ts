@@ -4,11 +4,17 @@ import * as readline from "node:readline/promises";
 import { stdin as input, stdout as output } from "node:process";
 import { OpenAIProvider } from "../ai/adapters/openai.js";
 import { TauAgent } from "../core/agent-loop.js";
-import { createApprovalExtension } from "../extensions/builtin/approval.js";
 import { ExtensionRegistry } from "../extensions/registry.js";
+import type { ApprovalRequest } from "../security/types.js";
 import { SessionCompactor } from "../session/compactor.js";
 import { JsonlSessionStore } from "../session/jsonl-store.js";
-import { builtinTools } from "../tools/index.js";
+import {
+  createBashTool,
+  createDefaultCommandExecutor,
+  editTool,
+  readTool,
+  writeTool,
+} from "../tools/index.js";
 import { renderStartupBanner, supportsColor } from "./banner.js";
 
 const DIM = "\x1b[2m";
@@ -117,31 +123,45 @@ async function main(): Promise<void> {
     }
   };
 
-  await extensions.use(
-    createApprovalExtension({
-      confirm: async (command, reason) => {
-        suspendRawMode();
-        try {
-          const answer = await rl.question(
-            `\n${RED}[APPROVAL REQUIRED]${RESET} ${reason}\n  Command: ${YELLOW}${command}${RESET}\n  Allow execution? [y/N] `
-          );
-          return answer.trim().toLowerCase() === "y" || answer.trim().toLowerCase() === "yes";
-        } finally {
-          restoreRawMode();
-        }
-      },
-    })
-  );
+  const executor = createDefaultCommandExecutor({
+    onFallbackWarning: (msg) => {
+      output.write(`${YELLOW}${msg}${RESET}\n`);
+    },
+  });
+  const cliTools = [readTool, writeTool, editTool, createBashTool({ executor })];
+
+  const requestCliApproval = async (req: ApprovalRequest): Promise<boolean> => {
+    suspendRawMode();
+    try {
+      const tag = req.riskLevel === "write" ? "WRITE APPROVAL" : "EXEC APPROVAL";
+      const indentedDetails = req.details
+        .split("\n")
+        .map((detailLine) => `    ${detailLine}`)
+        .join("\n");
+      const answer = await rl.question(
+        `\n${RED}[${tag}]${RESET} ${YELLOW}${req.summary}${RESET}\n` +
+          `  Reason: ${DIM}${req.reason}${RESET}\n` +
+          `${DIM}${indentedDetails}${RESET}\n` +
+          `  Allow this action? [y/N] `
+      );
+      return answer.trim().toLowerCase() === "y" || answer.trim().toLowerCase() === "yes";
+    } finally {
+      restoreRawMode();
+    }
+  };
 
   const agent = new TauAgent({
     provider,
     model,
-    tools: builtinTools,
+    tools: cliTools,
     sessionStore,
     compactor,
     extensions,
+    security: {
+      onApproval: requestCliApproval,
+    },
     systemPrompt:
-      "You are tau, a concise and pragmatic personal coding & learning assistant. You have access to read, write, edit, and bash tools in the current workspace. Inspect files before editing, keep changes minimal, and report results accurately.",
+      "You are tau, a concise and pragmatic personal coding & learning assistant. You have access to read, write, edit, and bash tools in the current workspace. Inspect files before editing, keep changes minimal, and report results accurately. Safety policy: physical file deletion is permanently forbidden—never attempt rm, unlink, rmdir, or git clean; if a file needs to be deleted, instruct the user to delete it manually.",
   });
 
   await agent.loadSession();
@@ -167,7 +187,8 @@ async function main(): Promise<void> {
       version: getPackageVersion(),
       model,
       ...(baseUrl ? { baseUrl } : {}),
-      tools: builtinTools.map((t) => t.name),
+      tools: cliTools.map((t) => t.name),
+      sandbox: executor.name,
       sessionPath,
       messageCount: agent.getMessages().length,
       color: supportsColor(output.isTTY),
@@ -197,7 +218,7 @@ async function main(): Promise<void> {
         continue;
       }
       if (trimmed === "/tools") {
-        for (const tool of builtinTools) {
+        for (const tool of cliTools) {
           output.write(`${YELLOW}${tool.name}${RESET}: ${DIM}${tool.description}${RESET}\n`);
         }
         continue;

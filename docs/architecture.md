@@ -89,8 +89,8 @@ graph TB
     classDef planned fill:#fef3c7,stroke:#d97706,stroke-width:1.5px,stroke-dasharray: 5 5,color:#78350f
     classDef os fill:#f1f5f9,stroke:#64748b,stroke-width:1.5px,color:#1e293b
 
-    class CLI,SERVER,LOOP,QUEUE,CONTRACT,AI_PROTO,OPENAI,JSONL,COMPACT,REG,BASE_TOOLS done
-    class ACP,SM,OBS,CONC,RETRY,MEM,EXT_DYN,MCP,SECURITY,EXTRA_TOOLS,EXEC planned
+    class CLI,SERVER,LOOP,QUEUE,CONTRACT,AI_PROTO,OPENAI,JSONL,COMPACT,REG,SECURITY,BASE_TOOLS,EXEC done
+    class ACP,SM,OBS,CONC,RETRY,MEM,EXT_DYN,MCP,EXTRA_TOOLS planned
     class RUNTIME os
 ```
 

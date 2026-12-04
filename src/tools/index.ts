@@ -1,12 +1,31 @@
 import type { AgentTool } from "../core/tool.js";
-import { bashTool } from "./bash.js";
+import { bashTool, createBashTool } from "./bash.js";
 import { editTool } from "./edit.js";
 import { readTool } from "./read.js";
 import { writeTool } from "./write.js";
 
-export { bashTool } from "./bash.js";
+export { bashTool, createBashTool, type BashToolOptions } from "./bash.js";
 export { editTool } from "./edit.js";
-export { resolveSafePath } from "./path-guard.js";
+export {
+  buildSeatbeltProfile,
+  createDefaultCommandExecutor,
+  LocalExecutor,
+  probeSeatbeltAvailable,
+  SeatbeltExecutor,
+  type CommandExecutor,
+  type ExecRequest,
+  type ExecResponse,
+  type ExecutorFactoryOptions,
+  type SandboxMode,
+  type SeatbeltExecutorOptions,
+  type SeatbeltProbeResult,
+} from "./executor.js";
+export {
+  getProtectedPathReason,
+  resolveSafePath,
+  type PathAccessMode,
+  type SafePathOptions,
+} from "./path-guard.js";
 export { readTool } from "./read.js";
 export { writeTool } from "./write.js";
 

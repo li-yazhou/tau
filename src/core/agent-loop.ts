@@ -2,6 +2,12 @@ import { randomUUID } from "node:crypto";
 import type { LLMProvider } from "../ai/provider.js";
 import type { ContentBlock, Message } from "../ai/types.js";
 import type { ExtensionRegistry } from "../extensions/registry.js";
+import { DefaultSecurityPolicy } from "../security/policy.js";
+import type {
+  ApprovalHandler,
+  SecurityGuardConfig,
+  SecurityPolicy,
+} from "../security/types.js";
 import type { SessionCompactor } from "../session/compactor.js";
 import type { SessionStore } from "../session/store.js";
 import type { SessionEntry } from "../session/types.js";
@@ -25,6 +31,8 @@ export interface AgentLoopConfig {
   sessionStore?: SessionStore;
   compactor?: SessionCompactor;
   extensions?: ExtensionRegistry;
+  /** Kernel-level Fail-Closed security guard (defaults to DefaultSecurityPolicy) */
+  security?: SecurityGuardConfig;
 }
 
 /**
@@ -45,6 +53,8 @@ export class TauAgent implements AgentRuntime {
   private readonly sessionStore?: SessionStore;
   private readonly compactor?: SessionCompactor;
   private readonly extensions?: ExtensionRegistry;
+  private readonly securityPolicy: SecurityPolicy;
+  private readonly approvalHandler?: ApprovalHandler;
   private leafId: string | null = null;
   private activeAbortController: AbortController | null = null;
 
@@ -64,6 +74,10 @@ export class TauAgent implements AgentRuntime {
     }
     if (config.extensions) {
       this.extensions = config.extensions;
+    }
+    this.securityPolicy = config.security?.policy ?? new DefaultSecurityPolicy();
+    if (config.security?.onApproval) {
+      this.approvalHandler = config.security.onApproval;
     }
   }
 
@@ -345,30 +359,72 @@ export class TauAgent implements AgentRuntime {
           const startMs = Date.now();
           let result: ToolResult;
 
-          const decision = this.extensions
-            ? await this.extensions.runBeforeToolCall({
-                toolName: toolUse.name,
-                input: toolUse.input,
-              })
-            : { action: "allow" as const };
+          const tool = toolMap.get(toolUse.name);
+          const policyDecision = this.securityPolicy.evaluate({
+            toolName: toolUse.name,
+            input: toolUse.input,
+            cwd: this.cwd,
+            ...(tool?.readOnly !== undefined ? { toolReadOnly: tool.readOnly } : {}),
+          });
 
-          if (decision.action === "block") {
+          if (policyDecision.action === "deny") {
             result = {
-              content: decision.reason,
+              content: `[SECURITY BLOCKED] ${policyDecision.reason}`,
               isError: true,
             };
           } else {
-            const tool = toolMap.get(toolUse.name);
-            if (!tool) {
+            let approved = true;
+            let denialMessage = "";
+
+            if (policyDecision.action === "ask") {
+              if (!this.approvalHandler) {
+                approved = false;
+                denialMessage = `[SECURITY BLOCKED] ${policyDecision.request.reason} (Fail-Closed: no approval handler configured).`;
+              } else {
+                try {
+                  const decision = await this.approvalHandler(policyDecision.request, signal);
+                  if (!decision || signal.aborted) {
+                    approved = false;
+                    denialMessage = `[APPROVAL DENIED] ${policyDecision.request.summary}: user denied approval.`;
+                  }
+                } catch (err) {
+                  approved = false;
+                  denialMessage = `[SECURITY BLOCKED] Approval handler failed (Fail-Closed): ${
+                    err instanceof Error ? err.message : String(err)
+                  }`;
+                }
+              }
+            }
+
+            if (!approved) {
               result = {
-                content: `Unknown tool: "${toolUse.name}"`,
+                content: denialMessage,
                 isError: true,
               };
             } else {
-              result = yield* runToolWithProgress(tool, toolUse.id, toolUse.input, {
-                cwd: this.cwd,
-                signal,
-              });
+              const extDecision = this.extensions
+                ? await this.extensions.runBeforeToolCall({
+                    toolName: toolUse.name,
+                    input: toolUse.input,
+                  })
+                : { action: "allow" as const };
+
+              if (extDecision.action === "block") {
+                result = {
+                  content: extDecision.reason,
+                  isError: true,
+                };
+              } else if (!tool) {
+                result = {
+                  content: `Unknown tool: "${toolUse.name}"`,
+                  isError: true,
+                };
+              } else {
+                result = yield* runToolWithProgress(tool, toolUse.id, toolUse.input, {
+                  cwd: this.cwd,
+                  signal,
+                });
+              }
             }
           }
 

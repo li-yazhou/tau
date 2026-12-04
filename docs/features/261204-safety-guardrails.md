@@ -3,10 +3,10 @@
 | 字段 | 内容 |
 | :--- | :--- |
 | **日期** | 2026-12-04 |
-| **状态** | `Accepted`（P0 生命线 · 当前最高优先级，前置在 ACP 接入之前落地） |
+| **状态** | `Done`（P0 生命线 · 已完整落地并通过 29 项单元测试与严格类型检查） |
 | **对应知识层** | L3（内核级强制拦截）+ L5（路径守卫、策略引擎、写前备份与 Seatbelt 沙箱） |
 | **预计增量** | ~420 行 |
-| **关联文档** | [roadmap.md](../roadmap.md) · [architecture.md](../architecture.md) · [261204-paseo-acp-integration.md](./261204-paseo-acp-integration.md) · [261204-control-plane-sandbox.md](./261204-control-plane-sandbox.md) |
+| **关联文档** | [roadmap.md](../roadmap.md) · [architecture.md](../architecture.md) · [测试报告](../archive/261204-safety-guardrails-test-report.md) · [261204-paseo-acp-integration.md](./261204-paseo-acp-integration.md) · [261204-control-plane-sandbox.md](./261204-control-plane-sandbox.md) |
 
 ---
 
@@ -201,12 +201,12 @@ export interface CommandExecutor {
 
 ## 6. 实现清单
 
-- [ ] 实现 `src/security/types.ts`、`src/security/policy.ts`（L0 只读白名单、L1 写修改审批、L2 命令审批、L3 物理删除与敏感路径绝对硬禁）
-- [ ] 实现 `src/security/backup.ts`（覆写前自动快照至 `.tau/backups/` 与旧快照清理）
-- [ ] 升级 `src/tools/path-guard.ts`（`realpath` 防符号链接逃逸 + `.git/`、`.env*`、`.tau/backups/` 敏感路径保护）
-- [ ] 实现 `src/tools/executor.ts`（`CommandExecutor`、`LocalExecutor`、`SeatbeltExecutor`）并重构 `src/tools/bash.ts` 使用该接口
-- [ ] 在 `src/tools/write.ts` 与 `src/tools/edit.ts` 接入写前自动快照
-- [ ] 在 `src/core/agent-loop.ts` 中将安全守卫下沉为内核级必选防线（Fail-Closed，先于外部插件执行）
-- [ ] 更新 `src/surfaces/cli.ts` 展示 `write` / `edit` / `bash` 结构化审批提示，更新 `src/surfaces/server.ts` 默认 Fail-Closed
-- [ ] 编写完备单元测试 `tests/security.test.ts`（覆盖所有 L0/L1/L2/L3 判定、物理删除硬禁、symlink 逃逸拦截、`.env`/`.git` 保护、写前备份恢复、Fail-Closed 拒放行及 `SeatbeltExecutor` profile 与边界隔离验证）
-- [ ] 全量跑通 `./node_modules/.bin/tsc --noEmit` 与 `./node_modules/.bin/vitest run`
+- [x] 实现 `src/security/types.ts`、`src/security/policy.ts`（L0 只读白名单、L1 写修改审批、L2 命令审批、L3 物理删除与敏感路径绝对硬禁）
+- [x] 实现 `src/security/backup.ts`（覆写前自动快照至 `.tau/backups/` 与旧快照清理）
+- [x] 升级 `src/tools/path-guard.ts`（重导出自 `src/security/path-guard.ts`：`realpath` 防符号链接逃逸 + `.git/`、`.env*`、`.tau/backups/` 敏感路径保护）
+- [x] 实现 `src/tools/executor.ts`（`CommandExecutor`、`LocalExecutor`、`SeatbeltExecutor`）并重构 `src/tools/bash.ts` 使用该接口
+- [x] 在 `src/tools/write.ts` 与 `src/tools/edit.ts` 接入写前自动快照
+- [x] 在 `src/core/agent-loop.ts` 中将安全守卫下沉为内核级必选防线（Fail-Closed，先于外部插件执行）
+- [x] 更新 `src/surfaces/cli.ts` 展示 `write` / `edit` / `bash` 结构化审批提示，更新 `src/surfaces/server.ts` 默认 Fail-Closed
+- [x] 编写完备单元测试 `tests/security.test.ts`（覆盖所有 L0/L1/L2/L3 判定、物理删除硬禁、symlink 逃逸拦截、`.env`/`.git` 保护、写前备份恢复、Fail-Closed 拒放行及 `SeatbeltExecutor` profile 与边界隔离验证）
+- [x] 全量跑通 `./node_modules/.bin/tsc --noEmit` 与 `./node_modules/.bin/vitest run`

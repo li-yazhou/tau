@@ -20,6 +20,7 @@ describe("ExtensionRegistry & ApprovalExtension", () => {
         defineTool({
           name: "ping",
           description: "Returns pong",
+          readOnly: true,
           parameters: z.object({}),
           async execute() {
             return { content: "pong" };
@@ -92,10 +93,15 @@ describe("ExtensionRegistry & ApprovalExtension", () => {
     expect(errors).toHaveLength(2);
   });
 
-  it("blocks dangerous bash commands when approval is denied and skips prompt for safe commands", async () => {
+  it("allows extensions to add custom bash approval rules on top of kernel security", async () => {
     const confirm = vi.fn(async () => false);
     const registry = new ExtensionRegistry();
-    await registry.use(createApprovalExtension({ confirm }));
+    await registry.use(
+      createApprovalExtension({
+        confirm,
+        patterns: [{ pattern: /\bdeploy\b/i, reason: "Custom deploy guard" }],
+      })
+    );
 
     let turn = 0;
     let blockedContent = "";
@@ -112,7 +118,7 @@ describe("ExtensionRegistry & ApprovalExtension", () => {
               model: "test",
               timestamp: 1,
               content: [
-                { type: "tool_use", id: "b1", name: "bash", input: { command: "rm -rf /tmp/fake" } },
+                { type: "tool_use", id: "b1", name: "bash", input: { command: "echo deploy-prod" } },
                 { type: "tool_use", id: "b2", name: "bash", input: { command: "echo safe" } },
               ],
             },

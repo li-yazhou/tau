@@ -5,7 +5,13 @@ import { fileURLToPath } from "node:url";
 import { OpenAIProvider } from "../ai/adapters/openai.js";
 import { TauAgent } from "../core/agent-loop.js";
 import { JsonlSessionStore } from "../session/jsonl-store.js";
-import { builtinTools } from "../tools/index.js";
+import {
+  createBashTool,
+  createDefaultCommandExecutor,
+  editTool,
+  readTool,
+  writeTool,
+} from "../tools/index.js";
 
 export interface TauServerOptions {
   agent: TauAgent;
@@ -262,18 +268,27 @@ if (isDirectExecution) {
     )
   );
   const provider = new OpenAIProvider({ apiKey, ...(baseUrl ? { baseUrl } : {}) });
+  const executor = createDefaultCommandExecutor({
+    onFallbackWarning: (msg) => {
+      console.warn(msg);
+    },
+  });
+  const serverTools = [readTool, writeTool, editTool, createBashTool({ executor })];
   const agent = new TauAgent({
     provider,
     model,
-    tools: builtinTools,
+    tools: serverTools,
     sessionStore,
-    systemPrompt: "You are tau headless server agent.",
+    systemPrompt:
+      "You are tau headless server agent. Safety policy: Fail-Closed mode is active; physical file deletion is permanently forbidden.",
   });
 
   void agent.loadSession().then(() => {
     const server = createTauServer({ agent });
     server.listen(port, "127.0.0.1", () => {
-      console.log(`tau headless server listening on http://127.0.0.1:${port}`);
+      console.log(
+        `tau headless server listening on http://127.0.0.1:${port} (safety: Fail-Closed, bash executor: ${executor.name})`
+      );
     });
   });
 }

@@ -3,6 +3,7 @@ export interface StartupBannerOptions {
   model: string;
   baseUrl?: string;
   tools: readonly string[];
+  sandbox?: string;
   sessionPath: string;
   messageCount: number;
   color?: boolean;
@@ -43,6 +44,7 @@ export function renderStartupBanner(options: StartupBannerOptions): string {
     ? `${options.model} ${dim(`(${options.baseUrl})`)}`
     : options.model;
   const toolsValue = options.tools.length > 0 ? options.tools.join(", ") : "(none)";
+  const sandboxSuffix = options.sandbox ? `  ${dim(`| sandbox: ${options.sandbox}`)}` : "";
 
   const lines = [
     "",
@@ -50,7 +52,7 @@ export function renderStartupBanner(options: StartupBannerOptions): string {
     `  ${frame("│")} ${glyph("▄▄▄▄▄▄")} ${frame("│")}   ${title("tau")}  ${dim(`v${options.version}`)}`,
     `  ${frame("│")}   ${glyph("██")}   ${frame("│")}   ${dim("τ = 2π · one full turn")}`,
     `  ${frame("│")}   ${glyph("██▄")}  ${frame("│")}   ${dim("model:")} ${modelValue}`,
-    `  ${frame("╰────────╯")}   ${dim("tools:")} ${toolsValue}`,
+    `  ${frame("╰────────╯")}   ${dim("tools:")} ${toolsValue}${sandboxSuffix}`,
     "",
     `  ${dim(`Session: ${options.sessionPath} (${options.messageCount} messages loaded)`)}`,
     `  ${dim("Commands: /history, /tools, /tree, /checkout <id>, /compact, /exit | Ctrl+C to abort")}`,

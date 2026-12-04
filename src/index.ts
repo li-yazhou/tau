@@ -23,12 +23,49 @@ export type { AgentLoopConfig } from "./core/agent-loop.js";
 export type { AgentEvent, AgentRuntime } from "./core/types.js";
 export {
   bashTool,
+  buildSeatbeltProfile,
   builtinTools,
+  createBashTool,
+  createDefaultCommandExecutor,
   editTool,
+  getProtectedPathReason,
+  LocalExecutor,
+  probeSeatbeltAvailable,
   readTool,
   resolveSafePath,
+  SeatbeltExecutor,
   writeTool,
 } from "./tools/index.js";
+export type {
+  BashToolOptions,
+  CommandExecutor,
+  ExecRequest,
+  ExecResponse,
+  ExecutorFactoryOptions,
+  PathAccessMode,
+  SafePathOptions,
+  SandboxMode,
+  SeatbeltExecutorOptions,
+  SeatbeltProbeResult,
+} from "./tools/index.js";
+export {
+  backupBeforeWrite,
+  DefaultSecurityPolicy,
+  FORBIDDEN_BASH_RULES,
+  isStrictReadOnlyBashCommand,
+  matchForbiddenBashCommand,
+} from "./security/index.js";
+export type {
+  ApprovalHandler,
+  ApprovalRequest,
+  BackupRecord,
+  ForbiddenCommandRule,
+  PolicyDecision,
+  PolicyEvaluationContext,
+  RiskLevel,
+  SecurityGuardConfig,
+  SecurityPolicy,
+} from "./security/index.js";
 export { JsonlSessionStore } from "./session/jsonl-store.js";
 export { estimateMessagesTokens, SessionCompactor } from "./session/compactor.js";
 export type { CompactorOptions } from "./session/compactor.js";

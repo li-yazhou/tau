@@ -18,6 +18,8 @@ export interface AgentTool<TSchema extends z.ZodTypeAny = z.ZodTypeAny> {
   readonly name: string;
   readonly description: string;
   readonly parameters: TSchema;
+  /** Marks a tool as strictly read-only (no filesystem or state mutation) */
+  readonly readOnly?: boolean;
   execute(args: z.infer<TSchema>, ctx: ToolContext): Promise<ToolResult>;
 }
 

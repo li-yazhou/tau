@@ -11,6 +11,7 @@ export const readTool = defineTool({
   name: "read",
   description:
     "Read a text file from the workspace with 1-based line numbers. Supports pagination via offset and limit.",
+  readOnly: true,
   parameters: z.object({
     path: z.string().min(1).describe("Relative path to the file inside the workspace"),
     offset: z
@@ -28,7 +29,7 @@ export const readTool = defineTool({
       .describe(`Maximum number of lines to read (default: ${DEFAULT_LIMIT}, max: ${MAX_LIMIT})`),
   }),
   async execute(args, ctx) {
-    const absPath = resolveSafePath(ctx.cwd, args.path);
+    const absPath = resolveSafePath(ctx.cwd, args.path, { mode: "read" });
     const raw = await readFile(absPath, "utf8");
     const lines = raw.split(/\r?\n/);
     const totalLines = lines.length;

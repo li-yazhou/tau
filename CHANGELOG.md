@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **安全底线与纵深防御（P0 生命线）**（[docs/features/261204-safety-guardrails.md](docs/features/261204-safety-guardrails.md)）：
+  - 新增内核级 Fail-Closed 分级策略引擎（`src/security/policy.ts`）：L0 严格只读白名单放行、L1 `write`/`edit` 全量人工审批、L2 非只读 `bash` 全量人工审批、L3 物理删除（`rm`/`unlink`/`rmdir`/`git clean`/`find -delete`/脚本删文件等）与敏感凭据路径（`.env*`/`~/.ssh`/`.git/`/`.tau/backups`）永久硬禁；未注入审批器或审批器异常时默认拒绝。
+  - 新增写前自动快照（`src/security/backup.ts`）：`write`/`edit` 覆写已有文件前自动备份至 `.tau/backups/` 并按配额滚动清理。
+  - 升级路径守卫（`src/security/path-guard.ts`）：增加 `realpath` 符号链接逃逸校验与敏感/内部路径保护。
+  - 新增 `CommandExecutor` 抽象与 macOS 原生 `SeatbeltExecutor`（`src/tools/executor.ts`）：通过 `sandbox-exec` 将 `bash` 写边界物理锁死在 `cwd` 与临时目录，并保护 `.git/` 内部对象与 `.tau/backups/`。
+  - 升级 CLI 与 Headless Server 安全接入，新增全套安全单测 `tests/security.test.ts`。
+
 ### Changed
 - **项目正式定名为 `tau`（$\tau = 2\pi$）**：寓意从 Pi（$\pi$，半圈）起步，进化为覆盖“学习沉淀 + 实战干活”完整一圈（one full turn）的个人定制化 Agent。
   - 核心类型与入口更名：`NanoPiAgent` → `TauAgent`、`NanoPiExtension` → `TauExtension`、`createNanoPiServer` → `createTauServer`。
@@ -17,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - 在 [README.md](README.md) 中记录 `tau` 命名含义与设计理念。
 - 新增按特性组织的开发路线图（[docs/roadmap.md](docs/roadmap.md)），覆盖核心基座、安全底线与纵深防御（[docs/features/261204-safety-guardrails.md](docs/features/261204-safety-guardrails.md)）、ACP / Paseo 接入（[docs/features/261204-paseo-acp-integration.md](docs/features/261204-paseo-acp-integration.md)）、动态插件与 Skills、项目记忆、stdio MCP 客户端、只读检索与输出外部化、重试与死循环熔断、子 Agent 与并发批次、多会话控制面与 Web/SSE 异步审批、Docker 沙箱扩展、可观测性与 Trajectory Evals、Electron 桌面端暂缓评估（[docs/rfp/261203-electron-desktop-surface.md](docs/rfp/261203-electron-desktop-surface.md)）及 Non-Goals 边界说明。
 - 新增整体架构图文档（[docs/architecture.md](docs/architecture.md)），包含六层全景模块拓扑图、单轮任务与异步审批时序图、树状会话 Compaction 示意图及单向依赖约束表。
+- 新增 [docs/archive/261204-safety-guardrails-test-report.md](docs/archive/261204-safety-guardrails-test-report.md)：记录安全特性实测环境、29 项用例分布、耗时、覆盖率口径与 Seatbelt 可用性局限。
 
 ## [0.1.0] - 2026-12-02
 

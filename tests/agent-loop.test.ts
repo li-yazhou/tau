@@ -64,6 +64,7 @@ describe("TauAgent", () => {
     const echoTool = defineTool({
       name: "echo",
       description: "Echoes text with progress",
+      readOnly: true,
       parameters: z.object({ text: z.string() }),
       async execute(args, ctx) {
         ctx.onProgress?.("step1 ");
@@ -118,6 +119,7 @@ describe("TauAgent", () => {
     const slowTool = defineTool({
       name: "work",
       description: "Does work",
+      readOnly: true,
       parameters: z.object({ id: z.string() }),
       async execute(args) {
         if (args.id === "1") {

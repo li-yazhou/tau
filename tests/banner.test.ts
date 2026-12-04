@@ -20,6 +20,17 @@ describe("startup banner", () => {
     expect(out).toContain("│   ██▄  │   model: deepseek-v4.1-flash:1017 (https://ollama.com/v1)");
     expect(out).toContain("╰────────╯   tools: read, write, edit, bash");
     expect(out).toContain("Session: /tmp/.tau/session.jsonl (3 messages loaded)");
+
+    const withSandbox = renderStartupBanner({
+      version: "0.1.0",
+      model: "gpt-4o-mini",
+      tools: ["read", "bash"],
+      sandbox: "seatbelt",
+      sessionPath: ".tau/session.jsonl",
+      messageCount: 0,
+      color: false,
+    });
+    expect(withSandbox).toContain("╰────────╯   tools: read, bash  | sandbox: seatbelt");
   });
 
   it("includes ANSI escape sequences when color is enabled", () => {

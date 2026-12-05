@@ -7,7 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-05
+
 ### Added
+- **可观测性、离线回放与 Trajectory Evals**（[docs/features/261204-observability-evals.md](docs/features/261204-observability-evals.md)）：
+  - 新增 `SessionTracer`（`src/observability/types.ts`、`src/observability/tracer.ts`）：无侵入监听 `AgentEvent` 流，采集每轮 `ttftMs`（首字延迟）、总耗时、`inputTokens`/`outputTokens`/`cacheReadTokens`、`cacheHitRate` 与工具耗时/错误分布，自动落盘 `.tau/traces.jsonl` 并支持 `readTraceFile` 容错读取；CLI 新增 `/stats` 命令实时查看统计。
+  - 新增离线时间线与确定性回放器（`src/observability/replay.ts`）：支持从 JSONL 会话日志导出结构化时间线（`exportSessionTimeline` / `loadSessionTimeline`），并提供零网络依赖的 `ReplayProvider`（`createReplayProviderFromFile`）用于离线复现与回归验证。
+  - 新增 Trajectory Evals 框架（`evals/types.ts`、`evals/runner.ts`、`evals/cases/coding-basic.ts`）：提供 `expectToolOrder`、`expectNoToolError`、`expectToolErrorContaining`、`expectMaxTurns`、`expectFileContains`、`expectFileExists` 等轨迹断言，内置编码闭环、L3 安全硬拒绝与多轮 Steering 3 组基线评测用例，新增 `pnpm eval`（离线 Mock 回归）与 `pnpm eval:live` 脚本。
+- **版本号统一管控与零依赖发版脚本**：
+  - 新增 `src/version.ts`（`TAU_VERSION` / `getTauVersion()`）以根 `package.json` 为唯一真相源，消除 CLI、ACP 与 MCP 客户端中的硬编码版本号。
+  - 新增零依赖发版脚本 `scripts/release.mjs`（`pnpm release <patch|minor|major|X.Y.Z> [--dry-run] [--no-git]`），自动跑全量校验、锁定同步主包与 Paseo 插件版本、归档 `CHANGELOG.md` `[Unreleased]` 区块并支持自动 commit + annotated tag。
 - **多会话控制面、异步审批与 Docker 沙箱扩展**（[docs/features/261204-control-plane-sandbox.md](docs/features/261204-control-plane-sandbox.md)）：
   - 在 `src/tools/executor.ts` 扩展轻量跨平台 `DockerExecutor`、`buildDockerRunArgs` 与 `probeDockerAvailable`：支持 `TAU_SANDBOX=docker`（`--rm --init --cap-drop=ALL --security-opt=no-new-privileges --network=none`、内存/CPU/PID 限额与工作区挂载），超时或 Abort 时自动执行 `docker rm -f` 清理残留容器。
   - 在 `src/core/types.ts` 扩展 `approval_required` / `approval_resolved` 事件，并新增 `ApprovalCoordinator`（`src/surfaces/approval-coordinator.ts`）管理异步审批挂起队列，支持 60s 超时自动拒绝、`AbortSignal` 防泄漏清理以及单次/会话级授权。

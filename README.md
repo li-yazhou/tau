@@ -40,6 +40,7 @@ tau/
     ├── security/                  # Fail-Closed 分级策略、路径防逃逸、写前备份与会话授权
     ├── session/                   # 树状 Append-only 会话持久化、上下文压缩与项目记忆（AGENTS.md / memory.md）
     ├── skills/                    # Skills 渐进式披露（.tau/skills/*/SKILL.md 发现与索引）
+    ├── mcp/                       # 极简 stdio JSON-RPC 2.0 MCP 客户端与工具桥接（.tau/mcp.json / ACP）
     ├── tools/                     # 四件套工具、Seatbelt 沙箱、联网搜索/抓取与 load_skill
     ├── extensions/                # 类型安全插件钩子体系与 .tau/extensions/ 动态热加载
     └── surfaces/                  # 交互入口（CLI / ACP stdio / Headless HTTP+SSE Server）

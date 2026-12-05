@@ -136,6 +136,36 @@ export type {
   HookHandler,
   TauExtension,
 } from "./extensions/types.js";
+export {
+  createMcpBridgeTool,
+  createMcpExtension,
+  formatMcpCallResult,
+  formatMcpToolName,
+  loadMcpConfig,
+  McpManager,
+  mergeMcpConfigs,
+  parseAcpMcpServers,
+  sanitizeMcpSegment,
+  StdioMcpClient,
+} from "./mcp/index.js";
+export type {
+  ConnectedMcpServer,
+  JsonRpcErrorObject,
+  JsonRpcId,
+  JsonRpcNotification,
+  JsonRpcRequest,
+  JsonRpcResponse,
+  MCPCallToolResult,
+  MCPConfigFile,
+  MCPConfigFileEntry,
+  MCPContentBlock,
+  MCPInitializeResult,
+  McpManagerOptions,
+  MCPServerConfig,
+  MCPServerInfo,
+  MCPToolDef,
+  StdioMcpClientOptions,
+} from "./mcp/index.js";
 export { AcpStdioServer, createAcpServer } from "./surfaces/acp.js";
 export type { AcpServerOptions, AcpSessionFactoryParams } from "./surfaces/acp.js";
 export { createTauServer } from "./surfaces/server.js";

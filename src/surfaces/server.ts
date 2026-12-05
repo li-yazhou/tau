@@ -6,6 +6,7 @@ import { OpenAIProvider } from "../ai/adapters/openai.js";
 import { TauAgent } from "../core/agent-loop.js";
 import { DynamicExtensionManager } from "../extensions/loader.js";
 import { ExtensionRegistry } from "../extensions/registry.js";
+import { McpManager } from "../mcp/index.js";
 import { JsonlSessionStore } from "../session/jsonl-store.js";
 import { composeSystemPrompt, loadProjectContext } from "../session/memory.js";
 import { discoverSkills } from "../skills/index.js";
@@ -306,6 +307,18 @@ if (isDirectExecution) {
     });
     await extensionManager.loadAll();
 
+    const mcpManager = new McpManager(extensions, {
+      onWarning: (msg) => {
+        console.warn(msg);
+      },
+      onError: (serverName, err) => {
+        console.error(
+          `[mcp connect failed: ${serverName}] ${err instanceof Error ? err.message : String(err)}`
+        );
+      },
+    });
+    await mcpManager.loadFromConfig(cwd);
+
     const projectContext = loadProjectContext(cwd);
     const skillRegistry = discoverSkills(cwd);
     const serverTools = [
@@ -334,9 +347,17 @@ if (isDirectExecution) {
 
     await agent.loadSession();
     const server = createTauServer({ agent });
+    const shutdown = (): void => {
+      void mcpManager.closeAll().finally(() => {
+        extensionManager.unloadAll();
+        server.close(() => process.exit(0));
+      });
+    };
+    process.once("SIGINT", shutdown);
+    process.once("SIGTERM", shutdown);
     server.listen(port, "127.0.0.1", () => {
       console.log(
-        `tau headless server listening on http://127.0.0.1:${port} (safety: Fail-Closed, bash executor: ${executor.name})`
+        `tau headless server listening on http://127.0.0.1:${port} (safety: Fail-Closed, bash executor: ${executor.name}, mcp: ${mcpManager.list().length})`
       );
     });
   })();

@@ -18,6 +18,8 @@ export interface AgentTool<TSchema extends z.ZodTypeAny = z.ZodTypeAny> {
   readonly name: string;
   readonly description: string;
   readonly parameters: TSchema;
+  /** Optional raw JSON Schema passed directly to the LLM (e.g., for bridged MCP tools) */
+  readonly rawInputSchema?: Record<string, unknown>;
   /** Marks a tool as strictly read-only (no filesystem or state mutation) */
   readonly readOnly?: boolean;
   execute(args: z.infer<TSchema>, ctx: ToolContext): Promise<ToolResult>;
@@ -126,7 +128,7 @@ export function toJSONSchemaToolDef(tool: AgentTool): JSONSchemaToolDef {
   return {
     name: tool.name,
     description: tool.description,
-    inputSchema: zodToJsonSchema(tool.parameters),
+    inputSchema: tool.rawInputSchema ?? zodToJsonSchema(tool.parameters),
   };
 }
 

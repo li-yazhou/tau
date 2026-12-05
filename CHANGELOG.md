@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **极简 stdio MCP 客户端（JSON-RPC 2.0）**（[docs/features/261204-stdio-mcp-client.md](docs/features/261204-stdio-mcp-client.md)）：
+  - 在 `AgentTool`（`src/core/tool.ts`）新增可选 `rawInputSchema` 透传，避免 MCP 工具 JSON Schema 转换丢失字段描述与约束。
+  - 新增零重型依赖的 stdio JSON-RPC 2.0 客户端（`src/mcp/types.ts`、`src/mcp/stdio-client.ts`）：支持 NDJSON 行分帧、`initialize` / `notifications/initialized` 握手、带游标分页的 `tools/list`、`tools/call`、`AbortSignal` 与超时取消（`notifications/cancelled`），以及子进程异常退出时批量 reject 在途请求防止悬挂。
+  - 新增 MCP 桥接与管理器（`src/mcp/bridge.ts`、`src/mcp/index.ts`）：支持读取 `.tau/mcp.json` 与解析 ACP `session/new` `mcpServers`，以 `mcp__<server>__<tool>` 命名空间和默认 L2 Fail-Closed（支持 `tool:mcp__<server>__<tool>` 会话授权）注入 `ExtensionRegistry`，提供 `McpManager` 与 `createMcpExtension` 支持隔离建连、无泄漏热重载与优雅关闭。
+  - 在 CLI（新增 `/mcp` 命令，`/reload` 同步重连 MCP，退出时关闭子进程）、ACP Surface（透传 `mcpServers` 并绑定 `stop()` 清理钩子）与 Headless Server 全面接入，新增真实子进程端到端单测 `tests/mcp.test.ts`。
 - **动态插件加载、Skills 渐进式披露与项目记忆**（[docs/features/261204-extensions-skills-memory.md](docs/features/261204-extensions-skills-memory.md)）：
   - 新增 Skills 渐进式披露体系（`src/skills/types.ts`、`src/skills/loader.ts`、`src/tools/skill.ts`）：零第三方依赖解析 `.tau/skills/*/SKILL.md` YAML frontmatter（支持单行、引号与多行块标量），按 ASCII 字典序生成 Prompt Cache 友好的紧凑索引，并提供 `readOnly: true`（L0 自动放行）的 `load_skill` 工具按需展开 SOP 正文（无 Skills 时零 Token 开销）。
   - 新增项目级指令发现与跨会话记忆（`src/session/memory.ts`）：从 `cwd` 向上至最近 `.git` 根目录由外到内合并 `AGENTS.md` / `TAU.md`，支持读写与追加 `.tau/memory.md`，并通过 `composeSystemPrompt` 保证静态系统提示前缀字节级稳定。

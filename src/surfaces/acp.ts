@@ -7,6 +7,7 @@ import { OpenAIProvider } from "../ai/adapters/openai.js";
 import { TauAgent } from "../core/agent-loop.js";
 import { DynamicExtensionManager } from "../extensions/loader.js";
 import { ExtensionRegistry } from "../extensions/registry.js";
+import { McpManager, parseAcpMcpServers, type MCPServerConfig } from "../mcp/index.js";
 import type { ApprovalHandler, ApprovalOutcome, ApprovalRequest } from "../security/types.js";
 import { SessionCompactor } from "../session/compactor.js";
 import { JsonlSessionStore } from "../session/jsonl-store.js";
@@ -47,6 +48,10 @@ export interface AcpSessionFactoryParams {
   readonly sessionId: string;
   readonly cwd: string;
   readonly onApproval: ApprovalHandler;
+  /** Stdio MCP servers injected by the ACP host (e.g. Paseo) in `session/new` */
+  readonly mcpServers?: readonly MCPServerConfig[];
+  /** Register async cleanup hooks (e.g. closing MCP child processes) when the ACP server stops */
+  readonly registerCleanup?: (cleanup: () => void | Promise<void>) => void;
 }
 
 export interface AcpServerOptions {
@@ -61,6 +66,7 @@ interface ActiveSession {
   readonly sessionId: string;
   readonly cwd: string;
   readonly agent: TauAgent;
+  readonly cleanups: Array<() => void | Promise<void>>;
   activeAbortController: AbortController | null;
   activeToolCallId: string | null;
 }
@@ -222,6 +228,14 @@ export class AcpStdioServer {
     for (const session of this.sessions.values()) {
       session.activeAbortController?.abort();
       session.agent.abort();
+      for (const cleanup of session.cleanups) {
+        try {
+          void cleanup();
+        } catch {
+          // Ignore cleanup errors during transport shutdown
+        }
+      }
+      session.cleanups.length = 0;
     }
     for (const [id, pending] of this.pendingClientRequests.entries()) {
       pending.cleanup();
@@ -429,16 +443,29 @@ export class AcpStdioServer {
               ? resolve(params["cwd"])
               : process.cwd();
           const sessionId = `sess_${randomUUID().replace(/-/g, "").slice(0, 16)}`;
+          const mcpServers = parseAcpMcpServers(params["mcpServers"], cwd, (msg) => {
+            this.logError(msg);
+          });
+          const cleanups: Array<() => void | Promise<void>> = [];
 
           const onApproval: ApprovalHandler = async (approvalReq, signal) => {
             return await this.requestClientPermission(sessionId, approvalReq, signal);
           };
 
-          const agent = await this.createAgent({ sessionId, cwd, onApproval });
+          const agent = await this.createAgent({
+            sessionId,
+            cwd,
+            onApproval,
+            ...(mcpServers.length > 0 ? { mcpServers } : {}),
+            registerCleanup: (fn) => {
+              cleanups.push(fn);
+            },
+          });
           this.sessions.set(sessionId, {
             sessionId,
             cwd,
             agent,
+            cleanups,
             activeAbortController: null,
             activeToolCallId: null,
           });
@@ -747,7 +774,7 @@ function createDefaultAcpAgentFactory(stderr: Writable): AcpServerOptions["creat
     },
   });
 
-  return async ({ sessionId, cwd, onApproval }) => {
+  return async ({ sessionId, cwd, onApproval, mcpServers, registerCleanup }) => {
     loadEnvWithFallback(cwd);
 
     const providerName = (
@@ -806,6 +833,26 @@ function createDefaultAcpAgentFactory(stderr: Writable): AcpServerOptions["creat
       },
     });
     await extensionManager.loadAll();
+
+    const mcpManager = new McpManager(extensions, {
+      onWarning: (msg) => {
+        if (!stderr.writableEnded) {
+          stderr.write(`[tau:acp] ${msg}\n`);
+        }
+      },
+      onError: (serverName, err) => {
+        if (!stderr.writableEnded) {
+          stderr.write(
+            `[tau:acp] mcp connect failed (${serverName}): ${err instanceof Error ? err.message : String(err)}\n`
+          );
+        }
+      },
+    });
+    await mcpManager.loadFromConfig(cwd, mcpServers ?? []);
+    registerCleanup?.(async () => {
+      await mcpManager.closeAll();
+      extensionManager.unloadAll();
+    });
 
     const projectContext = loadProjectContext(cwd);
     const skillRegistry = discoverSkills(cwd);

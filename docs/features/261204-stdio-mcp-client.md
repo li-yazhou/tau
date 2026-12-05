@@ -3,7 +3,7 @@
 | 字段 | 内容 |
 | :--- | :--- |
 | **日期** | 2026-12-04 |
-| **状态** | `Draft`（规划中） |
+| **状态** | `Done`（已完成） |
 | **对应知识层** | L5（生态协议与工具桥接） |
 | **预计增量** | ~350 行 |
 | **关联文档** | [roadmap.md](../roadmap.md) · [architecture.md](../architecture.md) · [261204-paseo-acp-integration.md](./261204-paseo-acp-integration.md) |
@@ -60,8 +60,8 @@ export interface MCPToolDef {
 
 ## 5. 实现清单
 
-- [ ] 在 `src/core/tool.ts` 增加可选 `rawInputSchema` 透传支持
-- [ ] 实现 `src/mcp/types.ts` 与 `src/mcp/stdio-client.ts`（JSON-RPC 2.0 行分帧、`initialize` 握手、`tools/list`、`tools/call`、超时与进程关闭）
-- [ ] 实现 `src/mcp/bridge.ts`（读取 `.tau/mcp.json` 并通过 `ExtensionAPI.registerTool` 注入工具）
-- [ ] 在 CLI / Server / ACP Surface 中接入 MCP 生命周期管理（启动挂载 + 退出优雅关闭）
-- [ ] 编写单元测试 `tests/mcp.test.ts`（用极简 Mock Node stdio MCP Server 端到端测试握手、发现、调用、超时与异常退出）
+- [x] 在 `src/core/tool.ts` 增加可选 `rawInputSchema` 透传支持
+- [x] 实现 `src/mcp/types.ts` 与 `src/mcp/stdio-client.ts`（JSON-RPC 2.0 行分帧、`initialize` 握手、`tools/list` 分页、`tools/call`、超时 / AbortSignal 与优雅关闭）
+- [x] 实现 `src/mcp/bridge.ts` 与 `src/mcp/index.ts`（读取 `.tau/mcp.json`、解析 ACP `mcpServers`、按 `mcp__<server>__<tool>` 命名空间与 L2 Fail-Closed 策略桥接，通过 `McpManager` / `createMcpExtension` 注入工具）
+- [x] 在 CLI（含 `/mcp` 与 `/reload` 热重连）、Headless Server 与 ACP Surface（承接 `session/new` `mcpServers` 与 `stop()` 清理）接入 MCP 生命周期管理
+- [x] 编写单元测试 `tests/mcp.test.ts`（真实 Mock Node stdio MCP 子进程端到端验证握手、分页发现、调用、L2 审批、超时、Abort、异常崩溃与热重载）

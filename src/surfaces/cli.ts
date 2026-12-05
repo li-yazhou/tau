@@ -7,6 +7,7 @@ import { TauAgent } from "../core/agent-loop.js";
 import type { AgentTool } from "../core/tool.js";
 import { DynamicExtensionManager } from "../extensions/loader.js";
 import { ExtensionRegistry } from "../extensions/registry.js";
+import { McpManager } from "../mcp/index.js";
 import type { ApprovalOutcome, ApprovalRequest } from "../security/types.js";
 import { SessionCompactor } from "../session/compactor.js";
 import { JsonlSessionStore } from "../session/jsonl-store.js";
@@ -126,6 +127,18 @@ async function main(): Promise<void> {
     },
   });
   await extensionManager.loadAll();
+
+  const mcpManager = new McpManager(extensions, {
+    onWarning: (message) => {
+      output.write(`${YELLOW}${message}${RESET}\n`);
+    },
+    onError: (serverName, err) => {
+      output.write(
+        `${RED}[mcp connect failed: ${serverName}]${RESET} ${err instanceof Error ? err.message : String(err)}\n`
+      );
+    },
+  });
+  await mcpManager.loadFromConfig(cwd);
 
   let projectContext = loadProjectContext(cwd);
   let skillRegistry = discoverSkills(cwd);
@@ -255,7 +268,9 @@ async function main(): Promise<void> {
     } else {
       output.write("\nBye!\n");
       rl?.close();
-      process.exit(0);
+      void mcpManager.closeAll().finally(() => {
+        process.exit(0);
+      });
     }
   };
   rl.on("SIGINT", onSigInt);
@@ -335,14 +350,36 @@ async function main(): Promise<void> {
         }
         continue;
       }
+      if (trimmed === "/mcp") {
+        const servers = mcpManager.list();
+        if (servers.length === 0) {
+          output.write(
+            `${DIM}(no MCP servers connected; configure stdio servers in .tau/mcp.json)${RESET}\n`
+          );
+        } else {
+          output.write(`${GREEN}Connected MCP servers (${servers.length}):${RESET}\n`);
+          for (const srv of servers) {
+            const ver = srv.serverInfo?.version ? ` v${srv.serverInfo.version}` : "";
+            output.write(
+              `  - ${CYAN}${srv.name}${RESET}${DIM}${ver} (${srv.tools.length} tool(s))${RESET}\n`
+            );
+            for (const toolName of srv.tools) {
+              output.write(`      • ${YELLOW}${toolName}${RESET}\n`);
+            }
+          }
+        }
+        continue;
+      }
       if (trimmed === "/reload") {
         await extensionManager.reloadAll();
+        await mcpManager.reload(cwd);
         projectContext = loadProjectContext(cwd);
         skillRegistry = discoverSkills(cwd);
         await syncSkillTool();
         agent.setSystemPrompt(buildSystemPrompt());
         output.write(
           `${GREEN}Reloaded:${RESET} ${extensionManager.list().length} extension(s), ` +
+            `${mcpManager.list().length} MCP server(s), ` +
             `${skillRegistry.list().length} skill(s), ` +
             `${projectContext.instructionFiles.length} instruction file(s)` +
             `${projectContext.memoryNotes ? ", project memory loaded" : ""}\n`
@@ -541,6 +578,7 @@ async function main(): Promise<void> {
       }
     }
   } finally {
+    await mcpManager.closeAll();
     skillToolHolder.dispose?.();
     extensionManager.unloadAll();
     rl.off("SIGINT", onSigInt);

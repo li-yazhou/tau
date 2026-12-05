@@ -6,6 +6,10 @@ export interface StartupBannerOptions {
   sandbox?: string;
   sessionPath: string;
   messageCount: number;
+  instructionCount?: number;
+  skillCount?: number;
+  extensionCount?: number;
+  mcpCount?: number;
   color?: boolean;
 }
 
@@ -13,11 +17,15 @@ const ANSI = {
   reset: "\x1b[0m",
   bold: "\x1b[1m",
   dim: "\x1b[2m",
-  cyan: "\x1b[36m",
-  brightCyan: "\x1b[96m",
+  badge: "\x1b[1;7m",
+  green: "\x1b[32m",
+  yellow: "\x1b[33m",
 } as const;
 
-export function supportsColor(isTTY: boolean | undefined, env: NodeJS.ProcessEnv = process.env): boolean {
+export function supportsColor(
+  isTTY: boolean | undefined,
+  env: NodeJS.ProcessEnv = process.env
+): boolean {
   if (env["NO_COLOR"] !== undefined && env["NO_COLOR"] !== "") {
     return false;
   }
@@ -30,32 +38,56 @@ export function supportsColor(isTTY: boolean | undefined, env: NodeJS.ProcessEnv
   return Boolean(isTTY);
 }
 
+function plural(count: number, singular: string, pluralForm = `${singular}s`): string {
+  return `${count} ${count === 1 ? singular : pluralForm}`;
+}
+
 export function renderStartupBanner(options: StartupBannerOptions): string {
   const useColor = options.color ?? true;
   const paint = (code: string, text: string): string =>
     useColor ? `${code}${text}${ANSI.reset}` : text;
 
-  const frame = (text: string): string => paint(`${ANSI.dim}${ANSI.cyan}`, text);
-  const glyph = (text: string): string => paint(`${ANSI.bold}${ANSI.brightCyan}`, text);
-  const title = (text: string): string => paint(`${ANSI.bold}${ANSI.cyan}`, text);
+  const badge = useColor ? paint(ANSI.badge, " TAU ") : "[TAU]";
+  const bold = (text: string): string => paint(ANSI.bold, text);
   const dim = (text: string): string => paint(ANSI.dim, text);
 
   const modelValue = options.baseUrl
     ? `${options.model} ${dim(`(${options.baseUrl})`)}`
     : options.model;
+
+  let sandboxSegment = "";
+  if (options.sandbox) {
+    const isConfined = options.sandbox === "seatbelt" || options.sandbox === "docker";
+    const sandboxColor = isConfined ? ANSI.green : ANSI.yellow;
+    sandboxSegment = ` ${dim("· sandbox:")} ${paint(sandboxColor, options.sandbox)}`;
+  }
+
   const toolsValue = options.tools.length > 0 ? options.tools.join(", ") : "(none)";
-  const sandboxSuffix = options.sandbox ? `  ${dim(`| sandbox: ${options.sandbox}`)}` : "";
+
+  const hasResourceCounts =
+    options.instructionCount !== undefined ||
+    options.skillCount !== undefined ||
+    options.extensionCount !== undefined ||
+    options.mcpCount !== undefined;
+
+  const loadedLine = hasResourceCounts
+    ? [
+        plural(options.instructionCount ?? 0, "instruction"),
+        plural(options.skillCount ?? 0, "skill"),
+        plural(options.extensionCount ?? 0, "extension"),
+        `${options.mcpCount ?? 0} mcp`,
+        `${options.messageCount} ${options.messageCount === 1 ? "msg" : "msgs"}`,
+      ].join(" · ") + ` ${dim(`(${options.sessionPath})`)}`
+    : `${options.sessionPath} ${dim(`(${options.messageCount} ${options.messageCount === 1 ? "msg" : "msgs"})`)}`;
 
   const lines = [
     "",
-    `  ${frame("╭────────╮")}`,
-    `  ${frame("│")} ${glyph("▄▄▄▄▄▄")} ${frame("│")}   ${title("tau")}  ${dim(`v${options.version}`)}`,
-    `  ${frame("│")}   ${glyph("██")}   ${frame("│")}   ${dim("τ = 2π · one full turn")}`,
-    `  ${frame("│")}   ${glyph("██▄")}  ${frame("│")}   ${dim("model:")} ${modelValue}`,
-    `  ${frame("╰────────╯")}   ${dim("tools:")} ${toolsValue}${sandboxSuffix}`,
+    `  ${badge} ${bold(`v${options.version}`)} ${dim("· τ = 2π · one full turn")}${sandboxSegment}`,
     "",
-    `  ${dim(`Session: ${options.sessionPath} (${options.messageCount} messages loaded)`)}`,
-    `  ${dim("Commands: /history, /stats, /tools, /skills, /extensions, /mcp, /reload, /remember, /grants, /tree, /checkout <id>, /compact, /exit | Ctrl+C to abort")}`,
+    `  ${dim("model  ")} ${modelValue}`,
+    `  ${dim("tools  ")} ${toolsValue}`,
+    `  ${dim("loaded ")} ${loadedLine}`,
+    `  ${dim("help   ")} /stats /tools /skills /extensions /mcp /reload /remember /grants /tree /compact /exit ${dim("· Ctrl+C abort")}`,
     "",
   ];
 

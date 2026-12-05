@@ -297,6 +297,10 @@ async function main(): Promise<void> {
       sandbox: executor.name,
       sessionPath,
       messageCount: agent.getMessages().length,
+      instructionCount: projectContext.instructionFiles.length,
+      skillCount: skillRegistry.list().length,
+      extensionCount: extensionManager.list().length,
+      mcpCount: mcpManager.list().length,
       color: supportsColor(output.isTTY),
     })
   );

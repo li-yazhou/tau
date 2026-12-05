@@ -1,3 +1,11 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./assets/tau-hero-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="./assets/tau-hero-light.svg" />
+    <img alt="Tau — τ = 2π · one full turn" src="./assets/tau-hero-light.svg" width="520" />
+  </picture>
+</p>
+
 # Tau ($\tau = 2\pi$)
 
 A minimal, strictly-typed, highly customizable personal TypeScript Agent Harness for **learning and shipping** (**减法设计、单脊柱分层、树状持久化、强扩展面**).
@@ -41,6 +49,7 @@ A minimal, strictly-typed, highly customizable personal TypeScript Agent Harness
 tau/
 ├── AGENTS.md                      # 项目级 Agent 协作规范、环境约定与防回归指南
 ├── CHANGELOG.md                   # 版本与里程碑变更记录
+├── assets/                        # 品牌视觉 SVG 套件（R2 主标、N1 鹦鹉螺吉祥物、README 暗/亮横幅与 Favicon）
 ├── docs/                          # 架构图、路线图、特性设计与笔记
 │   ├── architecture.md            # 六层拓扑、时序与树状会话架构图
 │   ├── roadmap.md                 # 按特性组织的开发路线图总索引（含 Non-Goals）

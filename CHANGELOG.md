@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Tau 品牌视觉套件（R2 主标 + N1 鹦鹉螺吉祥物）**：
+  - 新增纯黑白极简矢量 SVG 资产（`assets/tau-mark.svg`、`assets/tau-nautilus.svg`、`assets/tau-favicon.svg`、`assets/tau-hero-dark.svg`、`assets/tau-hero-light.svg`）。
+  - 在 `README.md` 顶部接入支持暗/亮主题自动切换的 `<picture>` Hero 横标，同步更新 Paseo 插件图标（`integrations/paseo-provider-tau/assets/tau.svg`）、Headless Web 控制台 Favicon 及顶部图标，并将 CLI 启动横幅（`src/surfaces/banner.ts`）升级为纯黑白零间隙单行反白 `TAU` 徽章 + 启动资源一览。
+
 ## [0.2.0] - 2026-12-05
 
 ### Added

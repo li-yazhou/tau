@@ -442,6 +442,7 @@ const INDEX_HTML = `<!doctype html>
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64' fill='none'%3E%3Crect x='2' y='2' width='60' height='60' rx='14' fill='%2309090b' stroke='%2327272a' stroke-width='2'/%3E%3Cg transform='translate(8 8) scale(0.75)'%3E%3Cpath d='M9.5 13H24.4L21.4 22H9.5Z' fill='%23fafafa'/%3E%3Cpath d='M28.7 13H54.5V22H35.5V39.5A5.5 5.5 0 0 0 41 45H48.5V54H41A14.5 14.5 0 0 1 26.5 39.5V22H25.7Z' fill='%23fafafa'/%3E%3C/g%3E%3C/svg%3E" />
   <title>Tau Control Plane Console</title>
   <style>
     * { box-sizing: border-box; }
@@ -476,9 +477,18 @@ const INDEX_HTML = `<!doctype html>
 <body>
   <div class="shell">
     <header>
-      <div>
-        <h1>Tau Control Plane Console (τ = 2π)</h1>
-        <div class="meta">Multi-session JSONL tree · Live SSE · Async HITL Approval · Steering</div>
+      <div style="display:flex;align-items:center;gap:10px;">
+        <svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 64 64" fill="none" style="flex-shrink:0;">
+          <rect x="2" y="2" width="60" height="60" rx="14" fill="#09090b" stroke="#334155" stroke-width="2"/>
+          <g transform="translate(8 8) scale(0.75)">
+            <path d="M 9.5 13 H 24.4 L 21.4 22 H 9.5 Z" fill="#fafafa"/>
+            <path d="M 28.7 13 H 54.5 V 22 H 35.5 V 39.5 A 5.5 5.5 0 0 0 41 45 H 48.5 V 54 H 41 A 14.5 14.5 0 0 1 26.5 39.5 V 22 H 25.7 Z" fill="#fafafa"/>
+          </g>
+        </svg>
+        <div>
+          <h1>Tau Control Plane Console (τ = 2π)</h1>
+          <div class="meta">Multi-session JSONL tree · Live SSE · Async HITL Approval · Steering</div>
+        </div>
       </div>
       <div class="row" style="margin:0;">
         <select id="sessionSelect"></select>

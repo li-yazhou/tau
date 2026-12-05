@@ -1,5 +1,5 @@
 import { existsSync, realpathSync } from "node:fs";
-import { relative, resolve } from "node:path";
+import { basename, relative, resolve } from "node:path";
 import { resolveSafePath } from "./path-guard.js";
 import { validatePublicHttpUrl } from "./url-guard.js";
 import type {
@@ -401,6 +401,49 @@ const SUBCOMMAND_RUNNERS = new Set([
   "docker",
 ]);
 
+/**
+ * High-freedom network, shell-wrapper, and scripting binaries that must NEVER
+ * receive a reusable session-level `[s]` grant (always require per-call `[y/N]`).
+ */
+const NON_GRANTABLE_SESSION_BINARIES = new Set([
+  "curl",
+  "wget",
+  "nc",
+  "ncat",
+  "netcat",
+  "socat",
+  "ssh",
+  "scp",
+  "sftp",
+  "rsync",
+  "ftp",
+  "telnet",
+  "sh",
+  "bash",
+  "zsh",
+  "fish",
+  "dash",
+  "ksh",
+  "csh",
+  "env",
+  "eval",
+  "exec",
+  "xargs",
+  "sudo",
+  "su",
+  "doas",
+  "osascript",
+  "python",
+  "python3",
+  "perl",
+  "ruby",
+  "php",
+  "lua",
+]);
+
+const INLINE_EVAL_RUNNERS = new Set(["node", "tsx", "bun", "deno"]);
+const INLINE_EVAL_FLAGS = new Set(["-e", "--eval", "-p", "--print", "-r", "--require", "--import"]);
+
 export function matchForbiddenBashCommand(
   command: string,
   rules: readonly ForbiddenCommandRule[] = FORBIDDEN_BASH_RULES
@@ -675,6 +718,17 @@ export function deriveBashGrantKey(command: string, cwd?: string): string | unde
 
   const bin = tokens[0];
   if (!bin) return undefined;
+
+  const baseBin = basename(bin).toLowerCase();
+  if (NON_GRANTABLE_SESSION_BINARIES.has(baseBin)) {
+    return undefined;
+  }
+  if (
+    INLINE_EVAL_RUNNERS.has(baseBin) &&
+    tokens.slice(1).some((arg) => INLINE_EVAL_FLAGS.has(arg) || arg.startsWith("--eval="))
+  ) {
+    return undefined;
+  }
 
   const second = tokens[1];
   if (SUBCOMMAND_RUNNERS.has(bin) && second && !second.startsWith("-")) {

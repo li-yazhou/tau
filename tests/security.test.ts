@@ -304,6 +304,15 @@ describe("Safety Guardrails (P0 Security Baseline)", () => {
       expect(deriveBashGrantKey("echo hi > out.txt", workDir)).toBeUndefined();
       expect(deriveBashGrantKey("ls | tee out.txt", workDir)).toBeUndefined();
       expect(deriveBashGrantKey("echo $(whoami)", workDir)).toBeUndefined();
+
+      // High-freedom network, shell, scripting, or inline-eval commands must NEVER be session-grantable
+      expect(deriveBashGrantKey("curl -sS http://127.0.0.1:3030/")).toBeUndefined();
+      expect(deriveBashGrantKey("/usr/bin/curl https://example.com")).toBeUndefined();
+      expect(deriveBashGrantKey("wget https://example.com")).toBeUndefined();
+      expect(deriveBashGrantKey("bash -c 'echo hi'")).toBeUndefined();
+      expect(deriveBashGrantKey("python3 script.py")).toBeUndefined();
+      expect(deriveBashGrantKey("node -e 'console.log(1)'")).toBeUndefined();
+      expect(deriveBashGrantKey("tsx --eval '1+1'")).toBeUndefined();
     });
   });
 
@@ -479,6 +488,7 @@ describe("Safety Guardrails (P0 Security Baseline)", () => {
 
     it("remembers allow_session grants for workspace writes and simple bash prefixes, while never bypassing L3 or clearing on revoke", async () => {
       await writeFile(join(workDir, "notes.md"), "v1", "utf8");
+      await writeFile(join(workDir, "print.mjs"), "console.log(process.argv[2]);\n", "utf8");
       const grants = new SessionGrantStore();
       const onApproval = vi.fn(async (req) => {
         if (req.grantKey === "workspace:write" || req.grantKey === "bash:node") {
@@ -495,12 +505,12 @@ describe("Safety Guardrails (P0 Security Baseline)", () => {
         // L3 red lines remain permanently forbidden even after workspace:write grant!
         { type: "tool_use", id: "l3_env", name: "write", input: { path: ".env", content: "SECRET=1" } },
         { type: "tool_use", id: "l3_rm", name: "bash", input: { command: "rm notes.md" } },
-        // 1st `node` triggers approval -> returns allow_session (`bash:node`)
-        { type: "tool_use", id: "b1", name: "bash", input: { command: 'node -e "console.log(111)"' } },
-        // 2nd `node` reuses `bash:node` without prompting
-        { type: "tool_use", id: "b2", name: "bash", input: { command: 'node -e "console.log(222)"' } },
+        // 1st `node <script>` triggers approval -> returns allow_session (`bash:node`)
+        { type: "tool_use", id: "b1", name: "bash", input: { command: "node print.mjs 111" } },
+        // 2nd `node <script>` reuses `bash:node` without prompting
+        { type: "tool_use", id: "b2", name: "bash", input: { command: "node print.mjs 222" } },
         // Redirected `node` has NO grantKey -> prompts and gets denied by our mock
-        { type: "tool_use", id: "b3", name: "bash", input: { command: 'node -e "console.log(333)" > out.txt' } },
+        { type: "tool_use", id: "b3", name: "bash", input: { command: "node print.mjs 333 > out.txt" } },
       ]);
 
       const agent = new TauAgent({

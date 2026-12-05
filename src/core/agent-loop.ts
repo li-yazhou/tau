@@ -502,7 +502,7 @@ export class TauAgent implements AgentRuntime {
                   const outcome = normalizeApprovalOutcome(rawDecision);
                   if (signal.aborted || outcome === "deny") {
                     approved = false;
-                    denialMessage = `[APPROVAL DENIED] ${policyDecision.request.summary}: user denied approval.`;
+                    denialMessage = `[APPROVAL DENIED] ${policyDecision.request.summary}: user denied approval. Stop and ask the user how to proceed instead of trying alternative commands or workarounds for the same goal.`;
                   } else if (outcome === "allow_session" && grantKey) {
                     this.sessionGrants.grant(grantKey);
                   }

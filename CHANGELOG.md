@@ -9,8 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - **Tau 品牌视觉套件（R2 主标 + N1 鹦鹉螺吉祥物）**：
-  - 新增纯黑白极简矢量 SVG 资产（`assets/tau-mark.svg`、`assets/tau-nautilus.svg`、`assets/tau-favicon.svg`、`assets/tau-hero-dark.svg`、`assets/tau-hero-light.svg`）。
-  - 在 `README.md` 顶部接入支持暗/亮主题自动切换的 `<picture>` Hero 横标，同步更新 Paseo 插件图标（`integrations/paseo-provider-tau/assets/tau.svg`）、Headless Web 控制台 Favicon 及顶部图标，并将 CLI 启动横幅（`src/surfaces/banner.ts`）升级为纯黑白零间隙单行反白 `TAU` 徽章 + 启动资源一览。
+  - 新增纯黑白极简矢量 SVG 资产（`assets/tau-mark.svg`、`assets/tau-nautilus.svg`、`assets/tau-favicon.svg`、`assets/tau-hero-dark.svg`、`assets/tau-hero-light.svg` 与 4 档灰底徽章 `assets/tau-badge-g1..g4.svg`）。
+  - 在 `README.md` 顶部接入支持暗/亮主题自动切换的 `<picture>` Hero 横标（含 W1 纯矢量转曲字标 `Tau` 与 `the full loop` 标语），同步更新 Paseo 插件 G3 灰底图标（`integrations/paseo-provider-tau/assets/tau.svg`）、Headless Web 控制台 Favicon 及顶部图标，并将 CLI 启动横幅（`src/surfaces/banner.ts`）升级为纯黑白零间隙单行反白 `TAU` 徽章 + 启动资源一览。
+
+### Fixed
+- **联网搜索与审批策略实机加固**（[docs/notes/261205-v0.2.0-feature-verification.md](docs/notes/261205-v0.2.0-feature-verification.md)）：
+  - `web_search` 增加单条摘录长度上限（默认 `1,500` 字符，`needContent: true` 为 `4,000` 字符），避免 Ollama 返回整页正文时前 2 条撑爆 32KB 并切丢后续搜索结果；DeepSeek 在 `needContent: true` 时优先取 `content` 字段。
+  - `deriveBashGrantKey` 禁止高自由度网络/Shell/解释器命令（`curl`、`wget`、`ssh`、`bash`、`python3` 及 `node`/`tsx` 的 `-e`/`--eval` 等）生成 `[s]` 会话级免密授权，强制单次 `[y/N]` 审批；`[APPROVAL DENIED]` 补充明确制止擅自换命令绕路的引导语。
 
 ## [0.2.0] - 2026-12-05
 

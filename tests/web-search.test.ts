@@ -104,6 +104,41 @@ describe("Web Search & Fetch Tools (DeepSeek / Ollama)", () => {
         body: { url: "https://api-docs.deepseek.com/v4" },
       });
     });
+
+    it("prefers content over summary when needContent is true, and summary otherwise", async () => {
+      const mockFetch = createMockFetch(() =>
+        new Response(
+          JSON.stringify({
+            results: [
+              {
+                title: "Dual Fields",
+                url: "https://example.com/dual",
+                summary: "Short summary text.",
+                content: "Full detailed page content body.",
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        )
+      );
+
+      const provider = new DeepSeekSearchProvider({
+        apiKey: "ds-test-key",
+        fetchImpl: mockFetch,
+      });
+
+      const summaryRes = await provider.search("dual", {
+        needContent: false,
+        signal: new AbortController().signal,
+      });
+      expect(summaryRes.results[0]?.snippet).toBe("Short summary text.");
+
+      const contentRes = await provider.search("dual", {
+        needContent: true,
+        signal: new AbortController().signal,
+      });
+      expect(contentRes.results[0]?.snippet).toBe("Full detailed page content body.");
+    });
   });
 
   describe("OllamaSearchProvider", () => {
@@ -257,6 +292,40 @@ describe("Web Search & Fetch Tools (DeepSeek / Ollama)", () => {
       expect(fetchRes.isError).toBeFalsy();
       expect(fetchRes.content).toContain("[truncated at 32768 bytes]");
       expect(fetchRes.details?.["truncated"]).toBe(true);
+    });
+
+    it("caps per-item search snippets so oversized early results never drop later results", async () => {
+      const verboseProvider: WebSearchProvider = {
+        name: "ollama",
+        async search(query) {
+          return {
+            provider: "ollama",
+            query,
+            results: Array.from({ length: 5 }, (_, i) => ({
+              title: `Verbose Page ${i + 1}`,
+              url: `https://example.com/page-${i + 1}`,
+              snippet: `Body ${i + 1}: ${"X".repeat(15_000)}`,
+            })),
+          };
+        },
+        async fetch(url) {
+          return { provider: "ollama", url, content: "ok" };
+        },
+      };
+
+      const [searchTool] = createWebTools(verboseProvider);
+      const res = await executeToolSafely(
+        searchTool!,
+        { query: "verbose search" },
+        { cwd: process.cwd(), signal: new AbortController().signal }
+      );
+
+      expect(res.isError).toBeFalsy();
+      expect(res.details?.["truncated"]).toBe(false);
+      expect(res.content).toContain("5. **Verbose Page 5**");
+      expect(res.content).toContain("https://example.com/page-5");
+      expect(res.content).toContain("[truncated; use web_fetch for full page]");
+      expect(res.content.length).toBeLessThan(12_000);
     });
 
     it("enforces L2 approval with session grants in TauAgent and hard-denies SSRF URLs before prompting", async () => {

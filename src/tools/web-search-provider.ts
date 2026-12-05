@@ -131,7 +131,10 @@ async function postJson(params: {
   return record;
 }
 
-function parseResultItems(payload: Record<string, unknown>): WebSearchResultItem[] {
+function parseResultItems(
+  payload: Record<string, unknown>,
+  options?: { readonly preferContent?: boolean }
+): WebSearchResultItem[] {
   const dataObj = asRecord(payload["data"]);
   const rawList =
     (Array.isArray(payload["results"]) ? payload["results"] : null) ??
@@ -140,13 +143,17 @@ function parseResultItems(payload: Record<string, unknown>): WebSearchResultItem
     (dataObj && Array.isArray(dataObj["results"]) ? dataObj["results"] : null) ??
     [];
 
+  const snippetKeys = options?.preferContent
+    ? ["content", "summary", "snippet", "description", "text"]
+    : ["summary", "snippet", "content", "description", "text"];
+
   const items: WebSearchResultItem[] = [];
   for (const entry of rawList) {
     const obj = asRecord(entry);
     if (!obj) continue;
     const url = readString(obj, ["url", "link", "href"]);
     const title = readString(obj, ["title", "name"]) || url || "(untitled)";
-    const snippet = readString(obj, ["summary", "snippet", "content", "description", "text"]);
+    const snippet = readString(obj, snippetKeys);
     const publishedAt = readString(obj, ["published_at", "publishedAt", "date", "published"]);
     if (!url && !snippet) continue;
     items.push({
@@ -196,7 +203,7 @@ export class DeepSeekSearchProvider implements WebSearchProvider {
     return {
       provider: this.name,
       query,
-      results: parseResultItems(payload),
+      results: parseResultItems(payload, { preferContent: options.needContent === true }),
     };
   }
 

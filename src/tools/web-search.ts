@@ -4,6 +4,16 @@ import { validatePublicHttpUrl } from "../security/url-guard.js";
 import type { WebSearchProvider } from "./web-search-provider.js";
 
 const MAX_WEB_OUTPUT_BYTES = 32 * 1024;
+const MAX_SNIPPET_CHARS_DEFAULT = 1_500;
+const MAX_SNIPPET_CHARS_WITH_CONTENT = 4_000;
+
+function truncateSnippet(snippet: string, maxChars: number): string {
+  const trimmed = snippet.trim();
+  if (trimmed.length <= maxChars) {
+    return trimmed;
+  }
+  return `${trimmed.slice(0, maxChars).trimEnd()}… [truncated; use web_fetch for full page]`;
+}
 
 function truncateUtf8(text: string, maxBytes: number): { text: string; truncated: boolean } {
   const buf = Buffer.from(text, "utf8");
@@ -82,12 +92,16 @@ export function createWebTools(provider: WebSearchProvider): AgentTool[] {
         };
       }
 
+      const snippetLimit = args.needContent
+        ? MAX_SNIPPET_CHARS_WITH_CONTENT
+        : MAX_SNIPPET_CHARS_DEFAULT;
+
       const formatted = res.results
         .map((item, idx) => {
           const lines = [`${idx + 1}. **${item.title}**`];
           if (item.url) lines.push(`   URL: ${item.url}`);
           if (item.publishedAt) lines.push(`   Date: ${item.publishedAt}`);
-          if (item.snippet) lines.push(`   ${item.snippet}`);
+          if (item.snippet) lines.push(`   ${truncateSnippet(item.snippet, snippetLimit)}`);
           return lines.join("\n");
         })
         .join("\n\n");

@@ -14,6 +14,7 @@ import {
 import type { SessionCompactor } from "../session/compactor.js";
 import type { SessionStore } from "../session/store.js";
 import type { SessionEntry } from "../session/types.js";
+import { DoomLoopDetector, type DoomLoopConfig } from "./doom-loop.js";
 import { AgentControlQueue } from "./queue.js";
 import {
   executeToolSafely,
@@ -36,6 +37,8 @@ export interface AgentLoopConfig {
   extensions?: ExtensionRegistry;
   /** Kernel-level Fail-Closed security guard (defaults to DefaultSecurityPolicy) */
   security?: SecurityGuardConfig;
+  /** Doom-loop circuit breaker config (enabled by default; set false to disable) */
+  doomLoop?: DoomLoopConfig | false;
 }
 
 /**
@@ -59,6 +62,7 @@ export class TauAgent implements AgentRuntime {
   private readonly securityPolicy: SecurityPolicy;
   private readonly approvalHandler?: ApprovalHandler;
   private readonly sessionGrants: SessionGrantReaderWriter;
+  private readonly doomLoopConfig: DoomLoopConfig | false;
   private leafId: string | null = null;
   private activeAbortController: AbortController | null = null;
 
@@ -81,6 +85,7 @@ export class TauAgent implements AgentRuntime {
     }
     this.securityPolicy = config.security?.policy ?? new DefaultSecurityPolicy();
     this.sessionGrants = config.security?.grants ?? new SessionGrantStore();
+    this.doomLoopConfig = config.doomLoop === undefined ? {} : config.doomLoop;
     if (config.security?.onApproval) {
       this.approvalHandler = config.security.onApproval;
     }
@@ -240,6 +245,8 @@ export class TauAgent implements AgentRuntime {
     }
 
     const signal = controller.signal;
+    const doomLoopDetector =
+      this.doomLoopConfig === false ? null : new DoomLoopDetector(this.doomLoopConfig);
 
     await this.appendMessage({
       role: "user",
@@ -326,10 +333,46 @@ export class TauAgent implements AgentRuntime {
 
         const toolResultBlocks: ContentBlock[] = [];
         let steeredMessage: string | undefined;
+        let doomWarningMessage: string | undefined;
+        let doomHaltMessage: string | undefined;
 
-        for (let i = 0; i < toolUses.length; i++) {
+        const isConcurrentReadOnlyEligible = (
+          tu: Extract<ContentBlock, { type: "tool_use" }>
+        ): boolean => {
+          const t = toolMap.get(tu.name);
+          if (!t || t.readOnly !== true) {
+            return false;
+          }
+          const decision = this.securityPolicy.evaluate({
+            toolName: tu.name,
+            input: tu.input,
+            cwd: this.cwd,
+            toolReadOnly: true,
+          });
+          return decision.action === "allow";
+        };
+
+        const observeDoomLoop = (
+          toolName: string,
+          input: Record<string, unknown>,
+          isError: boolean
+        ): void => {
+          if (!doomLoopDetector) return;
+          const decision = doomLoopDetector.observe({ toolName, input, isError });
+          if (decision.action === "halt" && decision.message) {
+            doomHaltMessage = decision.message;
+          } else if (decision.action === "warn" && decision.message) {
+            doomWarningMessage = decision.message;
+          }
+        };
+
+        let i = 0;
+        while (i < toolUses.length) {
           const toolUse = toolUses[i];
-          if (!toolUse) continue;
+          if (!toolUse) {
+            i++;
+            continue;
+          }
 
           if (signal.aborted) {
             for (let j = i; j < toolUses.length; j++) {
@@ -368,6 +411,55 @@ export class TauAgent implements AgentRuntime {
             }
             yield { type: "steered", skippedToolIds, message: steeredMessage };
             break;
+          }
+
+          // Collect maximal contiguous run of policy-allowed readOnly tools for concurrent execution
+          let batchEnd = i;
+          while (batchEnd < toolUses.length) {
+            const candidate = toolUses[batchEnd];
+            if (!candidate || !isConcurrentReadOnlyEligible(candidate)) {
+              break;
+            }
+            batchEnd++;
+          }
+
+          const batchSize = batchEnd - i;
+          if (batchSize >= 2) {
+            const batch = toolUses.slice(i, batchEnd);
+            for (const item of batch) {
+              yield {
+                type: "tool_start",
+                toolUseId: item.id,
+                name: item.name,
+                input: item.input,
+              };
+            }
+
+            const batchResults = yield* runReadOnlyBatchConcurrently(
+              batch,
+              toolMap,
+              {
+                cwd: this.cwd,
+                signal,
+                ...(this.extensions ? { extensions: this.extensions } : {}),
+              }
+            );
+
+            for (let slot = 0; slot < batch.length; slot++) {
+              const item = batch[slot];
+              const res = batchResults[slot];
+              if (!item || !res) continue;
+              toolResultBlocks.push({
+                type: "tool_result",
+                toolUseId: item.id,
+                content: res.content,
+                isError: res.isError ?? false,
+              });
+              observeDoomLoop(item.name, item.input, res.isError ?? false);
+            }
+
+            i = batchEnd;
+            continue;
           }
 
           yield {
@@ -477,10 +569,23 @@ export class TauAgent implements AgentRuntime {
             content: result.content,
             isError: result.isError ?? false,
           });
+          observeDoomLoop(toolUse.name, toolUse.input, result.isError ?? false);
+          i++;
+        }
+
+        if (steeredMessage === undefined) {
+          const postLoopSteer = this.controlQueue.drainSteer();
+          if (postLoopSteer !== undefined) {
+            steeredMessage = postLoopSteer;
+          }
         }
 
         if (steeredMessage !== undefined) {
           toolResultBlocks.push({ type: "text", text: steeredMessage });
+        } else if (doomHaltMessage !== undefined) {
+          toolResultBlocks.push({ type: "text", text: doomHaltMessage });
+        } else if (doomWarningMessage !== undefined) {
+          toolResultBlocks.push({ type: "text", text: doomWarningMessage });
         }
 
         await this.appendMessage({
@@ -488,6 +593,11 @@ export class TauAgent implements AgentRuntime {
           content: toolResultBlocks,
           timestamp: Date.now(),
         });
+
+        if (doomHaltMessage !== undefined) {
+          yield { type: "turn_end", reason: "doom_loop" };
+          return;
+        }
       }
 
       yield { type: "turn_end", reason: "max_turns" };
@@ -552,4 +662,113 @@ async function* runToolWithProgress(
 
   await execution;
   return finalResult;
+}
+
+/**
+ * Executes a contiguous batch of policy-allowed readOnly tools concurrently via Promise.all
+ * while streaming tool_progress and tool_end events live, and returns final ToolResults
+ * strictly ordered to match the input `batch` array.
+ */
+async function* runReadOnlyBatchConcurrently(
+  batch: ReadonlyArray<Extract<ContentBlock, { type: "tool_use" }>>,
+  toolMap: ReadonlyMap<string, AgentTool>,
+  ctx: {
+    cwd: string;
+    signal: AbortSignal;
+    extensions?: ExtensionRegistry;
+  }
+): AsyncGenerator<AgentEvent, ToolResult[], void> {
+  const results: Array<ToolResult | undefined> = new Array(batch.length);
+  const eventQueue: AgentEvent[] = [];
+  let notify: (() => void) | null = null;
+  let remaining = batch.length;
+
+  const wake = (): void => {
+    const fn = notify;
+    notify = null;
+    fn?.();
+  };
+
+  const pushEvent = (event: AgentEvent): void => {
+    eventQueue.push(event);
+    wake();
+  };
+
+  const runOne = async (
+    slot: number,
+    toolUse: Extract<ContentBlock, { type: "tool_use" }>
+  ): Promise<void> => {
+    const startMs = Date.now();
+    let result: ToolResult;
+
+    try {
+      const extDecision = ctx.extensions
+        ? await ctx.extensions.runBeforeToolCall({
+            toolName: toolUse.name,
+            input: toolUse.input,
+          })
+        : { action: "allow" as const };
+
+      const tool = toolMap.get(toolUse.name);
+      if (extDecision.action === "block") {
+        result = { content: extDecision.reason, isError: true };
+      } else if (!tool) {
+        result = { content: `Unknown tool: "${toolUse.name}"`, isError: true };
+      } else {
+        result = await executeToolSafely(tool, toolUse.input, {
+          cwd: ctx.cwd,
+          signal: ctx.signal,
+          onProgress: (chunk) => {
+            pushEvent({ type: "tool_progress", toolUseId: toolUse.id, chunk });
+          },
+        });
+      }
+
+      if (ctx.extensions) {
+        result = await ctx.extensions.runAfterToolResult({
+          toolName: toolUse.name,
+          result,
+        });
+      }
+    } catch (err) {
+      result = {
+        content: `Tool "${toolUse.name}" failed: ${err instanceof Error ? err.message : String(err)}`,
+        isError: true,
+      };
+    }
+
+    results[slot] = result;
+    const durationMs = Date.now() - startMs;
+    pushEvent({
+      type: "tool_end",
+      toolUseId: toolUse.id,
+      name: toolUse.name,
+      result,
+      durationMs,
+    });
+    remaining -= 1;
+    wake();
+  };
+
+  const allDone = Promise.all(batch.map((item, slot) => runOne(slot, item)));
+
+  while (remaining > 0 || eventQueue.length > 0) {
+    if (eventQueue.length > 0) {
+      const ev = eventQueue.shift();
+      if (ev) {
+        yield ev;
+      }
+      continue;
+    }
+    if (remaining > 0) {
+      await new Promise<void>((resolve) => {
+        notify = resolve;
+      });
+    }
+  }
+
+  await allDone;
+  return results.map(
+    (r) => r ?? { content: "Concurrent tool execution produced no result.", isError: true }
+  );
 }

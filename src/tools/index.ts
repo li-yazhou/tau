@@ -1,11 +1,21 @@
 import type { AgentTool } from "../core/tool.js";
 import { bashTool, createBashTool } from "./bash.js";
 import { editTool } from "./edit.js";
+import { globTool } from "./glob.js";
+import { grepTool } from "./grep.js";
 import { readTool } from "./read.js";
 import { writeTool } from "./write.js";
 
 export { bashTool, createBashTool, type BashToolOptions } from "./bash.js";
 export { editTool } from "./edit.js";
+export { compileGlobRegExp, globTool } from "./glob.js";
+export { createGrepTool, grepTool, type GrepToolOptions } from "./grep.js";
+export {
+  DEFAULT_MAX_INLINE_BYTES,
+  externalizeLargeOutput,
+  type ExternalizedOutputResult,
+  type ExternalizeOutputOptions,
+} from "./output-store.js";
 export {
   buildSeatbeltProfile,
   createDefaultCommandExecutor,
@@ -28,6 +38,7 @@ export {
 } from "./path-guard.js";
 export { readTool } from "./read.js";
 export { createLoadSkillTool } from "./skill.js";
+export { createSubagentTool, type SubagentToolOptions } from "./subagent.js";
 export { createWebTools, wrapUntrustedWebContent } from "./web-search.js";
 export {
   createWebSearchProvider,
@@ -48,3 +59,6 @@ export { writeTool } from "./write.js";
 
 /** Pi-style minimal 4-tool coding suite */
 export const builtinTools: AgentTool[] = [readTool, writeTool, editTool, bashTool];
+
+/** Pure read-only retrieval tool suite (safe for L0 auto-allow and isolated subagents) */
+export const readonlyRetrievalTools: AgentTool[] = [readTool, globTool, grepTool];

@@ -3,7 +3,7 @@
 | 字段 | 内容 |
 | :--- | :--- |
 | **日期** | 2026-12-04 |
-| **状态** | `Draft`（规划中） |
+| **状态** | `Done`（已完成） |
 | **对应知识层** | L2（模型重试）+ L3（编排并发与熔断）+ L4（输出外部化） |
 | **预计增量** | ~520 行 |
 | **关联文档** | [roadmap.md](../roadmap.md) · [architecture.md](../architecture.md) |
@@ -73,9 +73,9 @@ export interface SubagentToolOptions {
 
 ## 5. 实现清单
 
-- [ ] 实现 `src/tools/output-store.ts`、`src/tools/glob.ts`、`src/tools/grep.ts`（标记 `readOnly: true`），并在 `bash.ts` 接入超长输出外部化
-- [ ] 实现 `src/ai/retry.ts`（`RetryingProvider` 包装器，支持 429/5xx 指数退避与 `AbortSignal` 取消）
-- [ ] 实现 `src/core/doom-loop.ts`，并在 `src/core/agent-loop.ts` 接入只读并发批次调度与死循环检测
-- [ ] 实现 `src/tools/subagent.ts`（`delegate_explore` 隔离上下文、级联 `AbortSignal` 与实时进度透出）
-- [ ] 在 CLI / Server / ACP Surface 接入 `RetryingProvider` 及新增工具
-- [ ] 编写单元测试 `tests/resilience-subagent.test.ts`（覆盖 `glob`/`grep`、输出落盘、重试退避、Doom-Loop、并发保序与父子级联 Abort）
+- [x] 实现 `src/tools/output-store.ts`、`src/tools/glob.ts`、`src/tools/grep.ts`（标记 `readOnly: true`，自动过滤 `.git`/`node_modules`/敏感凭据并接入安全策略），并在 `bash.ts` / `executor.ts` 接入超长输出外部化（`.tau/outputs/`）
+- [x] 实现 `src/ai/retry.ts`（`RetryingProvider` 包装器，支持 429/5xx/网络抖动指数退避 + jitter、拒绝 mid-stream 重复重试与 `AbortSignal` 即时取消）
+- [x] 实现 `src/core/doom-loop.ts`（`DoomLoopDetector` 参数规范化指纹与警告/熔断阈值），并在 `src/core/agent-loop.ts` 接入只读并发批次调度（写屏障 + 严格 `tool_result` 保序）与 Doom-Loop 熔断（`turn_end(reason: "doom_loop")`）
+- [x] 实现 `src/tools/subagent.ts`（`delegate_explore` 隔离上下文、纵深过滤非只读/递归工具、级联 `AbortSignal` 与实时进度透出）
+- [x] 在 CLI / Server / ACP Surface 全量接入 `RetryingProvider` 及 `glob` / `grep` / `delegate_explore` 工具
+- [x] 编写单元测试 `tests/resilience-subagent.test.ts`（8 组测试覆盖 `glob`/`grep` 双引擎、输出落盘、重试退避与 Abort、Doom-Loop、并发保序与父子级联 Abort；全库 63/63 全绿）

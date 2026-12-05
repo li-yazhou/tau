@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { defineTool, type AgentTool } from "../core/tool.js";
 import { createDefaultCommandExecutor, type CommandExecutor } from "./executor.js";
+import { externalizeLargeOutput } from "./output-store.js";
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 const MAX_TIMEOUT_MS = 300_000;
@@ -69,10 +70,15 @@ export function createBashTool(options: BashToolOptions = {}): AgentTool<typeof 
 
       const isError = res.timedOut || res.aborted || res.exitCode !== 0;
       const header = statusNotes.length > 0 ? `[${statusNotes.join("; ")}]\n` : "";
-      const finalText = (header + res.output).trim() || "(no output)";
+      const rawFinalText = (header + res.output).trim() || "(no output)";
+      const stored = await externalizeLargeOutput({
+        cwd: ctx.cwd,
+        toolName: "bash",
+        content: rawFinalText,
+      });
 
       return {
-        content: finalText,
+        content: stored.content,
         isError,
         details: {
           executor: executor.name,
@@ -81,6 +87,8 @@ export function createBashTool(options: BashToolOptions = {}): AgentTool<typeof 
           timedOut: res.timedOut,
           aborted: res.aborted,
           truncated: res.truncated,
+          externalized: stored.externalized,
+          ...(stored.filePath ? { outputFile: stored.filePath } : {}),
         },
       };
     },

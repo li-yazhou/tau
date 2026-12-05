@@ -709,7 +709,7 @@ export class DefaultSecurityPolicy implements SecurityPolicy {
   evaluate(ctx: PolicyEvaluationContext): PolicyDecision {
     const { toolName, input, cwd, toolReadOnly } = ctx;
 
-    if (toolName === "read") {
+    if (toolName === "read" || toolName === "glob" || toolName === "grep") {
       const targetPath = typeof input["path"] === "string" ? input["path"] : "";
       if (targetPath) {
         try {

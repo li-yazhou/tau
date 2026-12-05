@@ -15,9 +15,9 @@
   - **联网搜索与网页抓取工具**：可插拔 DeepSeek / Ollama `WebSearchProvider` 与 `web_search` / `web_fetch`（L2 审批、SSRF 拦截、防 Prompt Injection 包装，见 [docs/features/261205-web-search-tools.md](docs/features/261205-web-search-tools.md)）。
   - **动态插件加载、Skills 渐进式披露与项目记忆**：可逆热加载 `.tau/extensions/`、`SKILL.md` 渐进式披露与 `load_skill`（L0 只读）、`AGENTS.md`/`TAU.md` 自动发现与 `.tau/memory.md`（见 [docs/features/261204-extensions-skills-memory.md](docs/features/261204-extensions-skills-memory.md)）。
   - **极简 stdio MCP 客户端**：零重型依赖 `stdio` JSON-RPC 2.0 MCP 客户端（`src/mcp/`）、`rawInputSchema` 透传、`.tau/mcp.json` 与 ACP `mcpServers` 桥接（L2 审批 + 优雅关闭，见 [docs/features/261204-stdio-mcp-client.md](docs/features/261204-stdio-mcp-client.md)）。
+  - **只读检索、输出外部化、韧性护栏与子 Agent 并发**：`glob`/`grep` 只读检索、超长输出落盘 `.tau/outputs/`、`RetryingProvider` 指数退避重试、`DoomLoopDetector` 熔断、相邻只读并发批次与 `delegate_explore` 只读子 Agent（见 [docs/features/261204-retrieval-resilience-subagent.md](docs/features/261204-retrieval-resilience-subagent.md)）。
 - **特性路线图**：以特性为单位按 [docs/roadmap.md](docs/roadmap.md) 灵活推进（不预设版本号或 Phase 编号）：
-  - **优先推进 · 检索、韧性与子 Agent**：`glob`/`grep` 只读检索 + 输出外部化落盘 + 指数退避重试与 Doom-Loop 熔断 + 只读并发批次与 `delegate_explore` 子 Agent
-  - **多会话控制面、异步审批与 Docker 沙箱扩展**：`DockerExecutor` + 多会话控制面与 Web/SSE 异步审批挂起恢复
+  - **优先推进 · 多会话控制面、异步审批与 Docker 沙箱扩展**：`DockerExecutor` + 多会话控制面与 Web/SSE 异步审批挂起恢复
   - **可观测性与 Evals**：TTFT/Token/Cache 可观测追踪 + JSONL 离线回放 + Trajectory Evals
 
 ---

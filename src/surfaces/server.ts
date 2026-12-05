@@ -3,6 +3,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { OpenAIProvider } from "../ai/adapters/openai.js";
+import { RetryingProvider } from "../ai/retry.js";
 import { TauAgent } from "../core/agent-loop.js";
 import { DynamicExtensionManager } from "../extensions/loader.js";
 import { ExtensionRegistry } from "../extensions/registry.js";
@@ -14,9 +15,12 @@ import {
   createBashTool,
   createDefaultCommandExecutor,
   createLoadSkillTool,
+  createSubagentTool,
   createWebSearchProvider,
   createWebTools,
   editTool,
+  globTool,
+  grepTool,
   readTool,
   writeTool,
 } from "../tools/index.js";
@@ -275,7 +279,12 @@ if (isDirectExecution) {
         ".tau/server-session.jsonl"
     )
   );
-  const provider = new OpenAIProvider({ apiKey, ...(baseUrl ? { baseUrl } : {}) });
+  const rawProvider = new OpenAIProvider({ apiKey, ...(baseUrl ? { baseUrl } : {}) });
+  const provider = new RetryingProvider(rawProvider, {
+    onRetry: ({ attempt, maxRetries, delayMs, error }) => {
+      console.warn(`[tau:server] LLM retry ${attempt}/${maxRetries} in ${delayMs}ms: ${error.message}`);
+    },
+  });
   const executor = createDefaultCommandExecutor({
     onFallbackWarning: (msg) => {
       console.warn(msg);
@@ -323,9 +332,16 @@ if (isDirectExecution) {
     const skillRegistry = discoverSkills(cwd);
     const serverTools = [
       readTool,
+      globTool,
+      grepTool,
       writeTool,
       editTool,
       createBashTool({ executor }),
+      createSubagentTool({
+        provider,
+        model,
+        readonlyTools: [readTool, globTool, grepTool],
+      }),
       ...(searchProvider ? createWebTools(searchProvider) : []),
       ...(skillRegistry.list().length > 0 ? [createLoadSkillTool(() => skillRegistry)] : []),
     ];

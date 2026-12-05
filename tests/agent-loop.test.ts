@@ -118,8 +118,8 @@ describe("TauAgent", () => {
     let agentRef: TauAgent | null = null;
     const slowTool = defineTool({
       name: "work",
-      description: "Does work",
-      readOnly: true,
+      description: "Does stateful work",
+      readOnly: false,
       parameters: z.object({ id: z.string() }),
       async execute(args) {
         if (args.id === "1") {
@@ -156,6 +156,9 @@ describe("TauAgent", () => {
       model: "test-model",
       systemPrompt: "sys",
       tools: [slowTool],
+      security: {
+        onApproval: async () => "allow_once",
+      },
     });
     agentRef = agent;
 

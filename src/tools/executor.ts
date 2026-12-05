@@ -3,7 +3,7 @@ import { existsSync, realpathSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { resolve } from "node:path";
 
-const MAX_OUTPUT_BYTES = 32 * 1024;
+const MAX_CAPTURE_BYTES = 4 * 1024 * 1024;
 const SANDBOX_EXEC_PATH = "/usr/bin/sandbox-exec";
 
 export interface ExecRequest {
@@ -181,8 +181,8 @@ function runSpawnedCommand(
         return;
       }
 
-      if (totalBytes + buf.length > MAX_OUTPUT_BYTES) {
-        const remaining = MAX_OUTPUT_BYTES - totalBytes;
+      if (totalBytes + buf.length > MAX_CAPTURE_BYTES) {
+        const remaining = MAX_CAPTURE_BYTES - totalBytes;
         if (remaining > 0) {
           chunks.push(buf.subarray(0, remaining));
           totalBytes += remaining;
@@ -234,7 +234,7 @@ function runSpawnedCommand(
 
       let output = Buffer.concat(chunks).toString("utf8");
       if (truncated) {
-        output += `\n... [output truncated at ${MAX_OUTPUT_BYTES} bytes]`;
+        output += `\n... [capture capped at ${MAX_CAPTURE_BYTES} bytes]`;
       }
 
       resolvePromise({

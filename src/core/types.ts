@@ -14,7 +14,7 @@ export type AgentEvent =
       durationMs: number;
     }
   | { type: "steered"; skippedToolIds: string[]; message: string }
-  | { type: "turn_end"; reason: "completed" | "aborted" | "max_turns" | "error" };
+  | { type: "turn_end"; reason: "completed" | "aborted" | "max_turns" | "error" | "doom_loop" };
 
 export interface AgentRuntime {
   /** 驱动一次完整的“推理 -> 工具执行 -> 再推理”循环 */

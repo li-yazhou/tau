@@ -6,6 +6,8 @@ export type {
   TokenUsage,
 } from "./ai/types.js";
 export type { LLMProvider, LLMStreamParams } from "./ai/provider.js";
+export { isDefaultRetryableError, RetryingProvider } from "./ai/retry.js";
+export type { RetryAttemptInfo, RetryPolicy } from "./ai/retry.js";
 export { OpenAIProvider, toOpenAIMessages } from "./ai/adapters/openai.js";
 export type { OpenAIAdapterOptions } from "./ai/adapters/openai.js";
 export { parseSSEStream } from "./ai/adapters/sse.js";
@@ -18,6 +20,12 @@ export {
 } from "./core/tool.js";
 export type { AgentTool, ToolContext, ToolResult } from "./core/tool.js";
 export { AgentControlQueue } from "./core/queue.js";
+export { canonicalizeToolArgs, DoomLoopDetector } from "./core/doom-loop.js";
+export type {
+  DoomLoopConfig,
+  DoomLoopDecision,
+  DoomLoopObservation,
+} from "./core/doom-loop.js";
 export { TauAgent } from "./core/agent-loop.js";
 export type { AgentLoopConfig } from "./core/agent-loop.js";
 export type { AgentEvent, AgentRuntime } from "./core/types.js";
@@ -25,17 +33,25 @@ export {
   bashTool,
   buildSeatbeltProfile,
   builtinTools,
+  compileGlobRegExp,
   createBashTool,
   createDefaultCommandExecutor,
+  createGrepTool,
   createLoadSkillTool,
+  createSubagentTool,
   createWebSearchProvider,
   createWebTools,
+  DEFAULT_MAX_INLINE_BYTES,
   DeepSeekSearchProvider,
   editTool,
+  externalizeLargeOutput,
   getProtectedPathReason,
+  globTool,
+  grepTool,
   LocalExecutor,
   OllamaSearchProvider,
   probeSeatbeltAvailable,
+  readonlyRetrievalTools,
   readTool,
   resolveSafePath,
   SeatbeltExecutor,
@@ -49,12 +65,16 @@ export type {
   ExecRequest,
   ExecResponse,
   ExecutorFactoryOptions,
+  ExternalizedOutputResult,
+  ExternalizeOutputOptions,
+  GrepToolOptions,
   HttpSearchProviderOptions,
   PathAccessMode,
   SafePathOptions,
   SandboxMode,
   SeatbeltExecutorOptions,
   SeatbeltProbeResult,
+  SubagentToolOptions,
   WebFetchOptions,
   WebFetchResponse,
   WebSearchOptions,

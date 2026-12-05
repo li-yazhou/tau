@@ -1,0 +1,219 @@
+import { readdir, stat } from "node:fs/promises";
+import { join, relative, resolve } from "node:path";
+import { z } from "zod";
+import { defineTool } from "../core/tool.js";
+import { externalizeLargeOutput } from "./output-store.js";
+import { getProtectedPathReason, resolveSafePath } from "./path-guard.js";
+
+const DEFAULT_LIMIT = 200;
+const MAX_LIMIT = 1000;
+const DEFAULT_IGNORED_DIRS = new Set([
+  ".git",
+  "node_modules",
+  "dist",
+  "coverage",
+  ".next",
+  ".cache",
+]);
+
+function compareAscii(a: string, b: string): number {
+  if (a < b) return -1;
+  if (a > b) return 1;
+  return 0;
+}
+
+/**
+ * Compiles a POSIX glob pattern (`*`, `**`, `?`, `{a,b}`, `[abc]`) into a RegExp.
+ * Patterns without a `/` match either the full relative path or basename (e.g. `*.ts`).
+ */
+export function compileGlobRegExp(pattern: string): { regex: RegExp; matchBasename: boolean } {
+  const normalized = pattern.trim().replace(/\\/g, "/").replace(/^\.\//, "");
+  const matchBasename = !normalized.includes("/");
+
+  let re = "^";
+  for (let i = 0; i < normalized.length; i++) {
+    const ch = normalized[i];
+    if (ch === undefined) continue;
+
+    if (ch === "*") {
+      if (normalized[i + 1] === "*") {
+        // Consume `**/` as zero or more directory segments
+        if (normalized[i + 2] === "/") {
+          re += "(?:.*/)?";
+          i += 2;
+        } else {
+          re += ".*";
+          i += 1;
+        }
+      } else {
+        re += "[^/]*";
+      }
+      continue;
+    }
+
+    if (ch === "?") {
+      re += "[^/]";
+      continue;
+    }
+
+    if (ch === "{") {
+      const closeIdx = normalized.indexOf("}", i + 1);
+      if (closeIdx !== -1) {
+        const alternatives = normalized
+          .slice(i + 1, closeIdx)
+          .split(",")
+          .map((alt) => alt.replace(/[.+^$|()[\]\\]/g, "\\$&"));
+        re += `(?:${alternatives.join("|")})`;
+        i = closeIdx;
+        continue;
+      }
+    }
+
+    if (ch === "[") {
+      const closeIdx = normalized.indexOf("]", i + 1);
+      if (closeIdx !== -1) {
+        const inner = normalized.slice(i + 1, closeIdx).replace(/^!/, "^");
+        re += `[${inner}]`;
+        i = closeIdx;
+        continue;
+      }
+    }
+
+    re += ch.replace(/[.+^$|()[\]\\]/g, "\\$&");
+  }
+  re += "$";
+
+  return { regex: new RegExp(re), matchBasename };
+}
+
+function shouldIgnoreDir(relPosix: string, dirName: string): boolean {
+  if (DEFAULT_IGNORED_DIRS.has(dirName)) {
+    return true;
+  }
+  if (relPosix === ".tau/backups" || relPosix.startsWith(".tau/backups/")) {
+    return true;
+  }
+  return false;
+}
+
+export const globTool = defineTool({
+  name: "glob",
+  description:
+    "Find files in the workspace matching a glob pattern (e.g. '**/*.ts', 'src/**/*.test.ts', '*.md'). Pure read-only tool; automatically ignores .git, node_modules, dist, and sensitive files.",
+  readOnly: true,
+  parameters: z.object({
+    pattern: z.string().min(1).describe("Glob pattern (e.g. '**/*.ts', 'docs/*.md')"),
+    path: z
+      .string()
+      .optional()
+      .describe("Optional subdirectory relative to workspace root to search within"),
+    limit: z
+      .number()
+      .int()
+      .min(1)
+      .max(MAX_LIMIT)
+      .optional()
+      .describe(`Maximum number of matching file paths to return (default: ${DEFAULT_LIMIT}, max: ${MAX_LIMIT})`),
+  }),
+  async execute(args, ctx) {
+    if (ctx.signal.aborted) {
+      return { content: "glob aborted.", isError: true };
+    }
+
+    const rootDir = resolve(ctx.cwd);
+    const searchRoot = args.path
+      ? resolveSafePath(ctx.cwd, args.path, { mode: "read" })
+      : rootDir;
+    const limit = args.limit ?? DEFAULT_LIMIT;
+    const { regex, matchBasename } = compileGlobRegExp(args.pattern);
+
+    const rootStat = await stat(searchRoot);
+    if (!rootStat.isDirectory()) {
+      return {
+        content: `Path "${args.path ?? "."}" is not a directory.`,
+        isError: true,
+      };
+    }
+
+    const matches: string[] = [];
+    let truncatedByLimit = false;
+
+    const walk = async (dir: string): Promise<void> => {
+      if (ctx.signal.aborted) return;
+      let entries;
+      try {
+        entries = await readdir(dir, { withFileTypes: true });
+      } catch {
+        return;
+      }
+
+      entries.sort((a, b) => compareAscii(a.name, b.name));
+
+      for (const entry of entries) {
+        if (ctx.signal.aborted) return;
+
+        const absChild = join(dir, entry.name);
+        const relFromWorkspace = relative(rootDir, absChild).replace(/\\/g, "/");
+        const relFromSearch = relative(searchRoot, absChild).replace(/\\/g, "/");
+
+        if (entry.isDirectory()) {
+          if (shouldIgnoreDir(relFromWorkspace, entry.name)) {
+            continue;
+          }
+          await walk(absChild);
+          continue;
+        }
+
+        if (!entry.isFile()) {
+          continue;
+        }
+
+        if (getProtectedPathReason(relFromWorkspace, "read")) {
+          continue;
+        }
+
+        const candidate = matchBasename ? entry.name : relFromSearch;
+        if (regex.test(candidate)) {
+          if (matches.length >= limit) {
+            truncatedByLimit = true;
+            return;
+          }
+          matches.push(relFromWorkspace);
+        }
+      }
+    };
+
+    await walk(searchRoot);
+
+    if (ctx.signal.aborted) {
+      return { content: "glob aborted.", isError: true };
+    }
+
+    if (matches.length === 0) {
+      return {
+        content: `No files matched pattern "${args.pattern}"${args.path ? ` under "${args.path}"` : ""}.`,
+        details: { count: 0, truncated: false },
+      };
+    }
+
+    const header = `[glob "${args.pattern}" | ${matches.length} file(s)${
+      truncatedByLimit ? ` (capped at limit ${limit})` : ""
+    }]`;
+    const rawContent = `${header}\n${matches.join("\n")}`;
+    const stored = await externalizeLargeOutput({
+      cwd: ctx.cwd,
+      toolName: "glob",
+      content: rawContent,
+    });
+
+    return {
+      content: stored.content,
+      details: {
+        count: matches.length,
+        truncated: truncatedByLimit,
+        externalized: stored.externalized,
+        ...(stored.filePath ? { outputFile: stored.filePath } : {}),
+      },
+    };
+  },
+});

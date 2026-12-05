@@ -4,6 +4,7 @@ import { dirname, join, resolve } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { OpenAIProvider } from "../ai/adapters/openai.js";
+import { RetryingProvider } from "../ai/retry.js";
 import { TauAgent } from "../core/agent-loop.js";
 import { DynamicExtensionManager } from "../extensions/loader.js";
 import { ExtensionRegistry } from "../extensions/registry.js";
@@ -17,9 +18,12 @@ import {
   createBashTool,
   createDefaultCommandExecutor,
   createLoadSkillTool,
+  createSubagentTool,
   createWebSearchProvider,
   createWebTools,
   editTool,
+  globTool,
+  grepTool,
   readTool,
   writeTool,
 } from "../tools/index.js";
@@ -85,6 +89,7 @@ function mapToolKind(toolName: string): AcpToolKind {
     case "glob":
     case "grep":
     case "load_skill":
+    case "delegate_explore":
       return "read";
     case "write":
     case "edit":
@@ -103,12 +108,22 @@ function mapToolKind(toolName: string): AcpToolKind {
 function formatToolTitle(toolName: string, input: Record<string, unknown>): string {
   const pathVal = typeof input["path"] === "string" ? input["path"] : undefined;
   const nameVal = typeof input["name"] === "string" ? input["name"] : undefined;
+  const patternVal = typeof input["pattern"] === "string" ? input["pattern"] : undefined;
+  const taskVal = typeof input["task"] === "string" ? input["task"] : undefined;
   const cmdVal = typeof input["command"] === "string" ? input["command"] : undefined;
   const queryVal = typeof input["query"] === "string" ? input["query"] : undefined;
   const urlVal = typeof input["url"] === "string" ? input["url"] : undefined;
 
   if (toolName === "load_skill" && nameVal) {
     return `${toolName} ${nameVal}`;
+  }
+  if ((toolName === "glob" || toolName === "grep") && patternVal) {
+    const suffix = pathVal ? ` in ${pathVal}` : "";
+    return `${toolName} "${patternVal.slice(0, 60)}"${suffix}`;
+  }
+  if (toolName === "delegate_explore" && taskVal) {
+    const compact = taskVal.replace(/\s+/g, " ").trim();
+    return compact.length > 72 ? `${toolName}: ${compact.slice(0, 72)}...` : `${toolName}: ${compact}`;
   }
   if (pathVal) {
     return `${toolName} ${pathVal}`;
@@ -696,6 +711,9 @@ export class AcpStdioServer {
               stopReason = "cancelled";
             } else if (event.reason === "max_turns") {
               stopReason = "max_turn_requests";
+            } else if (event.reason === "doom_loop") {
+              this.logError(`Session ${session.sessionId} stopped: doom-loop circuit breaker triggered`);
+              stopReason = "end_turn";
             } else if (event.reason === "error") {
               return {
                 stopReason: "end_turn",
@@ -802,9 +820,18 @@ function createDefaultAcpAgentFactory(stderr: Writable): AcpServerOptions["creat
       throw new Error(`Missing ${keyName}. Configure ${keyName} in tau .env or environment.`);
     }
 
-    const provider = new OpenAIProvider({
+    const rawProvider = new OpenAIProvider({
       apiKey,
       ...(baseUrl ? { baseUrl } : {}),
+    });
+    const provider = new RetryingProvider(rawProvider, {
+      onRetry: ({ attempt, maxRetries, delayMs, error }) => {
+        if (!stderr.writableEnded) {
+          stderr.write(
+            `[tau:acp] LLM retry ${attempt}/${maxRetries} in ${delayMs}ms: ${error.message}\n`
+          );
+        }
+      },
     });
     const compactor = new SessionCompactor({ provider, model });
     const sessionPath = join(cwd, ".tau", "acp-sessions", `${sessionId}.jsonl`);
@@ -865,15 +892,22 @@ function createDefaultAcpAgentFactory(stderr: Writable): AcpServerOptions["creat
     });
     const tools = [
       readTool,
+      globTool,
+      grepTool,
       writeTool,
       editTool,
       createBashTool({ executor }),
+      createSubagentTool({
+        provider,
+        model,
+        readonlyTools: [readTool, globTool, grepTool],
+      }),
       ...(searchProvider ? createWebTools(searchProvider) : []),
       ...(skillRegistry.list().length > 0 ? [createLoadSkillTool(() => skillRegistry)] : []),
     ];
 
     const basePrompt =
-      "You are tau, a concise and pragmatic personal coding & learning assistant running via ACP. You have access to read, write, edit, and bash tools in the current workspace. Inspect files before editing, keep changes minimal, and report results accurately. Safety policy: physical file deletion is permanently forbidden—never attempt rm, unlink, rmdir, or git clean; if a file needs to be deleted, instruct the user to delete it manually.";
+      "You are tau, a concise and pragmatic personal coding & learning assistant running via ACP. You have access to read, glob, grep, write, edit, bash, and delegate_explore tools in the current workspace. Prefer glob/grep over bash for code search, inspect files before editing, keep changes minimal, and report results accurately. Safety policy: physical file deletion is permanently forbidden—never attempt rm, unlink, rmdir, or git clean; if a file needs to be deleted, instruct the user to delete it manually.";
 
     return new TauAgent({
       provider,

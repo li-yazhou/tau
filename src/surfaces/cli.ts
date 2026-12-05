@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import * as readline from "node:readline/promises";
 import { stdin as input, stdout as output } from "node:process";
 import { OpenAIProvider } from "../ai/adapters/openai.js";
+import { RetryingProvider } from "../ai/retry.js";
 import { TauAgent } from "../core/agent-loop.js";
 import type { AgentTool } from "../core/tool.js";
 import { DynamicExtensionManager } from "../extensions/loader.js";
@@ -21,9 +22,12 @@ import {
   createBashTool,
   createDefaultCommandExecutor,
   createLoadSkillTool,
+  createSubagentTool,
   createWebSearchProvider,
   createWebTools,
   editTool,
+  globTool,
+  grepTool,
   readTool,
   writeTool,
 } from "../tools/index.js";
@@ -99,14 +103,21 @@ async function main(): Promise<void> {
   );
   const sessionStore = new JsonlSessionStore(sessionPath);
 
-  const provider = new OpenAIProvider({
+  const rawProvider = new OpenAIProvider({
     apiKey,
     ...(baseUrl ? { baseUrl } : {}),
+  });
+  const provider = new RetryingProvider(rawProvider, {
+    onRetry: ({ attempt, maxRetries, delayMs, error }) => {
+      output.write(
+        `\n${YELLOW}[LLM retry ${attempt}/${maxRetries} in ${delayMs}ms]${RESET} ${DIM}${error.message}${RESET}\n`
+      );
+    },
   });
 
   const cwd = process.cwd();
   const baseSystemPrompt =
-    "You are tau, a concise and pragmatic personal coding & learning assistant. You have access to read, write, edit, and bash tools in the current workspace. Inspect files before editing, keep changes minimal, and report results accurately. Safety policy: physical file deletion is permanently forbidden—never attempt rm, unlink, rmdir, or git clean; if a file needs to be deleted, instruct the user to delete it manually.";
+    "You are tau, a concise and pragmatic personal coding & learning assistant. You have access to read, glob, grep, write, edit, bash, and delegate_explore tools in the current workspace. Prefer glob/grep over bash for file and code search, use delegate_explore for broad read-only codebase investigations, inspect files before editing, keep changes minimal, and report results accurately. Safety policy: physical file deletion is permanently forbidden—never attempt rm, unlink, rmdir, or git clean; if a file needs to be deleted, instruct the user to delete it manually.";
 
   const compactor = new SessionCompactor({ provider, model });
   const extensions = new ExtensionRegistry({
@@ -197,9 +208,16 @@ async function main(): Promise<void> {
   });
   const cliTools = [
     readTool,
+    globTool,
+    grepTool,
     writeTool,
     editTool,
     createBashTool({ executor }),
+    createSubagentTool({
+      provider,
+      model,
+      readonlyTools: [readTool, globTool, grepTool],
+    }),
     ...(searchProvider ? createWebTools(searchProvider) : []),
   ];
 
@@ -562,6 +580,8 @@ async function main(): Promise<void> {
                 output.write(`${YELLOW}[Turn aborted]${RESET}\n`);
               } else if (event.reason === "max_turns") {
                 output.write(`${YELLOW}[Stopped: reached maxTurns]${RESET}\n`);
+              } else if (event.reason === "doom_loop") {
+                output.write(`${RED}[Stopped: doom-loop circuit breaker triggered]${RESET}\n`);
               }
               break;
           }

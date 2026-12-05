@@ -278,7 +278,7 @@ describe("StdioMcpClient & rawInputSchema passthrough", () => {
       name: "timeout-srv",
       command: process.execPath,
       args: [serverScript],
-      timeoutMs: 120,
+      timeoutMs: 350,
     });
     try {
       await client1.connect();

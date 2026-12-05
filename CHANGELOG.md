@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **只读检索、输出外部化、韧性护栏与子 Agent 并发**（[docs/features/261204-retrieval-resilience-subagent.md](docs/features/261204-retrieval-resilience-subagent.md)）：
+  - 新增纯只读代码检索工具 `glob`（`src/tools/glob.ts`）与 `grep`（`src/tools/grep.ts`，优先 `rg`、无 `rg` 自动回退纯 Node 引擎），均标记 `readOnly: true`（L0 自动放行）并自动过滤 `.git`、`node_modules`、二进制文件与敏感凭据路径（同步纳入 `DefaultSecurityPolicy` 路径守卫）。
+  - 新增超长输出外部化存储（`src/tools/output-store.ts`）：`bash` / `glob` / `grep` 输出超过 32KB 时完整落盘至 `.tau/outputs/<ts>-<tool>-<id>.txt`，向模型返回头尾预览与相对路径供按需 `read`；`executor.ts` 捕获上限提升至 4MB 保留完整上下文。
+  - 新增指数退避重试装饰器 `RetryingProvider`（`src/ai/retry.ts`）：针对 429/5xx/网络抖动执行带 jitter 的指数退避重试，支持 `AbortSignal` 即时取消且不重复重试已输出增量文本的流。
+  - 新增 `DoomLoopDetector`（`src/core/doom-loop.ts`）并在 `TauAgent`（`src/core/agent-loop.ts`）接入：连续 3 次相同失败调用自动注入纠偏警告，连续 5 次触发熔断退出（`turn_end(reason: "doom_loop")`）；同步实现相邻只读工具并发批次调度（`Promise.all` + 写操作串行屏障 + 严格保持 `tool_result` 原始顺序）。
+  - 新增隔离上下文只读子 Agent 工具 `delegate_explore`（`src/tools/subagent.ts`）：纵深过滤非只读与递归工具、级联父级 `AbortSignal` 并实时流式透出探索进度；全面接入 CLI、ACP Surface 与 Headless Server，新增单元测试 `tests/resilience-subagent.test.ts`。
 - **极简 stdio MCP 客户端（JSON-RPC 2.0）**（[docs/features/261204-stdio-mcp-client.md](docs/features/261204-stdio-mcp-client.md)）：
   - 在 `AgentTool`（`src/core/tool.ts`）新增可选 `rawInputSchema` 透传，避免 MCP 工具 JSON Schema 转换丢失字段描述与约束。
   - 新增零重型依赖的 stdio JSON-RPC 2.0 客户端（`src/mcp/types.ts`、`src/mcp/stdio-client.ts`）：支持 NDJSON 行分帧、`initialize` / `notifications/initialized` 握手、带游标分页的 `tools/list`、`tools/call`、`AbortSignal` 与超时取消（`notifications/cancelled`），以及子进程异常退出时批量 reject 在途请求防止悬挂。

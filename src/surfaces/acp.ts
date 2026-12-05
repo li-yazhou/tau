@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
@@ -14,6 +14,7 @@ import { SessionCompactor } from "../session/compactor.js";
 import { JsonlSessionStore } from "../session/jsonl-store.js";
 import { composeSystemPrompt, loadProjectContext } from "../session/memory.js";
 import { discoverSkills } from "../skills/index.js";
+import { TAU_VERSION } from "../version.js";
 import {
   createBashTool,
   createDefaultCommandExecutor,
@@ -222,7 +223,7 @@ export class AcpStdioServer {
     this.input = options.input ?? process.stdin;
     this.output = options.output ?? process.stdout;
     this.stderr = options.stderr ?? process.stderr;
-    this.version = options.version ?? getPackageVersion();
+    this.version = options.version ?? TAU_VERSION;
     this.createAgent = options.createAgent;
   }
 
@@ -746,19 +747,6 @@ export class AcpStdioServer {
 
 export function createAcpServer(options: AcpServerOptions): AcpStdioServer {
   return new AcpStdioServer(options);
-}
-
-function getPackageVersion(): string {
-  try {
-    const raw = readFileSync(new URL("../../package.json", import.meta.url), "utf8");
-    const parsed = JSON.parse(raw) as { version?: unknown };
-    if (typeof parsed.version === "string" && parsed.version.trim()) {
-      return parsed.version.trim();
-    }
-  } catch {
-    // Fallback
-  }
-  return "0.1.1";
 }
 
 function loadEnvWithFallback(cwd: string): void {

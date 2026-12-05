@@ -44,19 +44,25 @@ tau/
 ├── docs/                          # 架构图、路线图、特性设计与笔记
 │   ├── architecture.md            # 六层拓扑、时序与树状会话架构图
 │   ├── roadmap.md                 # 按特性组织的开发路线图总索引（含 Non-Goals）
+│   ├── releasing.md               # 版本号维护规则、单源同步与发版指南
 │   ├── features/                  # 独立功能设计与技术选型（YYMMDD-<slug>.md）
 │   ├── rfp/                       # 方向评估与暂缓决策留档（YYMMDD-<slug>.md）
 │   ├── notes/                     # 学习笔记与专题参考（ts-agent-harness-guide.md）
 │   └── archive/                   # 历史设计基线归档（nano-pi-design.md）
+├── evals/                         # Trajectory Evals 离线/实机评测框架与基准用例
+├── scripts/
+│   └── release.mjs                # 零依赖版本发版脚本（锁步更新 package.json 与 CHANGELOG.md）
 ├── integrations/
 │   └── paseo-provider-tau/        # Paseo ACP Provider 插件（基于 runAcpProvider）
 └── src/
+    ├── version.ts                 # 版本号唯一真相源（读取根 package.json）
     ├── ai/                        # 厂商无关的模型协议、流式适配与指数退避重试（RetryingProvider）
     ├── core/                      # 核心 Agent Loop、只读并发批次、Doom-Loop 熔断、工具契约与队列控制面
     ├── security/                  # Fail-Closed 分级策略、路径防逃逸、写前备份与会话授权
     ├── session/                   # 树状 Append-only 会话持久化、上下文压缩与项目记忆（AGENTS.md / memory.md）
     ├── skills/                    # Skills 渐进式披露（.tau/skills/*/SKILL.md 发现与索引）
     ├── mcp/                       # 极简 stdio JSON-RPC 2.0 MCP 客户端与工具桥接（.tau/mcp.json / ACP）
+    ├── observability/             # TTFT/Token/Cache 指标追踪、.tau/traces.jsonl 与离线确定性回放
     ├── tools/                     # 读写编辑/bash、glob/grep 检索、输出外部化、Seatbelt/Docker 沙箱、联网搜索、load_skill 与 delegate_explore 子 Agent
     ├── extensions/                # 类型安全插件钩子体系与 .tau/extensions/ 动态热加载
     └── surfaces/                  # 交互入口（CLI / ACP stdio / 多会话 Headless Control Plane 与异步审批控制台）
@@ -69,9 +75,11 @@ cp .env.example .env   # 填入 OLLAMA_API_KEY 或 OPENAI_API_KEY
 pnpm install
 pnpm typecheck
 pnpm test
+pnpm eval              # 运行离线 Trajectory Evals 回归
 pnpm dev               # 启动交互式 CLI
 pnpm acp               # 启动标准 ACP stdio 服务（供 Paseo / IDE 接入）
-pnpm serve             # 启动 Headless HTTP/SSE 服务（http://127.0.0.1:3030）
+pnpm serve             # 启动多会话 Headless HTTP/SSE 服务（http://127.0.0.1:3030）
+pnpm release 0.2.0 --dry-run  # 预览版本号升级与 CHANGELOG 归档
 ```
 
-详见 [docs/architecture.md](./docs/architecture.md) 与 [docs/roadmap.md](./docs/roadmap.md)。
+详见 [docs/architecture.md](./docs/architecture.md)、[docs/roadmap.md](./docs/roadmap.md) 与 [docs/releasing.md](./docs/releasing.md)。

@@ -17,8 +17,8 @@
   - **极简 stdio MCP 客户端**：零重型依赖 `stdio` JSON-RPC 2.0 MCP 客户端（`src/mcp/`）、`rawInputSchema` 透传、`.tau/mcp.json` 与 ACP `mcpServers` 桥接（L2 审批 + 优雅关闭，见 [docs/features/261204-stdio-mcp-client.md](docs/features/261204-stdio-mcp-client.md)）。
   - **只读检索、输出外部化、韧性护栏与子 Agent 并发**：`glob`/`grep` 只读检索、超长输出落盘 `.tau/outputs/`、`RetryingProvider` 指数退避重试、`DoomLoopDetector` 熔断、相邻只读并发批次与 `delegate_explore` 只读子 Agent（见 [docs/features/261204-retrieval-resilience-subagent.md](docs/features/261204-retrieval-resilience-subagent.md)）。
   - **多会话控制面、异步审批与 Docker 沙箱扩展**：跨平台 `DockerExecutor`（`TAU_SANDBOX=docker`）、`SessionManager` 多会话隔离、`ApprovalCoordinator` 异步审批挂起恢复与新版 Headless SSE Control Plane（见 [docs/features/261204-control-plane-sandbox.md](docs/features/261204-control-plane-sandbox.md)）。
-- **特性路线图**：以特性为单位按 [docs/roadmap.md](docs/roadmap.md) 灵活推进（不预设版本号或 Phase 编号）：
-  - **优先推进 · 可观测性与 Evals**：TTFT/Token/Cache 可观测追踪 + JSONL 离线回放 + Trajectory Evals
+  - **可观测性、离线回放与 Trajectory Evals（`v0.2.0` 六层闭环收官）**：`SessionTracer`（TTFT/Token/Cache 命中率 + `.tau/traces.jsonl` + CLI `/stats`）、JSONL 时间线与确定性离线 `ReplayProvider`、`evals/` Trajectory Evals 框架（`pnpm eval` / `pnpm eval:live`，见 [docs/features/261204-observability-evals.md](docs/features/261204-observability-evals.md)），以及 `src/version.ts` 唯一版本号真相源与 `scripts/release.mjs` 发版脚本。
+- **特性路线图**：[docs/roadmap.md](docs/roadmap.md) 首轮规划的 L1–L6 全部核心特性已完成（`v0.2.0`）；后续按实战使用反馈增量演进（Electron 桌面端保持 `⏸️ 暂缓`，见 [docs/rfp/261203-electron-desktop-surface.md](docs/rfp/261203-electron-desktop-surface.md)）。
 
 ---
 
@@ -31,7 +31,9 @@
   ```bash
   ./node_modules/.bin/tsc --noEmit
   ./node_modules/.bin/vitest run
+  ./node_modules/.bin/tsx evals/runner.ts --mock
   ```
+- **发版与版本号约定**：以根 `package.json` 为唯一版本号真相源（代码中统一引用 `src/version.ts` 的 `TAU_VERSION`），通过 `pnpm release <patch|minor|major|X.Y.Z>`（`scripts/release.mjs`）锁定同步主包与 `integrations/paseo-provider-tau/package.json` 并归档 `CHANGELOG.md`（详见 [docs/releasing.md](docs/releasing.md)）。
 - **实机启动**：
   - 交互式 CLI：`pnpm dev`
   - Headless HTTP/SSE 服务：`pnpm serve`（默认监听 `http://127.0.0.1:3030`）

@@ -1,6 +1,6 @@
 # Tau ($\tau = 2\pi$) 整体架构图
 
-> 实线蓝色节点表示 **已实现能力**，虚线琥珀色节点表示 **规划扩展特性**。
+> 实线蓝色节点表示 **已实现能力（`v0.2.0` 六层闭环已完成）**，灰色节点表示底层 Node.js 运行时基座。
 > 整套架构遵循 **“单向分层 + 状态闭环 + 外置扩展”**：核心循环不绑定任何具体模型厂商、存储介质、沙箱环境或 UI 形态。
 
 ---
@@ -89,8 +89,7 @@ graph TB
     classDef planned fill:#fef3c7,stroke:#d97706,stroke-width:1.5px,stroke-dasharray: 5 5,color:#78350f
     classDef os fill:#f1f5f9,stroke:#64748b,stroke-width:1.5px,color:#1e293b
 
-    class CLI,ACP,SERVER,SM,LOOP,QUEUE,CONTRACT,CONC,AI_PROTO,RETRY,OPENAI,JSONL,COMPACT,MEM,REG,EXT_DYN,MCP,SECURITY,BASE_TOOLS,EXTRA_TOOLS,EXEC done
-    class OBS planned
+    class CLI,ACP,SERVER,SM,OBS,LOOP,QUEUE,CONTRACT,CONC,AI_PROTO,RETRY,OPENAI,JSONL,COMPACT,MEM,REG,EXT_DYN,MCP,SECURITY,BASE_TOOLS,EXTRA_TOOLS,EXEC done
     class RUNTIME os
 ```
 

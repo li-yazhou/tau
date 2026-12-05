@@ -1,4 +1,5 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { TAU_VERSION } from "../version.js";
 import type {
   JsonRpcNotification,
   JsonRpcRequest,
@@ -116,7 +117,7 @@ export class StdioMcpClient {
         {
           protocolVersion: this.options.protocolVersion ?? DEFAULT_PROTOCOL_VERSION,
           capabilities: {},
-          clientInfo: this.options.clientInfo ?? { name: "tau", version: "0.1.1" },
+          clientInfo: this.options.clientInfo ?? { name: "tau", version: TAU_VERSION },
         },
         signal
       );

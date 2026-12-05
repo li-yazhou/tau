@@ -3,7 +3,7 @@
 | 字段 | 内容 |
 | :--- | :--- |
 | **日期** | 2026-12-04 |
-| **状态** | `Draft`（规划中） |
+| **状态** | `Done`（已完成） |
 | **对应知识层** | L6（生产可观测与评测闭环） |
 | **预计增量** | ~350 行 |
 | **关联文档** | [roadmap.md](../roadmap.md) · [architecture.md](../architecture.md) |
@@ -43,8 +43,8 @@ evals/
 
 ## 4. 实现清单
 
-- [ ] 实现 `src/observability/types.ts` 与 `src/observability/tracer.ts`（事件流指标采集 + JSONL 落盘 + 聚合统计）
-- [ ] 实现 `src/observability/replay.ts`（JSONL 会话时间线导出与确定性回放 Provider）
-- [ ] 在 CLI 增加 `/stats` 命令展示本次会话累计 Token、Cache 命中率与平均 TTFT
-- [ ] 实现 `evals/runner.ts` 与 `evals/cases/coding-basic.ts`，在 `package.json` 增加 `pnpm eval`（离线 Mock 回归）与 `pnpm eval:live`
-- [ ] 编写单元测试 `tests/observability-evals.test.ts` 并全量跑通 `tsc --noEmit`、`vitest run` 与 `pnpm eval`
+- [x] 实现 `src/observability/types.ts` 与 `src/observability/tracer.ts`（`SessionTracer` 采集 TTFT、耗时、Token、Cache 命中率与工具分解统计 + `.tau/traces.jsonl` 持久化 + `readTraceFile`）
+- [x] 实现 `src/observability/replay.ts`（`exportSessionTimeline` / `loadSessionTimeline` JSONL 会话时间线导出与确定性离线 `ReplayProvider`）
+- [x] 在 CLI 接入 `SessionTracer` 并新增 `/stats` 命令展示本次会话累计 Token、Cache 命中率与平均 TTFT
+- [x] 实现 `evals/types.ts`、`evals/runner.ts` 与 `evals/cases/coding-basic.ts`，在 `package.json` 增加 `pnpm eval`（离线 Mock 回归）与 `pnpm eval:live`
+- [x] 编写单元测试 `tests/observability-evals.test.ts` 并全量跑通 `tsc --noEmit`、`vitest run`（72/72）与 `pnpm eval`（3/3）

@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import * as readline from "node:readline/promises";
 import { stdin as input, stdout as output } from "node:process";
@@ -9,6 +9,7 @@ import type { AgentTool } from "../core/tool.js";
 import { DynamicExtensionManager } from "../extensions/loader.js";
 import { ExtensionRegistry } from "../extensions/registry.js";
 import { McpManager } from "../mcp/index.js";
+import { SessionTracer } from "../observability/index.js";
 import type { ApprovalOutcome, ApprovalRequest } from "../security/types.js";
 import { SessionCompactor } from "../session/compactor.js";
 import { JsonlSessionStore } from "../session/jsonl-store.js";
@@ -31,6 +32,7 @@ import {
   readTool,
   writeTool,
 } from "../tools/index.js";
+import { TAU_VERSION } from "../version.js";
 import { renderStartupBanner, supportsColor } from "./banner.js";
 
 const DIM = "\x1b[2m";
@@ -49,19 +51,6 @@ function loadLocalEnv(): void {
       // Ignore malformed optional .env file
     }
   }
-}
-
-function getPackageVersion(): string {
-  try {
-    const raw = readFileSync(new URL("../../package.json", import.meta.url), "utf8");
-    const parsed = JSON.parse(raw) as { version?: unknown };
-    if (typeof parsed.version === "string" && parsed.version.trim()) {
-      return parsed.version.trim();
-    }
-  } catch {
-    // Fallback if package.json cannot be read
-  }
-  return "0.1.1";
 }
 
 async function main(): Promise<void> {
@@ -120,6 +109,11 @@ async function main(): Promise<void> {
     "You are tau, a concise and pragmatic personal coding & learning assistant. You have access to read, glob, grep, write, edit, bash, and delegate_explore tools in the current workspace. Prefer glob/grep over bash for file and code search, use delegate_explore for broad read-only codebase investigations, inspect files before editing, keep changes minimal, and report results accurately. Safety policy: physical file deletion is permanently forbidden—never attempt rm, unlink, rmdir, or git clean; if a file needs to be deleted, instruct the user to delete it manually.";
 
   const compactor = new SessionCompactor({ provider, model });
+  const tracer = new SessionTracer({
+    sessionId: "cli",
+    model,
+    traceFilePath: resolve(cwd, ".tau", "traces.jsonl"),
+  });
   const extensions = new ExtensionRegistry({
     onHookError: (event, err) => {
       output.write(
@@ -296,7 +290,7 @@ async function main(): Promise<void> {
 
   output.write(
     renderStartupBanner({
-      version: getPackageVersion(),
+      version: TAU_VERSION,
       model,
       ...(baseUrl ? { baseUrl } : {}),
       tools: agent.getActiveToolNames(),
@@ -327,6 +321,13 @@ async function main(): Promise<void> {
         output.write(
           `${DIM}Messages in context: ${agent.getMessages().length} | leaf: ${agent.getLeafId()?.slice(0, 8) ?? "none"}${RESET}\n`
         );
+        continue;
+      }
+      if (trimmed === "/stats") {
+        output.write(`${GREEN}Session observability stats:${RESET}\n`);
+        for (const statLine of tracer.formatStatsSummary().split("\n")) {
+          output.write(`  ${DIM}${statLine}${RESET}\n`);
+        }
         continue;
       }
       if (trimmed === "/tools") {
@@ -529,6 +530,7 @@ async function main(): Promise<void> {
 
       try {
         for await (const event of agent.run(trimmed)) {
+          tracer.observe(event);
           switch (event.type) {
             case "turn_start":
               printedThinkingHeader = false;
@@ -598,6 +600,7 @@ async function main(): Promise<void> {
       }
     }
   } finally {
+    await tracer.flush();
     await mcpManager.closeAll();
     skillToolHolder.dispose?.();
     extensionManager.unloadAll();

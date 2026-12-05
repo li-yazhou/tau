@@ -55,7 +55,7 @@ export function renderStartupBanner(options: StartupBannerOptions): string {
     `  ${frame("╰────────╯")}   ${dim("tools:")} ${toolsValue}${sandboxSuffix}`,
     "",
     `  ${dim(`Session: ${options.sessionPath} (${options.messageCount} messages loaded)`)}`,
-    `  ${dim("Commands: /history, /tools, /skills, /extensions, /mcp, /reload, /remember, /grants, /tree, /checkout <id>, /compact, /exit | Ctrl+C to abort")}`,
+    `  ${dim("Commands: /history, /stats, /tools, /skills, /extensions, /mcp, /reload, /remember, /grants, /tree, /checkout <id>, /compact, /exit | Ctrl+C to abort")}`,
     "",
   ];
 

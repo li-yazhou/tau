@@ -1,3 +1,4 @@
+export { getTauVersion, TAU_VERSION } from "./version.js";
 export type {
   ContentBlock,
   JSONSchemaToolDef,
@@ -190,6 +191,25 @@ export type {
   MCPToolDef,
   StdioMcpClientOptions,
 } from "./mcp/index.js";
+export {
+  createReplayProviderFromFile,
+  exportSessionTimeline,
+  formatSessionTimeline,
+  loadSessionTimeline,
+  readTraceFile,
+  ReplayProvider,
+  SessionTracer,
+} from "./observability/index.js";
+export type {
+  ReplayTimelineStep,
+  SessionStats,
+  SessionTracerOptions,
+  ToolBreakdownStats,
+  ToolMetrics,
+  TraceRecord,
+  TurnMetrics,
+  TurnStopReason,
+} from "./observability/index.js";
 export { AcpStdioServer, createAcpServer } from "./surfaces/acp.js";
 export type { AcpServerOptions, AcpSessionFactoryParams } from "./surfaces/acp.js";
 export { ApprovalCoordinator } from "./surfaces/approval-coordinator.js";

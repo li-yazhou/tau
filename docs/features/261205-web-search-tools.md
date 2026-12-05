@@ -12,7 +12,7 @@
 
 ## 1. 背景与目标
 
-在 `tau` 完成核心 Harness、P0 安全底线与 Paseo ACP 接入后，补齐**联网搜索（`web_search`）与网页抓取（`web_fetch`）**能力，使 `tau` 在 CLI 与 Paseo 中都能完成“查最新文档 / 调研 API / 读在线资料 → 写代码”的完整日常工作流。
+在 Tau 完成核心 Harness、P0 安全底线与 Paseo ACP 接入后，补齐**联网搜索（`web_search`）与网页抓取（`web_fetch`）**能力，使 Tau 在 CLI 与 Paseo 中都能完成“查最新文档 / 调研 API / 读在线资料 → 写代码”的完整日常工作流。
 
 ### 选型结论
 

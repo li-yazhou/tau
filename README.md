@@ -1,10 +1,26 @@
-# tau ($\tau = 2\pi$)
+# Tau ($\tau = 2\pi$)
 
 A minimal, strictly-typed, highly customizable personal TypeScript Agent Harness for **learning and shipping** (**减法设计、单脊柱分层、树状持久化、强扩展面**).
 
-## Why `tau`?（命名含义）
+## 你好，我是 Tau
 
-在数学中，$\tau = 2\pi \approx 6.283185\dots$（见 *The Tau Manifesto*），代表圆的**完整一圈（one full turn）**。本项目从学习 Pi 架构的 `nano-pi` 起步，正式更名为 **`tau`**，承载四重含义：
+> 你好，我是 **Tau（$\tau = 2\pi$）**——一个不依赖重型 Agent 框架、代码精炼到可以通读每一行的个人定制化 TypeScript Coding Agent。
+
+我的设计目标很单纯：**既是你研究 Agent Harness 工程原理的透明实验台，也是能放心放进真实工作区里一起干活的日常搭档。**
+
+- **我会怎么帮你干活**：
+  - **高效查与改**：用纯只读 `glob` / `grep` / `read` 并发检索代码，遇到大范围调研可派出隔离上下文的只读子 Agent（`delegate_explore`）；用 `write` / `edit` / `bash` 精准落地改动；超长输出自动落盘 `.tau/outputs/` 供按需精读。
+  - **能联网、能接生态**：按需挂载 DeepSeek / Ollama 联网搜索与网页抓取（`web_search` / `web_fetch`），内置零依赖 `stdio` MCP 客户端（`.tau/mcp.json`）与可热重载的本地插件（`.tau/extensions/`）、渐进式披露 Skills（`.tau/skills/`）。
+  - **记性好且可回溯**：会话以树状 Append-only JSONL 持久化，支持无损 `/checkout` 切分支与 `/compact` 摘要压缩；自动发现项目 `AGENTS.md` / `TAU.md` 与跨会话记忆 `.tau/memory.md`（`/remember`）。
+  - **稳健可控、多端可用**：内置 429/5xx 指数退避重试与 Doom-Loop 重复失败熔断；既可在终端 CLI（`pnpm dev`）直连，也能通过标准 ACP v1（`pnpm acp`）作为一等公民接入 Paseo 等桌面/移动端控制面，或以 Headless HTTP/SSE 服务运行（`pnpm serve`）。
+- **我绝不越过的安全底线**：
+  - **默认拒绝（Fail-Closed）**：一切文件写入、非只读 Shell、联网请求与外部 MCP 调用均需你显式审批（支持单次或会话级授权）。
+  - **覆写先留底**：每次 `write` / `edit` 覆写已有文件前，自动将原文件快照到 `.tau/backups/`；macOS 下默认启用 Seatbelt 沙箱将 Shell 写边界锁死在当前工作区。
+  - **物理删除绝对红线**：我永远不会执行 `rm`、`unlink`、`git clean` 等物理删除命令，也绝不偷读 `.env` 与私钥文件——需要删文件时，我会老老实实交给你自己动手。
+
+## Why Tau?（命名含义）
+
+在数学中，$\tau = 2\pi \approx 6.283185\dots$（见 *The Tau Manifesto*），代表圆的**完整一圈（one full turn）**。本项目从学习 Pi 架构的 `nano-pi` 起步，正式更名为 **Tau**，承载四重含义：
 
 1. **致敬起点，走向完整**：从复刻 Pi（$\pi$，半圈）起步，进化为覆盖 **“学习沉淀 + 实战干活”** 两倍边界（$\tau = 2\pi$）的个人专属 Agent。
 2. **呼应 Agent 闭环（Turn）**：Agent 运行时的每一次 `turn_start -> 推理 -> 工具执行 -> 持久化 -> turn_end` 正好是一个 **Turn**，而 $\tau$ 的几何本义就是 **one full turn**。

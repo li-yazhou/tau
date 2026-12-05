@@ -12,7 +12,7 @@
 
 ## 1. 背景与问题
 
-在规划 `tau`（$\tau = 2\pi$，面向个人“学习沉淀 + 实战干活”的定制化 TypeScript Agent Harness）的演进路线时，需评估 **基于 Electron 开发桌面 GUI** 在整个 Agent 开发技术栈中的定位、当前投入的 ROI，以及若未来需要做它，最合适的介入时期。
+在规划 Tau（$\tau = 2\pi$，面向个人“学习沉淀 + 实战干活”的定制化 TypeScript Agent Harness）的演进路线时，需评估 **基于 Electron 开发桌面 GUI** 在整个 Agent 开发技术栈中的定位、当前投入的 ROI，以及若未来需要做它，最合适的介入时期。
 
 ---
 
@@ -42,7 +42,7 @@
 - **Claude Code / OpenCode**：以 CLI/TUI 为主战场，待控制面与协议稳固后再向桌面端或 IDE 延伸。
 - **Codex App / Cursor / Windsurf**：以 Electron（或 VS Code Fork）为主工作台，核心价值在于将编辑器 Diff、多 Agent 并行工作树（worktree）、内嵌终端与审批卡片融合在同一窗口中。
 
-**核心工程原则**：把任意 Surface（CLI / Web / Electron）保持为可替换的薄客户端，将所有有状态、高复杂度的逻辑沉淀到 Harness Core 与 Control Plane。这与 `tau` 现有的 `src/core/` 与 `src/surfaces/` 单向解耦约束完全一致。
+**核心工程原则**：把任意 Surface（CLI / Web / Electron）保持为可替换的薄客户端，将所有有状态、高复杂度的逻辑沉淀到 Harness Core 与 Control Plane。这与 Tau 现有的 `src/core/` 与 `src/surfaces/` 单向解耦约束完全一致。
 
 ---
 
@@ -62,7 +62,7 @@
 
 仅当日常使用 `CLI + 本地 Web UI` 遇到以下**纯浏览器无法解决或体验明显受限**的桌面原生刚需时，重新激活本 RFP：
 
-- **全局热键与菜单栏常驻**：需要在任意应用中通过快捷键（如 `Cmd+Shift+T`）或系统托盘随时唤起 `tau`。
+- **全局热键与菜单栏常驻**：需要在任意应用中通过快捷键（如 `Cmd+Shift+T`）或系统托盘随时唤起 Tau。
 - **系统级通知与后台长任务交互**：子 Agent 或长任务需要审批/完成时，通过原生桌面通知提醒并一键跳转处理。
 - **深度桌面工作台集成**：原生多工作区目录选择器、文件拖放、内嵌伪终端（`xterm.js + node-pty`）与对话界面深度联动。
 - **面向非技术用户的产品化分发**：需要打包为 `.dmg` / 安装包，实现免终端一键启动。
@@ -75,10 +75,10 @@
 | :--- | :--- | :--- |
 | **当前与近期** | CLI + Paseo（via ACP） | 打通标准 ACP Surface 接入 Paseo，借力成熟多端工作台，同时专注打磨 Skills、MCP、检索、韧性护栏与子 Agent。 |
 | **自托管控制面特性落地后** | Headless Control Plane + 轻量 Web UI | 固化 REST + SSE 协议、多会话管理与异步审批；Web UI 作为未来桌面端渲染层，**代码 100% 复用**。 |
-| **远期（按需）** | 薄壳 Electron（仅在触发第 5 节刚需时） | 主进程托管本地 `tau` 控制面子进程，渲染进程复用 Web UI，仅补充热键、托盘、原生通知等系统桥接。 |
+| **远期（按需）** | 薄壳 Electron（仅在触发第 5 节刚需时） | 主进程托管本地 Tau 控制面子进程，渲染进程复用 Web UI，仅补充热键、托盘、原生通知等系统桥接。 |
 
 **选型备忘（Electron vs Tauri）**：
-- 若未来确需套壳，虽然 Tauri 在包体积与内存占用上更具优势，但 `tau` 为纯 TypeScript + Node 24 技术栈；**Electron 可直接复用 Node 运行时托管 `tau` 内核，无需引入 Rust 工具链**，对个人维护者而言综合开发与维护 ROI 更高。
+- 若未来确需套壳，虽然 Tauri 在包体积与内存占用上更具优势，但 Tau 为纯 TypeScript + Node 24 技术栈；**Electron 可直接复用 Node 运行时托管 Tau 内核，无需引入 Rust 工具链**，对个人维护者而言综合开发与维护 ROI 更高。
 
 ---
 

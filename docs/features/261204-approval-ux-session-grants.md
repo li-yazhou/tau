@@ -12,7 +12,7 @@
 
 ## 1. 背景与问题（实机验收复盘）
 
-在 [P0 安全底线](./261204-safety-guardrails.md) 落地后的首次 `pnpm dev` 实机 dogfooding 中，让 `tau` 自主分析代码并撰写一份测试报告（[261204-safety-guardrails-test-report.md](../archive/261204-safety-guardrails-test-report.md)），过程中用户需要连续输入 **30+ 次 `y`**。
+在 [P0 安全底线](./261204-safety-guardrails.md) 落地后的首次 `pnpm dev` 实机 dogfooding 中，让 Tau 自主分析代码并撰写一份测试报告（[261204-safety-guardrails-test-report.md](../archive/261204-safety-guardrails-test-report.md)），过程中用户需要连续输入 **30+ 次 `y`**。
 
 过高频的重复确认会引发**审批疲劳（Approval Fatigue）**——用户形成肌肉记忆盲敲 `y`，反而削弱对真正高危操作的警觉。复盘触发原因集中在两点：
 

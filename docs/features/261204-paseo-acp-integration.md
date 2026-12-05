@@ -1,10 +1,10 @@
-# `tau` 接入 Paseo 与 ACP 协议技术选型
+# Tau 接入 Paseo 与 ACP 协议技术选型
 
 | 字段 | 内容 |
 | :--- | :--- |
 | **日期** | 2026-12-04 |
 | **状态** | `Done (MVP)`（标准 ACP Surface 与 Paseo Provider 插件已落地，通过 34 项单测与本机 Paseo `0.19.1` 实机加载及诊断 `Status: Ready` 验证） |
-| **选型结论** | 为 `tau` 新增标准 **ACP（Agent Client Protocol）** Surface，通过 Paseo `runAcpProvider()` 插件接入 |
+| **选型结论** | 为 Tau 新增标准 **ACP（Agent Client Protocol）** Surface，通过 Paseo `runAcpProvider()` 插件接入 |
 | **执行节奏** | **安全底线先行，紧接 ACP MVP**：先完成 Fail-Closed 策略引擎、写前备份与 Seatbelt 物理边界，再打通 ACP Surface + Paseo 插件，复用统一 `ApprovalHandler` 对接 `session/request_permission` |
 | **关联文档** | [安全底线与纵深防御](./261204-safety-guardrails.md) · [审批体验优化与会话级授权](./261204-approval-ux-session-grants.md) · [Electron 桌面端评估](../rfp/261203-electron-desktop-surface.md) · [architecture.md](../architecture.md) · [roadmap.md](../roadmap.md) |
 
@@ -14,7 +14,7 @@
 
 在 [Electron 桌面端评估 RFP](../rfp/261203-electron-desktop-surface.md) 中，我们决定暂缓基于 Electron 自研桌面端界面。为在不背负桌面/移动端基建债的前提下获得高质量的交互与调度能力，本次评估的目标明确为两层：
 
-1. **短期目标**：以 **Paseo** 作为现成的 Control Plane 与多端 Surface（Desktop / Mobile / Web / 多 Git Worktree 隔离 / 审批卡片 / Timeline 流式渲染 / 远程 Daemon），让 `tau` 像 `pi` 一样成为 Paseo 的一等公民 Provider。
+1. **短期目标**：以 **Paseo** 作为现成的 Control Plane 与多端 Surface（Desktop / Mobile / Web / 多 Git Worktree 隔离 / 审批卡片 / Timeline 流式渲染 / 远程 Daemon），让 Tau 像 `pi` 一样成为 Paseo 的一等公民 Provider。
 2. **长期目标**：支持与 Claude Code、Codex、Gemini CLI、OpenCode 及其他异构 Agent 之间的**协作与编排**，避免被绑定在单一宿主或私有协议上。
 
 ---
@@ -31,9 +31,9 @@ Paseo（`>= 0.8.0`）已开放原生 **Provider Plugin** 机制（官方文档�
 
 | 方案 | 实现方式 | 优点 | 缺点 | 结论 |
 | :--- | :--- | :--- | :--- | :--- |
-| **方案 A：Direct Provider Plugin** | Paseo 插件实现 `ProviderRegistration`（`connect` / `send` / `onEvent` / `close`），拉起 `tau --mode rpc`（自定义 JSONL stdio）或直调内核 | 1. 100% 贴合 `tau` 内部事件模型（thinking、steering、树状会话、审批）<br>2. 协议极简，MVP 约 200–300 行<br>3. 调试链路短，无协议转换损耗 | 仅服务于 Paseo；后续对接 IDE 或其他 Agent 编排器仍需另建协议 | 备选 |
-| **方案 B：标准 ACP + `runAcpProvider`** | `tau` 新增标准 **ACP（Agent Client Protocol）** Surface（`src/surfaces/acp.ts`），Paseo 插件仅用十余行调用 `runAcpProvider({ command })` | 1. **一次实现，多端复用**：天然兼容 Paseo、Zed、JetBrains、Neovim 等所有 ACP 客户端<br>2. **面向长期多 Agent 编排**：ACP 可同时作为被调度协议与未来 `tau` 调度异构 Agent 的统一总线<br>3. Paseo 插件侧几乎零维护成本 | 1. 协议规范较自定义 JSONL 略重<br>2. `tau` 特有交互（如 `/tree`、行中 `steer`）受限于 ACP v1 表达力 | **采纳（最终选型）** |
-| **方案 C：伪装 `pi --mode rpc`** | 让 `tau` 模拟 `pi` 的私有 RPC 协议并替换 Paseo 中 `pi` 的二进制路径 | 零插件代码 | 强耦合 `pi` 私有协议演进、UI 中失去 `tau` 独立身份、维护脆弱 | 否决 |
+| **方案 A：Direct Provider Plugin** | Paseo 插件实现 `ProviderRegistration`（`connect` / `send` / `onEvent` / `close`），拉起 `tau --mode rpc`（自定义 JSONL stdio）或直调内核 | 1. 100% 贴合 Tau 内部事件模型（thinking、steering、树状会话、审批）<br>2. 协议极简，MVP 约 200–300 行<br>3. 调试链路短，无协议转换损耗 | 仅服务于 Paseo；后续对接 IDE 或其他 Agent 编排器仍需另建协议 | 备选 |
+| **方案 B：标准 ACP + `runAcpProvider`** | Tau 新增标准 **ACP（Agent Client Protocol）** Surface（`src/surfaces/acp.ts`），Paseo 插件仅用十余行调用 `runAcpProvider({ command })` | 1. **一次实现，多端复用**：天然兼容 Paseo、Zed、JetBrains、Neovim 等所有 ACP 客户端<br>2. **面向长期多 Agent 编排**：ACP 可同时作为被调度协议与未来 Tau 调度异构 Agent 的统一总线<br>3. Paseo 插件侧几乎零维护成本 | 1. 协议规范较自定义 JSONL 略重<br>2. Tau 特有交互（如 `/tree`、行中 `steer`）受限于 ACP v1 表达力 | **采纳（最终选型）** |
+| **方案 C：伪装 `pi --mode rpc`** | 让 Tau 模拟 `pi` 的私有 RPC 协议并替换 Paseo 中 `pi` 的二进制路径 | 零插件代码 | 强耦合 `pi` 私有协议演进、UI 中失去 Tau 独立身份、维护脆弱 | 否决 |
 
 ---
 
@@ -46,10 +46,10 @@ graph TB
     subgraph ORCH["编排与客户端层 (Control Plane / Surface)"]
         PASEO["Paseo · 多端 Control Plane"]
         IDE["Zed / JetBrains 等 ACP 客户端"]
-        MULTI["未来多 Agent 编排器 / 主控态 tau"]
+        MULTI["未来多 Agent 编排器 / 主控态 Tau"]
     end
 
-    subgraph CORE["tau Agent Harness"]
+    subgraph CORE["Tau Agent Harness"]
         ACP_SURF["ACP Surface · src/surfaces/acp.ts"]
         TAU["TauAgent 内核 · Loop / Context / Skills / 审批"]
         MCP_CLI["MCP Client · 规划特性"]
@@ -80,18 +80,18 @@ graph TB
 
 ### 3.1 与长期多 Agent 协作/编排的关系
 
-- **短期（被编排）**：`tau` 实现 **ACP Server**，接受 Paseo 等宿主控制面的会话管理、prompt 下发、中断与审批响应。
-- **长期（做编排）**：当需要在开发机/受控环境中进行多 Agent 协作（如主控 Agent 拆解任务，并调度 Claude Code、Codex、Gemini CLI 或子 `tau` 实例分工协作）时，只需在 `tau` 工具层补充一个薄的 **ACP Client**，即可复用同一套标准协议驱动所有异构 Coding Agent。
+- **短期（被编排）**：Tau 实现 **ACP Server**，接受 Paseo 等宿主控制面的会话管理、prompt 下发、中断与审批响应。
+- **长期（做编排）**：当需要在开发机/受控环境中进行多 Agent 协作（如主控 Agent 拆解任务，并调度 Claude Code、Codex、Gemini CLI 或子 Tau 实例分工协作）时，只需在 Tau 工具层补充一个薄的 **ACP Client**，即可复用同一套标准协议驱动所有异构 Coding Agent。
   - *(注：跨网络/跨组织的松耦合长任务协作属于 A2A 或消息队列范畴；而在本地与工作区级 Coding Agent 编排中，ACP 是落地最广的事实标准。)*
 - **与 MCP 客户端特性的工程共振**：路线图中本就规划了手写极简 `stdio` JSON-RPC 2.0 MCP 客户端；ACP 的 `session/new` 也原生支持由宿主下发 `mcpServers`，MCP 特性落地后可直接承接 Paseo `agent.open.before` 注入的 MCP 服务，形成“**向上 ACP、向下 MCP**”的完整协议闭环。
 
 ---
 
-## 4. `tau` 现状契合度与关键设计边界
+## 4. Tau 现状契合度与关键设计边界
 
 ### 4.1 现有架构可直接复用的能力
 
-按照 [architecture.md](../architecture.md) 的单向分层约束，`tau` 内核与 ACP 协议天然契合：
+按照 [architecture.md](../architecture.md) 的单向分层约束，Tau 内核与 ACP 协议天然契合：
 
 1. **流式事件驱动**：`TauAgent.run(prompt, signal)` 已是 `AsyncGenerator<AgentEvent>`（含 `text_delta`、`thinking_delta`、`tool_call`、`tool_result`、`turn_end`），可直接映射为 ACP 的流式 `session/update` 通知。
 2. **中断协议自洽**：`agent.abort()` 已处理中断时未完成 `tool_use` 的合成 `tool_result(isError: true)` 补齐，可直接承接 ACP `session/cancel`。
@@ -102,9 +102,9 @@ graph TB
 
 1. **工具执行权归属：坚持 Agent 自执行**
    - ACP 允许 Agent 将文件读写与终端委托给客户端，也允许由 Agent 自行执行并上报状态。
-   - `tau` 坚持**由自身 `src/tools/` 与后续 `CommandExecutor` 轻量沙箱执行工具**，仅通过 `session/update` 汇报 `tool_call` 进度、通过 `session/request_permission` 将高危操作审批交给客户端（Paseo 弹出审批卡片），避免破坏内核封装。
-2. **ACP 最大公约数与 `tau` 特色能力的取舍**
-   - `tau` 特有的 `/tree` 会话分支切换与运行中不打断工具链的 `steer` 实时插队，在标准 ACP v1 中暂无原生等价语义。
+   - Tau 坚持**由自身 `src/tools/` 与后续 `CommandExecutor` 轻量沙箱执行工具**，仅通过 `session/update` 汇报 `tool_call` 进度、通过 `session/request_permission` 将高危操作审批交给客户端（Paseo 弹出审批卡片），避免破坏内核封装。
+2. **ACP 最大公约数与 Tau 特色能力的取舍**
+   - Tau 特有的 `/tree` 会话分支切换与运行中不打断工具链的 `steer` 实时插队，在标准 ACP v1 中暂无原生等价语义。
    - MVP 阶段先用标准 `session/cancel` + 新 `session/prompt` 覆盖打断重发，特色能力保留在 CLI；后续按需通过 ACP `_meta` 扩展或 Paseo `runAcpProvider` 窄 transformer 增量增强。
 3. **`stdio` 通道纯净性约束**
    - ACP 模式下 `stdout` 专供 JSON-RPC 2.0 消息帧使用，**严禁向 `stdout` 打印启动 Banner、`console.log` 或调试文本**；所有诊断日志必须输出到 `stderr`。
@@ -115,19 +115,19 @@ graph TB
 
 ### 5.1 为什么优先做 ACP MVP
 
-趁当前核心接口最简洁、模块耦合最低时先打通 `tau` ↔ Paseo 的最小闭环，随后在开发 **Skills / 项目记忆、MCP、检索与子 Agent、轻量沙箱、可观测与 Evals** 等特性时，都可以直接在 Paseo UI 中使用 `tau` 进行日常开发与自测（dogfooding），获得即时真实反馈。
+趁当前核心接口最简洁、模块耦合最低时先打通 Tau ↔ Paseo 的最小闭环，随后在开发 **Skills / 项目记忆、MCP、检索与子 Agent、轻量沙箱、可观测与 Evals** 等特性时，都可以直接在 Paseo UI 中使用 Tau 进行日常开发与自测（dogfooding），获得即时真实反馈。
 
 ### 5.2 模块拆分与实现选型
 
 严格遵循 [architecture.md](../architecture.md) 单向依赖约束，不污染 `src/core/`：
 
-- **`tau` 仓库内新增 Surface**：`src/surfaces/acp.ts`（与 `cli.ts`、`server.ts` 并列的 Composition Root），提供 `tau --acp` / `pnpm acp` 启动入口。
+- **Tau 仓库内新增 Surface**：`src/surfaces/acp.ts`（与 `cli.ts`、`server.ts` 并列的 Composition Root），提供 `tau --acp` / `pnpm acp` 启动入口。
   - **协议库选型**：对外互操作协议优先评估并引入官方轻量的 `@agentclientprotocol/sdk`（或严格对齐其 JSON-RPC schema），降低与 Paseo `runAcpProvider` 联调时的协议版本与字段差异风险。
-- **独立轻量 Paseo 插件**：新建极简 Paseo Provider 插件（如 `paseo-provider-tau`），通过 `@getpaseo/plugin/server/acp` 的 `runAcpProvider({ command: [...] })` 注册 `tau`。
+- **独立轻量 Paseo 插件**：新建极简 Paseo Provider 插件（如 `paseo-provider-tau`），通过 `@getpaseo/plugin/server/acp` 的 `runAcpProvider({ command: [...] })` 注册 Tau。
 
 ### 5.3 MVP 协议范围与二期演进
 
-| 阶段 | 范围 | 对应 `tau` 能力映射 |
+| 阶段 | 范围 | 对应 Tau 能力映射 |
 | :--- | :--- | :--- |
 | **MVP（本阶段）** | `initialize` | 协商协议版本与 `agentCapabilities` |
 | **MVP（本阶段）** | `session/new` | 接收 `cwd`（Paseo worktree 路径）等参数，按会话初始化 `TauAgent` + `JsonlSessionStore` 并返回 `sessionId` |
@@ -139,7 +139,7 @@ graph TB
 
 ### 5.4 实现清单
 
-- [x] 在 `tau` 中新增 `src/surfaces/acp.ts` 及 `pnpm acp` 入口（保证 `stdout` 仅输出 JSON-RPC 2.0 帧，日志统一走 `stderr`，且支持回退加载 `tau` 仓库 `.env`）
+- [x] 在 Tau 中新增 `src/surfaces/acp.ts` 及 `pnpm acp` 入口（保证 `stdout` 仅输出 JSON-RPC 2.0 帧，日志统一走 `stderr`，且支持回退加载 Tau 仓库 `.env`）
 - [x] 实现 ACP 核心闭环：`initialize`、`authenticate`、`session/new`、`session/prompt` + 流式 `session/update`（thinking / text / tool_call / tool_call_update）、`session/cancel`（映射到 `agent.abort()` 并返回 `stopReason: "cancelled"`）
 - [x] 将 [安全底线](./261204-safety-guardrails.md) 与 [会话授权](./261204-approval-ux-session-grants.md) 的统一 `ApprovalHandler` 桥接到 ACP `session/request_permission`（`allow_once` / `allow_always` / `reject_once`，L3 红线仍由内核硬拒绝）
 - [x] 在 `integrations/paseo-provider-tau/` 编写 Paseo Provider 插件（基于 `@getpaseo/plugin@0.19.1` 的 `runAcpProvider`），通过 `tsc --noEmit`、真实 Paseo `session.opened` 握手，并已安装到本机 Paseo `0.19.1` 达到 `STATUS: running` / `Status: Ready`

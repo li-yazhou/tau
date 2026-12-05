@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to `tau` (formerly `nano-pi`) will be documented in this file.
+All notable changes to Tau (formerly `nano-pi`) will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
@@ -31,7 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.1.1] - 2026-12-05
 
-完成项目正式定名 `tau`、CLI 启动横幅、P0 安全底线与会话级审批优化，以及标准 ACP v1 Surface 与 Paseo Provider 插件接入。
+完成项目正式定名 Tau、CLI 启动横幅、P0 安全底线与会话级审批优化，以及标准 ACP v1 Surface 与 Paseo Provider 插件接入。
 
 ### Added
 - **标准 ACP Surface 与 Paseo Provider 插件（MVP）**（[docs/features/261204-paseo-acp-integration.md](docs/features/261204-paseo-acp-integration.md)）：
@@ -49,13 +49,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - 升级 CLI 与 Headless Server 安全接入，新增全套安全单测 `tests/security.test.ts`。
 
 ### Changed
-- **项目正式定名为 `tau`（$\tau = 2\pi$）**：寓意从 Pi（$\pi$，半圈）起步，进化为覆盖“学习沉淀 + 实战干活”完整一圈（one full turn）的个人定制化 Agent。
+- **项目正式定名为 Tau（$\tau = 2\pi$）**：寓意从 Pi（$\pi$，半圈）起步，进化为覆盖“学习沉淀 + 实战干活”完整一圈（one full turn）的个人定制化 Agent。
   - 核心类型与入口更名：`NanoPiAgent` → `TauAgent`、`NanoPiExtension` → `TauExtension`、`createNanoPiServer` → `createTauServer`。
   - 默认运行目录与环境变量切换为 `.tau/` 与 `TAU_*`（`TAU_PROVIDER`、`TAU_MODEL`、`TAU_SESSION_FILE`、`TAU_PORT`），同时保留对 `NANO_PI_*` 环境变量的向后兼容。
 
 ### Docs
 - 新增 [AGENTS.md](AGENTS.md)，沉淀项目进度、架构约束、验证命令与历史踩坑经验，便于新会话无缝接续。
-- 在 [README.md](README.md) 中记录 `tau` 命名含义与设计理念。
+- 在 [README.md](README.md) 中记录 Tau 命名含义与设计理念。
 - 新增按特性组织的开发路线图（[docs/roadmap.md](docs/roadmap.md)），覆盖核心基座、安全底线与纵深防御（[docs/features/261204-safety-guardrails.md](docs/features/261204-safety-guardrails.md)）、ACP / Paseo 接入（[docs/features/261204-paseo-acp-integration.md](docs/features/261204-paseo-acp-integration.md)）、动态插件与 Skills、项目记忆、stdio MCP 客户端、只读检索与输出外部化、重试与死循环熔断、子 Agent 与并发批次、多会话控制面与 Web/SSE 异步审批、Docker 沙箱扩展、可观测性与 Trajectory Evals、Electron 桌面端暂缓评估（[docs/rfp/261203-electron-desktop-surface.md](docs/rfp/261203-electron-desktop-surface.md)）及 Non-Goals 边界说明。
 - 新增整体架构图文档（[docs/architecture.md](docs/architecture.md)），包含六层全景模块拓扑图、单轮任务与异步审批时序图、树状会话 Compaction 示意图及单向依赖约束表。
 - 新增 [docs/archive/261204-safety-guardrails-test-report.md](docs/archive/261204-safety-guardrails-test-report.md)：记录安全特性实测环境、29 项用例分布、耗时、覆盖率口径与 Seatbelt 可用性局限。

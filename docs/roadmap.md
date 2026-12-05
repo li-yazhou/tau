@@ -1,8 +1,8 @@
 # Tau 路线图（Roadmap）
 
-> 项目由学习原型 `nano-pi` 演进而来，正式定名为 **`tau`（$\tau = 2\pi$，one full turn，寓意从 Pi 起步、面向个人“学习 + 干活”完整闭环的定制化 Agent）**。
+> 项目由学习原型 `nano-pi` 演进而来，正式定名为 **Tau（$\tau = 2\pi$，one full turn，寓意从 Pi 起步、面向个人“学习 + 干活”完整闭环的定制化 Agent）**。
 >
-> 本文作为 `tau` 的**统一开发路线图总索引**，以**特性（Feature）**为单位组织演进状态，不预设版本号或固定 Phase 编号，支持按实际需求随时插入和调整优先级。版本号仅用于实际发布的 Git Tag 与 [CHANGELOG.md](../CHANGELOG.md)。
+> 本文作为 Tau 的**统一开发路线图总索引**，以**特性（Feature）**为单位组织演进状态，不预设版本号或固定 Phase 编号，支持按实际需求随时插入和调整优先级。版本号仅用于实际发布的 Git Tag 与 [CHANGELOG.md](../CHANGELOG.md)。
 >
 > 各特性的详细设计、接口契约与实现清单按 `YYMMDD-<slug>.md` 沉淀在 `docs/features/` 并由本文引用；重大方向评估与暂缓决策留档在 `docs/rfp/`。
 >
@@ -30,7 +30,7 @@
 
 ## Non-Goals（明确不做的边界说明）
 
-为了保持 `tau` 的代码精炼度（整体控制在 ~3,000 行以内、可通读可掌控），避免陷入与 Agent 编排核心无关的重型工程泥潭，以下能力**明确不纳入本仓库**：
+为了保持 Tau 的代码精炼度（整体控制在 ~3,000 行以内、可通读可掌控），避免陷入与 Agent 编排核心无关的重型工程泥潭，以下能力**明确不纳入本仓库**：
 
 1. **重型沙箱基础设施**：不自研 Firecracker MicroVM、Rust/C 级 seccomp/Landlock 封装或云端容器编排集群；仅通过 `CommandExecutor` 接口提供轻量 Docker / macOS Seatbelt 包装以验证沙箱解耦范式。
 2. **完整 LSP 客户端集成**：LSP 协议状态同步（文档增量版本、诊断推送、工作区索引）样板代码极重；代码定位优先通过轻量 `glob` + `grep` + `read` + Subagent 解决（LSP 留作阅读 OpenCode 源码时的专题）。

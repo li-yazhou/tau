@@ -6,7 +6,7 @@
 
 ## 1. 项目定位与当前进度
 
-- **项目名称**：Tau（$\tau = 2\pi$，one full turn），由学习原型 `nano-pi` 演进而来，定位为**面向个人“学习沉淀 + 实战干活”的高度定制化 TypeScript Agent Harness**。
+- **项目名称**：Tau（$\tau = 2\pi$，the full loop），由学习原型 `nano-pi` 演进而来，定位为**面向个人“学习沉淀 + 实战干活”的高度定制化 TypeScript Agent Harness**。
 - **已完成基线**：
   - **核心 Harness 基座（Tag `v0.1.0`）**：OpenAI-compatible SSE 适配、核心 `TauAgent` 循环与队列控制面、四件套工具、JSONL 树状持久化与摘要压缩、插件钩子、终端 CLI 与 Headless HTTP/SSE 调试台。
   - **安全底线与纵深防御（P0 生命线）**：内核级 Fail-Closed 分级策略（L0/L1/L2/L3）、物理删除绝对红线、写前自动快照（`.tau/backups/`）、`realpath` 防符号链接逃逸与 macOS `SeatbeltExecutor`（见 [docs/features/261204-safety-guardrails.md](docs/features/261204-safety-guardrails.md)）。

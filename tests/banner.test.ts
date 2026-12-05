@@ -19,7 +19,7 @@ describe("startup banner", () => {
     });
 
     expect(out).not.toContain("\x1b[");
-    expect(out).toContain("[TAU] v0.2.0 · τ = 2π · one full turn · sandbox: seatbelt\n");
+    expect(out).toContain("[TAU] v0.2.0 · τ = 2π · the full loop · sandbox: seatbelt\n");
     expect(out).toContain("model   deepseek-v4.1-flash:1017 (https://ollama.com/v1)");
     expect(out).toContain("tools   read, glob, grep, bash");
     expect(out).toContain(

@@ -82,7 +82,7 @@ export function renderStartupBanner(options: StartupBannerOptions): string {
 
   const lines = [
     "",
-    `  ${badge} ${bold(`v${options.version}`)} ${dim("· τ = 2π · one full turn")}${sandboxSegment}`,
+    `  ${badge} ${bold(`v${options.version}`)} ${dim("· τ = 2π · the full loop")}${sandboxSegment}`,
     "",
     `  ${dim("model  ")} ${modelValue}`,
     `  ${dim("tools  ")} ${toolsValue}`,

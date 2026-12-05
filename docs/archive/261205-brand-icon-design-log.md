@@ -21,10 +21,11 @@
 | :--- | :--- | :--- | :--- |
 | [assets/tau-mark.svg](../../assets/tau-mark.svg) | 主标（R2） | `64×64` · 无框 `fill="currentColor"` | 暗/亮模式自适应 UI、文档内联、Lobe Icons / 聚合面板 |
 | [assets/tau-favicon.svg](../../assets/tau-favicon.svg) | 高反差徽章 | `64×64` · `#09090b` 圆角底 + `#fafafa` R2 | 浏览器 Favicon、桌面快捷图标 |
+| `assets/tau-badge-g1..g4.svg` | 4 档灰底柔和徽章 | `64×64` · G1 `#f4f4f5` / G2 `#e4e4e7` / G3 `#3f3f46` / G4 `#27272a` | 侧边栏、插件图标与低对比度场景备选 |
 | [assets/tau-nautilus.svg](../../assets/tau-nautilus.svg) | 吉祥物（N1） | `128×128` · 无框 `currentColor` 螺线剖面 | 独立吉祥物展示、文档配图、社区头像 |
 | [assets/tau-hero-dark.svg](../../assets/tau-hero-dark.svg) | README 暗色横标 | `560×128` · `#fafafa` / `#a1a1aa` / `#27272a` | GitHub Dark 模式（`<picture>` 自动切换） |
 | [assets/tau-hero-light.svg](../../assets/tau-hero-light.svg) | README 亮色横标 | `560×128` · `#09090b` / `#71717a` / `#e4e4e7` | GitHub Light 模式（`<picture>` 自动切换） |
-| [integrations/paseo-provider-tau/assets/tau.svg](../../integrations/paseo-provider-tau/assets/tau.svg) | Paseo Provider 图标 | 与 `tau-favicon.svg` 同步的高反差 R2 徽章 | Paseo 暗/亮侧栏（兼容 `<img>` 渲染） |
+| [integrations/paseo-provider-tau/assets/tau.svg](../../integrations/paseo-provider-tau/assets/tau.svg) | Paseo Provider 图标 | 采用 G3 哑光中灰（`#3f3f46` 底 / `#52525b` 描边 / `#f4f4f5` 前景） | Paseo 暗/亮侧栏（兼容 `<img>` 渲染） |
 
 Web 控制台（[src/surfaces/server.ts](../../src/surfaces/server.ts)）同步内嵌了 `tau-favicon.svg` 的 Data URI `<link rel="icon">` 与顶部品牌徽章。
 
@@ -88,11 +89,16 @@ Web 控制台（[src/surfaces/server.ts](../../src/surfaces/server.ts)）同步�
 | 角色 | Dark 模式 | Light 模式 |
 | :--- | :--- | :--- |
 | 主前景（Mark / 标题 / 螺线） | `#fafafa` | `#09090b` |
-| 次要文本（副标题 `τ = 2π · one full turn`） | `#a1a1aa` | `#71717a` |
+| 次要文本（副标题 `τ = 2π · the full loop`） | `#a1a1aa` | `#71717a` |
 | 分割线 / 徽章描边 | `#27272a` | `#e4e4e7` |
 | 高反差徽章底色（Favicon / Paseo） | `#09090b`（边框 `#27272a`，前景 `#fafafa`） | 同左（暗亮通用） |
 
 > 备选单色点缀记录（如未来做专题皮肤/贴纸）：天青 `#38bdf8 / #0284c7`、陶土橙 `#e08465 / #c96442`、琥珀金 `#fbbf24 / #b45309`、翡翠绿 `#34d399 / #059669`。
+
+### 3.4 Hero 矢量字标（W1）与 CLI 启动横幅
+
+- **Hero 字标（W1 纯几何转曲 `Tau`）**：将 `assets/tau-hero-{dark,light}.svg` 中的主标题由系统字体 `<text>` 替换为纯 `<path>` 矢量路径（笔宽 `6.5u`，`T` 高 `37u`，单层正圆 `a` 外径 `14.5u`/内径 `8u` 与同心 `u` 弧外径 `13.75u`/内径 `7.25u`，上下含 `0.5u` 光学过冲，光学字距微调），确保跨平台像素级一致。
+- **CLI 启动横幅（`src/surfaces/banner.ts`）**：采用无间隙单行反白徽章（`\x1b[1;7m TAU \x1b[0m`，无彩色降级为 `[TAU]`），首行呈现品牌 + 版本 + `τ = 2π · the full loop` + `sandbox` 语义色（`seatbelt`/`docker` 绿、`local` 黄），下方四行等宽对齐呈现 `model` / `tools` / `loaded` / `help`。
 
 ---
 

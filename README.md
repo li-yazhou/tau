@@ -2,7 +2,7 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="./assets/tau-hero-dark.svg" />
     <source media="(prefers-color-scheme: light)" srcset="./assets/tau-hero-light.svg" />
-    <img alt="Tau — τ = 2π · one full turn" src="./assets/tau-hero-light.svg" width="520" />
+    <img alt="Tau — τ = 2π · the full loop" src="./assets/tau-hero-light.svg" width="520" />
   </picture>
 </p>
 
@@ -31,7 +31,7 @@ A minimal, strictly-typed, highly customizable personal TypeScript Agent Harness
 在数学中，$\tau = 2\pi \approx 6.283185\dots$（见 *The Tau Manifesto*），代表圆的**完整一圈（one full turn）**。本项目从学习 Pi 架构的 `nano-pi` 起步，正式更名为 **Tau**，承载四重含义：
 
 1. **致敬起点，走向完整**：从复刻 Pi（$\pi$，半圈）起步，进化为覆盖 **“学习沉淀 + 实战干活”** 两倍边界（$\tau = 2\pi$）的个人专属 Agent。
-2. **呼应 Agent 闭环（Turn）**：Agent 运行时的每一次 `turn_start -> 推理 -> 工具执行 -> 持久化 -> turn_end` 正好是一个 **Turn**，而 $\tau$ 的几何本义就是 **one full turn**。
+2. **呼应 Agent 完整闭环（The Full Loop）**：Agent 运行时的每一次 `turn_start -> 推理 -> 安全审批 -> 工具执行 -> 持久化 -> 观测评测 -> turn_end` 正构成 **the full loop**，呼应 $\tau$ 在几何上“走完完整一圈”的本义。
 3. **响应时间常数**：在控制论与系统工程中，$\tau$ 代表系统的响应时间常数（Time Constant），寓意低延迟、高收敛的控制面。
 4. **极简工程手感**：3 个字母短小不撞名，落地到配置与工作流极其干净——`tau`、`.tau/`、`TAU.md`、`TAU_MODEL`、`TAU_SANDBOX`。
 

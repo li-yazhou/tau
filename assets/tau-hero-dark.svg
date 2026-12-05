@@ -1,13 +1,19 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 128" fill="none">
-  <title>Tau — τ = 2π · one full turn</title>
+  <title>Tau — τ = 2π · the full loop</title>
   <!-- Left: Primary R2 Mark -->
   <g transform="translate(24 24) scale(1.25)">
     <path d="M 9.5 13 H 24.4 L 21.4 22 H 9.5 Z" fill="#fafafa"/>
     <path d="M 28.7 13 H 54.5 V 22 H 35.5 V 39.5 A 5.5 5.5 0 0 0 41 45 H 48.5 V 54 H 41 A 14.5 14.5 0 0 1 26.5 39.5 V 22 H 25.7 Z" fill="#fafafa"/>
   </g>
-  <!-- Center: Brand Wordmark -->
-  <text x="122" y="69" fill="#fafafa" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="44" font-weight="700" letter-spacing="-1.2">Tau</text>
-  <text x="124" y="95" fill="#a1a1aa" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="14" letter-spacing="0.4">τ = 2π · one full turn</text>
+  <!-- Center: Custom Geometric Wordmark (W1) -->
+  <g fill="#fafafa" aria-label="Tau">
+    <path d="M 122 33 H 156 V 39.5 H 142.25 V 70 H 135.75 V 39.5 H 122 Z"/>
+    <path fill-rule="evenodd" d="M 166.5 41.5 A 14.5 14.5 0 1 0 166.5 70.5 A 14.5 14.5 0 1 0 166.5 41.5 Z M 166.5 48 A 8 8 0 1 1 166.5 64 A 8 8 0 1 1 166.5 48 Z"/>
+    <path d="M 174.5 42 H 181 V 70 H 174.5 Z"/>
+    <path d="M 191 42 H 197.5 V 56.75 A 7.25 7.25 0 0 0 212 56.75 V 42 H 218.5 V 56.75 A 13.75 13.75 0 0 1 191 56.75 Z"/>
+    <path d="M 212 56.75 H 218.5 V 70 H 212 Z"/>
+  </g>
+  <text x="122" y="95" fill="#a1a1aa" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="14" letter-spacing="0.4">τ = 2π · the full loop</text>
   <!-- Subtle vertical rule -->
   <line x1="414" y1="30" x2="414" y2="98" stroke="#27272a" stroke-width="1.5"/>
   <!-- Right: N1 Nautilus Mascot -->

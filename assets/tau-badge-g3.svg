@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <title>Tau Badge G3 (Matte Mid Gray)</title>
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="#3f3f46" stroke="#52525b" stroke-width="2"/>
+  <g transform="translate(8 8) scale(0.75)">
+    <path d="M 9.5 13 H 24.4 L 21.4 22 H 9.5 Z" fill="#f4f4f5"/>
+    <path d="M 28.7 13 H 54.5 V 22 H 35.5 V 39.5 A 5.5 5.5 0 0 0 41 45 H 48.5 V 54 H 41 A 14.5 14.5 0 0 1 26.5 39.5 V 22 H 25.7 Z" fill="#f4f4f5"/>
+  </g>
+</svg>

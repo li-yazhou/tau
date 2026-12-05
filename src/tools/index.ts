@@ -17,12 +17,16 @@ export {
   type ExternalizeOutputOptions,
 } from "./output-store.js";
 export {
+  buildDockerRunArgs,
   buildSeatbeltProfile,
   createDefaultCommandExecutor,
+  DockerExecutor,
   LocalExecutor,
+  probeDockerAvailable,
   probeSeatbeltAvailable,
   SeatbeltExecutor,
   type CommandExecutor,
+  type DockerExecutorOptions,
   type ExecRequest,
   type ExecResponse,
   type ExecutorFactoryOptions,

@@ -13,6 +13,24 @@ export type AgentEvent =
       result: ToolResult;
       durationMs: number;
     }
+  | {
+      type: "approval_required";
+      approvalId: string;
+      toolName: string;
+      riskLevel: "write" | "exec";
+      summary: string;
+      reason: string;
+      details: string;
+      grantKey?: string;
+      command?: string;
+      targetPath?: string;
+    }
+  | {
+      type: "approval_resolved";
+      approvalId: string;
+      approved: boolean;
+      outcome: "allow_once" | "allow_session" | "deny";
+    }
   | { type: "steered"; skippedToolIds: string[]; message: string }
   | { type: "turn_end"; reason: "completed" | "aborted" | "max_turns" | "error" | "doom_loop" };
 

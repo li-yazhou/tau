@@ -3,7 +3,7 @@
 | 字段 | 内容 |
 | :--- | :--- |
 | **日期** | 2026-12-04 |
-| **状态** | `Draft`（规划中） |
+| **状态** | `Done`（已完成） |
 | **对应知识层** | L5（Docker 沙箱扩展）+ L6（多会话控制面与 Web/SSE HITL） |
 | **预计增量** | ~400 行 |
 | **关联文档** | [roadmap.md](../roadmap.md) · [architecture.md](../architecture.md) · [261204-safety-guardrails.md](./261204-safety-guardrails.md) · [261204-paseo-acp-integration.md](./261204-paseo-acp-integration.md) · [Electron 桌面端评估](../rfp/261203-electron-desktop-surface.md) |
@@ -91,8 +91,8 @@ export interface CommandExecutor {
 
 ## 5. 实现清单
 
-- [ ] 在 `src/tools/executor.ts` 扩展 `DockerExecutor`（复用 [安全底线](./261204-safety-guardrails.md) 已落地的 `CommandExecutor` 接口）
-- [ ] 在 `src/core/types.ts` 扩展审批事件，实现 `src/surfaces/approval-coordinator.ts`
-- [ ] 实现 `src/surfaces/session-manager.ts`（多会话隔离与 `.tau/sessions/<id>.jsonl` 持久化）
-- [ ] 升级 `src/surfaces/server.ts` 暴露多会话 + 分支 + 审批 API 及新版 Web 调试台
-- [ ] 编写测试 `tests/sandbox-server.test.ts`（覆盖 Executor 命令构建与隔离、多会话隔离、SSE 审批挂起 → `/approve` 恢复执行的完整闭环）
+- [x] 在 `src/tools/executor.ts` 扩展 `DockerExecutor`、`buildDockerRunArgs`、`probeDockerAvailable` 与 `TAU_SANDBOX=docker` 模式（`--cap-drop=ALL`、`--security-opt=no-new-privileges`、`--network=none`、内存/CPU/PID 限额与超时/Abort 自动 `docker rm -f`）
+- [x] 在 `src/core/types.ts` 扩展 `approval_required` / `approval_resolved` 事件，实现 `src/surfaces/approval-coordinator.ts`（Deferred Promise 挂起、60s 超时自动拒绝与 `AbortSignal` 防泄漏清理）
+- [x] 实现 `src/surfaces/session-manager.ts`（多会话严格隔离、ID 合法性校验与 `.tau/sessions/<id>.jsonl` 懒加载持久化）
+- [x] 升级 `src/surfaces/server.ts`（导出 `createTauRequestHandler` + `createTauServer`，暴露多会话 + 分支树 + Checkout/Compact + SSE 异步审批 API 及新版交互式 Web 控制台，同时向下兼容单 Agent 模式）
+- [x] 编写测试 `tests/sandbox-server.test.ts`（覆盖 Docker 参数构建与 Abort 清理、审批防泄漏、多会话隔离、分支回退/压缩与完整 SSE 审批挂起 → `/approve` 恢复闭环；全库 67/67 全绿）

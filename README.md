@@ -57,9 +57,9 @@ tau/
     ├── session/                   # 树状 Append-only 会话持久化、上下文压缩与项目记忆（AGENTS.md / memory.md）
     ├── skills/                    # Skills 渐进式披露（.tau/skills/*/SKILL.md 发现与索引）
     ├── mcp/                       # 极简 stdio JSON-RPC 2.0 MCP 客户端与工具桥接（.tau/mcp.json / ACP）
-    ├── tools/                     # 读写编辑/bash、glob/grep 检索、输出外部化、Seatbelt 沙箱、联网搜索、load_skill 与 delegate_explore 子 Agent
+    ├── tools/                     # 读写编辑/bash、glob/grep 检索、输出外部化、Seatbelt/Docker 沙箱、联网搜索、load_skill 与 delegate_explore 子 Agent
     ├── extensions/                # 类型安全插件钩子体系与 .tau/extensions/ 动态热加载
-    └── surfaces/                  # 交互入口（CLI / ACP stdio / Headless HTTP+SSE Server）
+    └── surfaces/                  # 交互入口（CLI / ACP stdio / 多会话 Headless Control Plane 与异步审批控制台）
 ```
 
 ## Quick Start

@@ -1,4 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { existsSync, realpathSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { resolve } from "node:path";
@@ -33,11 +34,27 @@ export interface SeatbeltExecutorOptions {
   readonly allowNetwork?: boolean;
 }
 
-export type SandboxMode = "auto" | "seatbelt" | "none";
+export interface DockerExecutorOptions {
+  /** Docker image to run commands in (default: process.env.TAU_DOCKER_IMAGE || "node:24-slim") */
+  readonly image?: string;
+  /** Container memory limit (default: "512m") */
+  readonly memory?: string;
+  /** Container CPU limit (default: "1") */
+  readonly cpus?: string;
+  /** Maximum PIDs inside container to mitigate fork bombs (default: 128) */
+  readonly pidsLimit?: number;
+  /** Allow outbound network inside container (default: false -> --network=none) */
+  readonly allowNetwork?: boolean;
+  /** Path to docker CLI executable (default: "docker") */
+  readonly dockerBinary?: string;
+}
+
+export type SandboxMode = "auto" | "seatbelt" | "docker" | "none";
 
 export interface ExecutorFactoryOptions {
   readonly mode?: SandboxMode;
   readonly allowNetwork?: boolean;
+  readonly docker?: DockerExecutorOptions;
   readonly onFallbackWarning?: (message: string) => void;
 }
 
@@ -145,7 +162,8 @@ function runSpawnedCommand(
   binary: string,
   args: readonly string[],
   req: ExecRequest,
-  extraEnv?: Record<string, string>
+  extraEnv?: Record<string, string>,
+  onTerminate?: () => void
 ): Promise<ExecResponse> {
   if (req.signal.aborted) {
     return Promise.resolve({
@@ -200,11 +218,13 @@ function runSpawnedCommand(
     const timer = setTimeout(() => {
       timedOut = true;
       killProcessGroup(child.pid);
+      onTerminate?.();
     }, req.timeoutMs);
 
     const onAbort = (): void => {
       aborted = true;
       killProcessGroup(child.pid);
+      onTerminate?.();
     };
     req.signal.addEventListener("abort", onAbort, { once: true });
 
@@ -283,9 +303,125 @@ export class SeatbeltExecutor implements CommandExecutor {
   }
 }
 
+/**
+ * Builds deterministic `docker run` arguments for confined workspace execution.
+ * Mounts only `cwd` at `/workspace`, drops all Linux capabilities, enforces memory/CPU/PID
+ * limits, and disables networking unless `allowNetwork: true`.
+ */
+export function buildDockerRunArgs(
+  params: {
+    readonly command: string;
+    readonly cwd: string;
+    readonly containerName: string;
+  },
+  options: DockerExecutorOptions = {}
+): string[] {
+  const image = options.image?.trim() || process.env["TAU_DOCKER_IMAGE"]?.trim() || "node:24-slim";
+  const memory = options.memory?.trim() || "512m";
+  const cpus = options.cpus?.trim() || "1";
+  const pidsLimit = options.pidsLimit ?? 128;
+  const allowNetwork = options.allowNetwork ?? false;
+  const hostWorkspace = canonicalizePath(params.cwd);
+
+  const args: string[] = [
+    "run",
+    "--rm",
+    "--init",
+    "--name",
+    params.containerName,
+    "--memory",
+    memory,
+    "--cpus",
+    cpus,
+    "--pids-limit",
+    String(pidsLimit),
+    "--cap-drop=ALL",
+    "--security-opt=no-new-privileges",
+  ];
+
+  if (!allowNetwork) {
+    args.push("--network=none");
+  }
+
+  args.push(
+    "-v",
+    `${hostWorkspace}:/workspace`,
+    "-w",
+    "/workspace",
+    image,
+    "bash",
+    "-c",
+    params.command
+  );
+
+  return args;
+}
+
+/**
+ * Lightweight cross-platform Docker sandbox executor.
+ * Runs each shell command inside an ephemeral container with workspace-only volume mount,
+ * no outbound network by default, and automatic `docker rm -f` cleanup on timeout or abort.
+ */
+export class DockerExecutor implements CommandExecutor {
+  readonly name = "docker";
+  private readonly options: DockerExecutorOptions;
+  private readonly dockerBinary: string;
+
+  constructor(options: DockerExecutorOptions = {}) {
+    this.options = options;
+    this.dockerBinary = options.dockerBinary?.trim() || "docker";
+  }
+
+  exec(req: ExecRequest): Promise<ExecResponse> {
+    const containerName = `tau-exec-${randomBytes(4).toString("hex")}`;
+    const args = buildDockerRunArgs(
+      { command: req.command, cwd: req.cwd, containerName },
+      this.options
+    );
+    const forceRemoveContainer = (): void => {
+      try {
+        const killer = spawn(this.dockerBinary, ["rm", "-f", containerName], {
+          stdio: "ignore",
+          detached: true,
+        });
+        killer.unref();
+      } catch {
+        // Ignore cleanup errors if docker binary is unavailable
+      }
+    };
+
+    return runSpawnedCommand(this.dockerBinary, args, req, undefined, forceRemoveContainer);
+  }
+}
+
 export interface SeatbeltProbeResult {
   readonly available: boolean;
   readonly reason?: string;
+}
+
+/**
+ * Probes whether a local Docker daemon is reachable for `DockerExecutor`.
+ */
+export function probeDockerAvailable(dockerBinary = "docker"): SeatbeltProbeResult {
+  try {
+    const probe = spawnSync(dockerBinary, ["info", "--format", "{{.ServerVersion}}"], {
+      encoding: "utf8",
+      timeout: 2000,
+    });
+    if (probe.status === 0) {
+      return { available: true };
+    }
+    const stderr = (probe.stderr ?? "").trim();
+    return {
+      available: false,
+      reason: stderr || `docker info exited with status ${String(probe.status)}`,
+    };
+  } catch (err) {
+    return {
+      available: false,
+      reason: err instanceof Error ? err.message : String(err),
+    };
+  }
 }
 
 /**
@@ -325,15 +461,21 @@ export function probeSeatbeltAvailable(): SeatbeltProbeResult {
 
 function parseSandboxMode(raw: string | undefined): SandboxMode {
   const normalized = (raw ?? "auto").trim().toLowerCase();
-  if (normalized === "seatbelt" || normalized === "none" || normalized === "auto") {
+  if (
+    normalized === "seatbelt" ||
+    normalized === "docker" ||
+    normalized === "none" ||
+    normalized === "auto"
+  ) {
     return normalized;
   }
   return "auto";
 }
 
 /**
- * Creates the appropriate CommandExecutor based on `TAU_SANDBOX` (`auto` | `seatbelt` | `none`).
+ * Creates the appropriate CommandExecutor based on `TAU_SANDBOX` (`auto` | `seatbelt` | `docker` | `none`).
  * - `seatbelt`: strictly requires macOS Seatbelt (never downgrades silently).
+ * - `docker`: strictly uses DockerExecutor (never downgrades silently).
  * - `none`: explicitly opts out to LocalExecutor.
  * - `auto` (default): enables SeatbeltExecutor on macOS when available; if unavailable
  *   (e.g. non-macOS or nested sandbox), emits an explicit warning and falls back to LocalExecutor.
@@ -347,6 +489,13 @@ export function createDefaultCommandExecutor(
 
   if (mode === "none") {
     return new LocalExecutor();
+  }
+
+  if (mode === "docker") {
+    return new DockerExecutor({
+      allowNetwork,
+      ...options.docker,
+    });
   }
 
   if (mode === "seatbelt") {

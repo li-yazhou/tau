@@ -31,6 +31,7 @@ export type { AgentLoopConfig } from "./core/agent-loop.js";
 export type { AgentEvent, AgentRuntime } from "./core/types.js";
 export {
   bashTool,
+  buildDockerRunArgs,
   buildSeatbeltProfile,
   builtinTools,
   compileGlobRegExp,
@@ -43,6 +44,7 @@ export {
   createWebTools,
   DEFAULT_MAX_INLINE_BYTES,
   DeepSeekSearchProvider,
+  DockerExecutor,
   editTool,
   externalizeLargeOutput,
   getProtectedPathReason,
@@ -50,6 +52,7 @@ export {
   grepTool,
   LocalExecutor,
   OllamaSearchProvider,
+  probeDockerAvailable,
   probeSeatbeltAvailable,
   readonlyRetrievalTools,
   readTool,
@@ -62,6 +65,7 @@ export type {
   BashToolOptions,
   CommandExecutor,
   CreateWebSearchProviderOptions,
+  DockerExecutorOptions,
   ExecRequest,
   ExecResponse,
   ExecutorFactoryOptions,
@@ -188,5 +192,18 @@ export type {
 } from "./mcp/index.js";
 export { AcpStdioServer, createAcpServer } from "./surfaces/acp.js";
 export type { AcpServerOptions, AcpSessionFactoryParams } from "./surfaces/acp.js";
-export { createTauServer } from "./surfaces/server.js";
+export { ApprovalCoordinator } from "./surfaces/approval-coordinator.js";
+export type {
+  ApprovalCoordinatorOptions,
+  ApprovalStreamEvent,
+  PendingApprovalSnapshot,
+} from "./surfaces/approval-coordinator.js";
+export { isValidSessionId, SessionManager } from "./surfaces/session-manager.js";
+export type {
+  ManagedSession,
+  SessionFactoryParams,
+  SessionManagerOptions,
+  SessionSummary,
+} from "./surfaces/session-manager.js";
+export { createTauRequestHandler, createTauServer } from "./surfaces/server.js";
 export type { TauServerOptions } from "./surfaces/server.js";

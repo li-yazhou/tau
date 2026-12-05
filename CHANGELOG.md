@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **多会话控制面、异步审批与 Docker 沙箱扩展**（[docs/features/261204-control-plane-sandbox.md](docs/features/261204-control-plane-sandbox.md)）：
+  - 在 `src/tools/executor.ts` 扩展轻量跨平台 `DockerExecutor`、`buildDockerRunArgs` 与 `probeDockerAvailable`：支持 `TAU_SANDBOX=docker`（`--rm --init --cap-drop=ALL --security-opt=no-new-privileges --network=none`、内存/CPU/PID 限额与工作区挂载），超时或 Abort 时自动执行 `docker rm -f` 清理残留容器。
+  - 在 `src/core/types.ts` 扩展 `approval_required` / `approval_resolved` 事件，并新增 `ApprovalCoordinator`（`src/surfaces/approval-coordinator.ts`）管理异步审批挂起队列，支持 60s 超时自动拒绝、`AbortSignal` 防泄漏清理以及单次/会话级授权。
+  - 新增 `SessionManager`（`src/surfaces/session-manager.ts`），按 `sessionId` 隔离管理 `TauAgent`、`.tau/sessions/<id>.jsonl` 持久化存储与 `ApprovalCoordinator`（严格校验 `sessionId` 防路径穿越，支持历史会话按需懒加载）。
+  - 升级 `src/surfaces/server.ts`（导出 `createTauRequestHandler` 与 `createTauServer`，向下兼容单 Agent 模式），暴露 `GET/POST /sessions`、`/sessions/:id/{messages,tree,checkout,compact,run,approve,steer,abort}` REST + SSE 端点，并升级内置 Web 控制台（会话切换器、分支树侧栏、实时审批确认栏与 Steering 输入框）；新增单测 `tests/sandbox-server.test.ts`。
 - **只读检索、输出外部化、韧性护栏与子 Agent 并发**（[docs/features/261204-retrieval-resilience-subagent.md](docs/features/261204-retrieval-resilience-subagent.md)）：
   - 新增纯只读代码检索工具 `glob`（`src/tools/glob.ts`）与 `grep`（`src/tools/grep.ts`，优先 `rg`、无 `rg` 自动回退纯 Node 引擎），均标记 `readOnly: true`（L0 自动放行）并自动过滤 `.git`、`node_modules`、二进制文件与敏感凭据路径（同步纳入 `DefaultSecurityPolicy` 路径守卫）。
   - 新增超长输出外部化存储（`src/tools/output-store.ts`）：`bash` / `glob` / `grep` 输出超过 32KB 时完整落盘至 `.tau/outputs/<ts>-<tool>-<id>.txt`，向模型返回头尾预览与相对路径供按需 `read`；`executor.ts` 捕获上限提升至 4MB 保留完整上下文。

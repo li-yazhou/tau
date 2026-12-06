@@ -16,6 +16,33 @@ const DEFAULT_IGNORED_DIRS = new Set([
   ".cache",
 ]);
 
+const TAU_RUNTIME_IGNORED_DIRS = new Set([
+  ".tau/backups",
+  ".tau/outputs",
+  ".tau/sessions",
+  ".tau/acp-sessions",
+]);
+
+/**
+ * Returns true when a workspace-relative POSIX path points to Tau's own runtime
+ * artifacts (backups, externalized tool outputs, session/trace JSONL logs) that
+ * should be excluded from default workspace-wide retrieval to avoid self-pollution.
+ * User-authored `.tau/skills/`, `.tau/extensions/`, `.tau/memory.md`, `.tau/mcp.json`
+ * remain searchable.
+ */
+export function isTauRuntimeArtifact(relPosix: string): boolean {
+  const normalized = relPosix.replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/+$/, "");
+  for (const dir of TAU_RUNTIME_IGNORED_DIRS) {
+    if (normalized === dir || normalized.startsWith(`${dir}/`)) {
+      return true;
+    }
+  }
+  if (normalized.startsWith(".tau/") && normalized.endsWith(".jsonl")) {
+    return true;
+  }
+  return false;
+}
+
 function compareAscii(a: string, b: string): number {
   if (a < b) return -1;
   if (a > b) return 1;
@@ -86,11 +113,15 @@ export function compileGlobRegExp(pattern: string): { regex: RegExp; matchBasena
   return { regex: new RegExp(re), matchBasename };
 }
 
-function shouldIgnoreDir(relPosix: string, dirName: string): boolean {
+function shouldIgnoreDir(
+  relPosix: string,
+  dirName: string,
+  includeTauRuntime: boolean
+): boolean {
   if (DEFAULT_IGNORED_DIRS.has(dirName)) {
     return true;
   }
-  if (relPosix === ".tau/backups" || relPosix.startsWith(".tau/backups/")) {
+  if (!includeTauRuntime && isTauRuntimeArtifact(relPosix)) {
     return true;
   }
   return false;
@@ -124,6 +155,8 @@ export const globTool = defineTool({
     const searchRoot = args.path
       ? resolveSafePath(ctx.cwd, args.path, { mode: "read" })
       : rootDir;
+    const searchRootRel = relative(rootDir, searchRoot).replace(/\\/g, "/");
+    const includeTauRuntime = searchRootRel !== "" && isTauRuntimeArtifact(searchRootRel);
     const limit = args.limit ?? DEFAULT_LIMIT;
     const { regex, matchBasename } = compileGlobRegExp(args.pattern);
 
@@ -157,7 +190,7 @@ export const globTool = defineTool({
         const relFromSearch = relative(searchRoot, absChild).replace(/\\/g, "/");
 
         if (entry.isDirectory()) {
-          if (shouldIgnoreDir(relFromWorkspace, entry.name)) {
+          if (shouldIgnoreDir(relFromWorkspace, entry.name, includeTauRuntime)) {
             continue;
           }
           await walk(absChild);
@@ -168,7 +201,10 @@ export const globTool = defineTool({
           continue;
         }
 
-        if (getProtectedPathReason(relFromWorkspace, "read")) {
+        if (
+          getProtectedPathReason(relFromWorkspace, "read") ||
+          (!includeTauRuntime && isTauRuntimeArtifact(relFromWorkspace))
+        ) {
           continue;
         }
 

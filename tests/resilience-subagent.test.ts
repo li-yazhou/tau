@@ -112,6 +112,79 @@ describe("Read-only retrieval (glob, grep) and output externalization", () => {
     }
   });
 
+  it("glob and grep skip .tau runtime artifacts by default but allow explicit path targeting", async () => {
+    const cwd = makeTempDir("tau-runtime-filter-");
+    mkdirSync(join(cwd, "src"), { recursive: true });
+    mkdirSync(join(cwd, ".tau", "outputs"), { recursive: true });
+    mkdirSync(join(cwd, ".tau", "sessions"), { recursive: true });
+    mkdirSync(join(cwd, ".tau", "acp-sessions"), { recursive: true });
+    mkdirSync(join(cwd, ".tau", "skills", "demo"), { recursive: true });
+
+    writeFileSync(join(cwd, "src", "main.ts"), "const marker = 'UNIQUE_TOKEN_42';\n", "utf8");
+    writeFileSync(join(cwd, ".tau", "memory.md"), "- remembers UNIQUE_TOKEN_42\n", "utf8");
+    writeFileSync(join(cwd, ".tau", "skills", "demo", "SKILL.md"), "UNIQUE_TOKEN_42 skill\n", "utf8");
+    writeFileSync(join(cwd, ".tau", "session.jsonl"), "{\"msg\":\"UNIQUE_TOKEN_42\"}\n", "utf8");
+    writeFileSync(join(cwd, ".tau", "traces.jsonl"), "{\"trace\":\"UNIQUE_TOKEN_42\"}\n", "utf8");
+    writeFileSync(join(cwd, ".tau", "outputs", "2026-bash-abc.txt"), "UNIQUE_TOKEN_42 output\n", "utf8");
+    writeFileSync(join(cwd, ".tau", "sessions", "s1.jsonl"), "UNIQUE_TOKEN_42 session\n", "utf8");
+    writeFileSync(join(cwd, ".tau", "acp-sessions", "a1.jsonl"), "UNIQUE_TOKEN_42 acp\n", "utf8");
+
+    const signal = new AbortController().signal;
+    const nodeGrep = createGrepTool({ forceNodeFallback: true });
+
+    const globAll = await executeToolSafely(globTool, { pattern: "**/*" }, { cwd, signal });
+    expect(globAll.content).toContain("src/main.ts");
+    expect(globAll.content).toContain(".tau/memory.md");
+    expect(globAll.content).toContain(".tau/skills/demo/SKILL.md");
+    expect(globAll.content).not.toContain(".tau/outputs/");
+    expect(globAll.content).not.toContain(".tau/session.jsonl");
+    expect(globAll.content).not.toContain(".tau/traces.jsonl");
+    expect(globAll.content).not.toContain(".tau/sessions/");
+    expect(globAll.content).not.toContain(".tau/acp-sessions/");
+
+    const globExplicit = await executeToolSafely(
+      globTool,
+      { pattern: "*.txt", path: ".tau/outputs" },
+      { cwd, signal }
+    );
+    expect(globExplicit.content).toContain(".tau/outputs/2026-bash-abc.txt");
+
+    for (const tool of [grepTool, nodeGrep]) {
+      const repoRes = await executeToolSafely(tool, { pattern: "UNIQUE_TOKEN_42" }, { cwd, signal });
+      expect(repoRes.content).toContain("src/main.ts:1:");
+      expect(repoRes.content).toContain(".tau/memory.md:1:");
+      expect(repoRes.content).toContain(".tau/skills/demo/SKILL.md:1:");
+      expect(repoRes.content).not.toContain(".tau/outputs/");
+      expect(repoRes.content).not.toContain(".tau/session.jsonl");
+      expect(repoRes.content).not.toContain(".tau/traces.jsonl");
+      expect(repoRes.content).not.toContain(".tau/sessions/");
+      expect(repoRes.content).not.toContain(".tau/acp-sessions/");
+
+      const explicitRes = await executeToolSafely(
+        tool,
+        { pattern: "UNIQUE_TOKEN_42", path: ".tau/outputs/2026-bash-abc.txt" },
+        { cwd, signal }
+      );
+      expect(explicitRes.content).toContain(".tau/outputs/2026-bash-abc.txt:1:");
+    }
+  });
+
+  it("read truncates oversized single lines (e.g. minified files) to protect context budget", async () => {
+    const cwd = makeTempDir("tau-read-longline-");
+    const longLine = "a".repeat(64 * 1024);
+    writeFileSync(join(cwd, "bundle.min.js"), `${longLine}\nsecond line\n`, "utf8");
+
+    const res = await executeToolSafely(
+      readTool,
+      { path: "bundle.min.js", offset: 1, limit: 5 },
+      { cwd, signal: new AbortController().signal }
+    );
+    expect(res.isError).toBeFalsy();
+    expect(Buffer.byteLength(res.content, "utf8")).toBeLessThan(32 * 1024);
+    expect(res.content).toContain("[line truncated: 65536 chars total]");
+    expect(res.content).toContain("2 | second line");
+  });
+
   it("externalizes oversized tool output to .tau/outputs/ and keeps full content readable", async () => {
     const cwd = makeTempDir("tau-out-");
     const small = await externalizeLargeOutput({

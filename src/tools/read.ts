@@ -6,6 +6,7 @@ import { resolveSafePath } from "./path-guard.js";
 const DEFAULT_LIMIT = 200;
 const MAX_LIMIT = 1000;
 const MAX_OUTPUT_BYTES = 32 * 1024;
+const MAX_LINE_CHARS = 8 * 1024;
 
 export const readTool = defineTool({
   name: "read",
@@ -52,7 +53,11 @@ export const readTool = defineTool({
     let actualEndLine = startLine - 1;
 
     for (let lineNum = startLine; lineNum <= endLine; lineNum++) {
-      const lineText = lines[lineNum - 1] ?? "";
+      const rawLine = lines[lineNum - 1] ?? "";
+      const lineText =
+        rawLine.length > MAX_LINE_CHARS
+          ? `${rawLine.slice(0, MAX_LINE_CHARS)} ... [line truncated: ${rawLine.length} chars total]`
+          : rawLine;
       const row = `${String(lineNum).padStart(width, " ")} | ${lineText}`;
       const rowBytes = Buffer.byteLength(row, "utf8") + 1;
 

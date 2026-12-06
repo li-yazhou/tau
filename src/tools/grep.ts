@@ -3,7 +3,7 @@ import { open, readdir, readFile, stat } from "node:fs/promises";
 import { basename, join, relative, resolve } from "node:path";
 import { z } from "zod";
 import { defineTool, type AgentTool } from "../core/tool.js";
-import { compileGlobRegExp } from "./glob.js";
+import { compileGlobRegExp, isTauRuntimeArtifact } from "./glob.js";
 import { externalizeLargeOutput } from "./output-store.js";
 import { getProtectedPathReason, resolveSafePath } from "./path-guard.js";
 
@@ -75,6 +75,7 @@ interface GrepMatch {
 async function runRipgrep(params: {
   rootDir: string;
   searchTarget: string;
+  includeTauRuntime: boolean;
   pattern: string;
   glob?: string;
   caseSensitive: boolean;
@@ -90,12 +91,22 @@ async function runRipgrep(params: {
     "--glob=!.git",
     "--glob=!node_modules",
     "--glob=!dist",
-    "--glob=!.tau/backups",
     "--glob=!.env",
     "--glob=!.env.*",
     "--glob=!*.pem",
     "--glob=!*.key",
   ];
+
+  if (!params.includeTauRuntime) {
+    rgArgs.push(
+      "--glob=!.tau/backups",
+      "--glob=!.tau/outputs",
+      "--glob=!.tau/sessions",
+      "--glob=!.tau/acp-sessions",
+      "--glob=!.tau/*.jsonl",
+      "--glob=!.tau/**/*.jsonl"
+    );
+  }
 
   if (!params.caseSensitive) {
     rgArgs.push("-i");
@@ -155,7 +166,10 @@ async function runRipgrep(params: {
       if (!Number.isInteger(lineNum) || lineNum < 1) return;
 
       const relFile = relative(params.rootDir, resolve(params.rootDir, rawFile)).replace(/\\/g, "/");
-      if (getProtectedPathReason(relFile, "read")) {
+      if (
+        getProtectedPathReason(relFile, "read") ||
+        (!params.includeTauRuntime && isTauRuntimeArtifact(relFile))
+      ) {
         return;
       }
 
@@ -207,6 +221,7 @@ async function runRipgrep(params: {
 async function runNodeGrep(params: {
   rootDir: string;
   searchTarget: string;
+  includeTauRuntime: boolean;
   pattern: string;
   glob?: string;
   caseSensitive: boolean;
@@ -230,7 +245,12 @@ async function runNodeGrep(params: {
   const inspectFile = async (absFile: string): Promise<void> => {
     if (truncated || params.signal.aborted) return;
     const relFile = relative(params.rootDir, absFile).replace(/\\/g, "/");
-    if (getProtectedPathReason(relFile, "read")) return;
+    if (
+      getProtectedPathReason(relFile, "read") ||
+      (!params.includeTauRuntime && isTauRuntimeArtifact(relFile))
+    ) {
+      return;
+    }
 
     if (globFilter) {
       const candidate = globFilter.matchBasename ? basename(absFile) : relFile;
@@ -291,7 +311,10 @@ async function runNodeGrep(params: {
       const relChild = relative(params.rootDir, absChild).replace(/\\/g, "/");
 
       if (entry.isDirectory()) {
-        if (IGNORED_DIRS.has(entry.name) || relChild === ".tau/backups") {
+        if (
+          IGNORED_DIRS.has(entry.name) ||
+          (!params.includeTauRuntime && isTauRuntimeArtifact(relChild))
+        ) {
           continue;
         }
         await walk(absChild);
@@ -354,6 +377,9 @@ export function createGrepTool(options: GrepToolOptions = {}): AgentTool<typeof 
       const searchTarget = args.path
         ? resolveSafePath(ctx.cwd, args.path, { mode: "read" })
         : rootDir;
+      const searchTargetRel = relative(rootDir, searchTarget).replace(/\\/g, "/");
+      const includeTauRuntime =
+        searchTargetRel !== "" && isTauRuntimeArtifact(searchTargetRel);
       const caseSensitive = args.caseSensitive ?? true;
       const fixedStrings = args.fixedStrings ?? false;
       const maxMatches = args.maxMatches ?? DEFAULT_MAX_MATCHES;
@@ -381,6 +407,7 @@ export function createGrepTool(options: GrepToolOptions = {}): AgentTool<typeof 
           result = await runRipgrep({
             rootDir,
             searchTarget,
+            includeTauRuntime,
             pattern: args.pattern,
             ...(args.glob ? { glob: args.glob } : {}),
             caseSensitive,
@@ -392,6 +419,7 @@ export function createGrepTool(options: GrepToolOptions = {}): AgentTool<typeof 
           result = await runNodeGrep({
             rootDir,
             searchTarget,
+            includeTauRuntime,
             pattern: args.pattern,
             ...(args.glob ? { glob: args.glob } : {}),
             caseSensitive,
@@ -409,6 +437,7 @@ export function createGrepTool(options: GrepToolOptions = {}): AgentTool<typeof 
           result = await runNodeGrep({
             rootDir,
             searchTarget,
+            includeTauRuntime,
             pattern: args.pattern,
             ...(args.glob ? { glob: args.glob } : {}),
             caseSensitive,

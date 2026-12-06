@@ -17,6 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `web_search` 增加单条摘录长度上限（默认 `1,500` 字符，`needContent: true` 为 `4,000` 字符），避免 Ollama 返回整页正文时前 2 条撑爆 32KB 并切丢后续搜索结果；DeepSeek 在 `needContent: true` 时优先取 `content` 字段。
   - `deriveBashGrantKey` 禁止高自由度网络/Shell/解释器命令（`curl`、`wget`、`ssh`、`bash`、`python3` 及 `node`/`tsx` 的 `-e`/`--eval` 等）生成 `[s]` 会话级免密授权，强制单次 `[y/N]` 审批；`[APPROVAL DENIED]` 补充明确制止擅自换命令绕路的引导语。
 - **CLI EOF 优雅退出与 MCP 子进程清理**（`src/surfaces/cli.ts`）：修复在已挂载 MCP 子进程时，stdin 触发 EOF（`Ctrl+D` 或管道输入）导致 `rl.question()` 永久挂起、无法进入 `finally` 执行 `mcpManager.closeAll()` 的问题。
+- **只读检索防自我污染与超长单行保护**（`src/tools/glob.ts`、`src/tools/grep.ts`、`src/tools/read.ts`）：
+  - `glob` 与 `grep`（`rg` 与纯 Node 双引擎）默认全仓库检索时自动跳过 `.tau/` 运行时产物（`backups`/`outputs`/`sessions`/`acp-sessions` 及 `.tau/*.jsonl`），保留 `.tau/skills/`、`.tau/extensions/`、`.tau/memory.md`、`.tau/mcp.json` 可见，且显式指定 `path` 时仍允许按需检索外部化输出文件。
+  - `read` 工具新增单行字符上限（`8,192` 字符），防止 minified JS / 单行大 JSON 绕过 32KB 字节上限撑爆上下文。
 
 ## [0.2.0] - 2026-12-05
 

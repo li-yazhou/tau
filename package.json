@@ -1,6 +1,6 @@
 {
   "name": "tau",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Tau (τ = 2π) — a minimal, hackable personal Agent Harness for learning, experimenting, and shipping.",
   "license": "MIT",
   "repository": {

@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-06
+
 ### Added
 - **Tau 品牌视觉套件（R2 主标 + N1 鹦鹉螺吉祥物）**：
   - 新增纯黑白极简矢量 SVG 资产（`assets/tau-mark.svg`、`assets/tau-nautilus.svg`、`assets/tau-favicon.svg`、`assets/tau-hero-dark.svg`、`assets/tau-hero-light.svg` 与 4 档灰底徽章 `assets/tau-badge-g1..g4.svg`）。

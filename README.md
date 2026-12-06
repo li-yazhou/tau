@@ -7,6 +7,7 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/li-yazhou/tau/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/li-yazhou/tau/actions/workflows/ci.yml/badge.svg" /></a>
   <img alt="Runtime Dependencies: 1 (zod)" src="https://img.shields.io/badge/runtime_deps-1_(zod)-18181b?style=flat-square" />
   <img alt="Node.js 22+" src="https://img.shields.io/badge/node-%3E%3D22_(24%2B_recommended)-18181b?style=flat-square" />
   <img alt="TypeScript Strict" src="https://img.shields.io/badge/TypeScript-strict_%2B_ESM-18181b?style=flat-square" />
@@ -25,7 +26,7 @@ A minimal, strictly-typed, hackable **Agent Harness** built with **1 production 
 > No heavyweight agent frameworks, no black-box orchestration SDKs. Every layer — from OpenAI-compatible SSE parsing and Fail-Closed safety guardrails to stdio MCP, tree-structured sessions, and trajectory evals — is small enough to read end-to-end and hack directly.
 
 ```text
-   TAU  v0.2.0 · τ = 2π · the full loop · sandbox: seatbelt
+   TAU  v0.2.1 · τ = 2π · the full loop · sandbox: seatbelt
 
   model   deepseek-v4.1-flash:1017 (https://ollama.com/v1)
   tools   read, glob, grep, write, edit, bash, delegate_explore, web_search, web_fetch

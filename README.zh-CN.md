@@ -7,6 +7,7 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/li-yazhou/tau/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/li-yazhou/tau/actions/workflows/ci.yml/badge.svg" /></a>
   <img alt="运行时依赖：仅 1 个 (zod)" src="https://img.shields.io/badge/runtime_deps-1_(zod)-18181b?style=flat-square" />
   <img alt="Node.js 22+" src="https://img.shields.io/badge/node-%3E%3D22_(24%2B_recommended)-18181b?style=flat-square" />
   <img alt="TypeScript Strict" src="https://img.shields.io/badge/TypeScript-strict_%2B_ESM-18181b?style=flat-square" />
@@ -25,7 +26,7 @@
 > 不依赖重型 Agent 框架，不做黑盒抽象。从 OpenAI-compatible SSE 流式解析、Fail-Closed 安全护栏，到零依赖 stdio MCP、树状会话持久化与 Trajectory Evals，每一层都精炼到可以通读并随手改造。
 
 ```text
-   TAU  v0.2.0 · τ = 2π · the full loop · sandbox: seatbelt
+   TAU  v0.2.1 · τ = 2π · the full loop · sandbox: seatbelt
 
   model   deepseek-v4.1-flash:1017 (https://ollama.com/v1)
   tools   read, glob, grep, write, edit, bash, delegate_explore, web_search, web_fetch

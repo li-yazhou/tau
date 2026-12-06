@@ -253,4 +253,40 @@ describe("Trajectory Evals runner & coding-basic benchmark cases", () => {
     expect(report.results[0]?.passed).toBe(false);
     expect(report.results[0]?.assertions[0]?.passed).toBe(false);
   });
+
+  it("emits a steered event even when steering arrives during the last tool call of a turn", async () => {
+    const singleWriteSteeringCase = {
+      ...codingBasicCases[2]!,
+      id: "post-tool-steering-event",
+      mockTurns: [
+        {
+          role: "assistant" as const,
+          model: "replay-mock",
+          timestamp: 0,
+          content: [
+            {
+              type: "tool_use" as const,
+              id: "eval_w_only",
+              name: "write",
+              input: { path: "first.txt", content: "hello first\n" },
+            },
+          ],
+        },
+        {
+          role: "assistant" as const,
+          model: "replay-mock",
+          timestamp: 0,
+          content: [
+            {
+              type: "text" as const,
+              text: "Stopped after first.txt per steering.",
+            },
+          ],
+        },
+      ],
+    };
+    const report = await runEvalSuite([singleWriteSteeringCase], { mode: "mock" });
+    expect(report.passedCases).toBe(1);
+    expect(report.failedCases).toBe(0);
+  });
 });

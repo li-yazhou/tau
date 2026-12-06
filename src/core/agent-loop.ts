@@ -577,6 +577,7 @@ export class TauAgent implements AgentRuntime {
           const postLoopSteer = this.controlQueue.drainSteer();
           if (postLoopSteer !== undefined) {
             steeredMessage = postLoopSteer;
+            yield { type: "steered", skippedToolIds: [], message: steeredMessage };
           }
         }
 

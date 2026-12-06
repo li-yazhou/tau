@@ -54,6 +54,7 @@ export interface EvalCaseResult {
   readonly stats: SessionStats;
   readonly stopReason: string;
   readonly assertions: readonly TrajectoryAssertionResult[];
+  readonly toolCalls?: readonly RecordedToolCall[];
   readonly error?: string;
 }
 

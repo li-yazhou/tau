@@ -144,6 +144,7 @@ export async function runEvalCase(
       stats,
       stopReason,
       assertions,
+      toolCalls,
     };
   } catch (err) {
     return {
@@ -187,7 +188,10 @@ export async function runEvalSuite(
   };
 }
 
-export function formatEvalReport(report: EvalReport): string {
+export function formatEvalReport(
+  report: EvalReport,
+  options: { readonly verbose?: boolean } = {}
+): string {
   const lines: string[] = [
     `Tau Trajectory Evals [${report.mode}] (model: ${report.model})`,
     `Passed: ${report.passedCases}/${report.totalCases} in ${report.durationMs}ms`,
@@ -201,6 +205,14 @@ export function formatEvalReport(report: EvalReport): string {
     );
     if (res.error) {
       lines.push(`  ERROR: ${res.error}`);
+    }
+    if (options.verbose && res.toolCalls && res.toolCalls.length > 0) {
+      for (const tc of res.toolCalls) {
+        const flag = tc.isError ? "ERR" : "OK";
+        lines.push(
+          `  · [${flag} ${tc.durationMs}ms] ${tc.name}(${JSON.stringify(tc.input).slice(0, 100)})`
+        );
+      }
     }
     for (const a of res.assertions) {
       lines.push(`  ${a.passed ? "✓" : "✗"} ${a.name} — ${a.message}`);
@@ -246,6 +258,7 @@ const isDirectExecution =
 if (isDirectExecution) {
   const args = process.argv.slice(2);
   const mode: "mock" | "live" = args.includes("--live") ? "live" : "mock";
+  const verbose = args.includes("--verbose") || args.includes("-v");
   const filterIdx = args.indexOf("--filter");
   const filter = filterIdx !== -1 ? args[filterIdx + 1] : undefined;
 
@@ -257,7 +270,7 @@ if (isDirectExecution) {
       ...(filter ? { filter } : {}),
     });
 
-    console.log(formatEvalReport(report));
+    console.log(formatEvalReport(report, { verbose }));
     if (report.failedCases > 0) {
       process.exit(1);
     }

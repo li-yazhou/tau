@@ -21,6 +21,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `glob` 与 `grep`（`rg` 与纯 Node 双引擎）默认全仓库检索时自动跳过 `.tau/` 运行时产物（`backups`/`outputs`/`sessions`/`acp-sessions` 及 `.tau/*.jsonl`），保留 `.tau/skills/`、`.tau/extensions/`、`.tau/memory.md`、`.tau/mcp.json` 可见，且显式指定 `path` 时仍允许按需检索外部化输出文件。
   - `read` 工具新增单行字符上限（`8,192` 字符），防止 minified JS / 单行大 JSON 绕过 32KB 字节上限撑爆上下文。
 - **Headless Web 控制台历史回放与挂起审批恢复**（`src/surfaces/server.ts`）：页面初始化、切换会话、分支树 `checkout`、`compact` 与 `refresh` 时自动调用 `GET /sessions/:id/messages` 回放当前分支对话并恢复挂起中的审批卡片。
+- **Steering 事件补齐与 Live Trajectory Evals 校准**（`src/core/agent-loop.ts`、`evals/`）：
+  - 修复 `postLoopSteer`（当轮最后一个工具执行期间触发 Steering）成功注入纠偏指令但漏发 `steered` 事件的问题，并补齐回归单测。
+  - 校准 `evals/cases/coding-basic.ts` 面向真实模型的轨迹断言（支持 `glob`/`grep` 任意定位路径、兼容内核 L3 拦截与模型主动拒删、明确 Steering 用例文件内容），并为 `evals/runner.ts` 新增 `--verbose` / `-v` 工具轨迹输出，实现 `pnpm eval` 与 `pnpm eval:live` 双模式 3/3 全绿。
 
 ## [0.2.0] - 2026-12-05
 

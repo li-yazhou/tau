@@ -269,6 +269,11 @@ async function main(): Promise<void> {
   await agent.loadSession();
 
   rl = readline.createInterface({ input, output });
+  const rlCloseController = new AbortController();
+  rl.once("close", () => {
+    rlCloseController.abort();
+  });
+  const pipedLineIterator = !input.isTTY ? rl[Symbol.asyncIterator]() : null;
 
   const onSigInt = (): void => {
     if (isRunningTurn) {
@@ -309,7 +314,20 @@ async function main(): Promise<void> {
     while (true) {
       let line: string;
       try {
-        line = await rl.question(`${CYAN}you> ${RESET}`);
+        if (pipedLineIterator) {
+          const next = await pipedLineIterator.next();
+          if (next.done) {
+            break;
+          }
+          line = next.value;
+        } else {
+          if (rlCloseController.signal.aborted) {
+            break;
+          }
+          line = await rl.question(`${CYAN}you> ${RESET}`, {
+            signal: rlCloseController.signal,
+          });
+        }
       } catch {
         break;
       }

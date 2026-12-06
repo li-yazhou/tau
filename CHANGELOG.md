@@ -11,6 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Tau 品牌视觉套件（R2 主标 + N1 鹦鹉螺吉祥物）**：
   - 新增纯黑白极简矢量 SVG 资产（`assets/tau-mark.svg`、`assets/tau-nautilus.svg`、`assets/tau-favicon.svg`、`assets/tau-hero-dark.svg`、`assets/tau-hero-light.svg` 与 4 档灰底徽章 `assets/tau-badge-g1..g4.svg`）。
   - 在 `README.md` 顶部接入支持暗/亮主题自动切换的 `<picture>` Hero 横标（含 W1 纯矢量转曲字标 `Tau` 与 `the full loop` 标语），同步更新 Paseo 插件 G3 灰底图标（`integrations/paseo-provider-tau/assets/tau.svg`）、Headless Web 控制台 Favicon 及顶部图标，并将 CLI 启动横幅（`src/surfaces/banner.ts`）升级为纯黑白零间隙单行反白 `TAU` 徽章 + 启动资源一览。
+- **开源发布基础与双语文档**：
+  - 新增 `LICENSE`（MIT）、`.github/workflows/ci.yml`（自动执行 `typecheck` / `test` / `eval`）、`CONTRIBUTING.md`（含架构约束与 Non-Goals 红线）与 `SECURITY.md`（安全边界与漏洞反馈说明）。
+  - 升级双语文档（英文主 `README.md` + 简体中文 `README.zh-CN.md`，附六层能力速览表、15 分钟源码导读与 OpenAI/Ollama 双配置上手示例），新增独立插件指南 `integrations/paseo-provider-tau/README.md`，并清除仓库中残留的本机绝对路径硬编码（`integrations/paseo-provider-tau/server/provider.ts` 改为自动推导仓库根目录）。
 
 ### Fixed
 - **联网搜索与审批策略实机加固**（[docs/notes/261205-v0.2.0-feature-verification.md](docs/notes/261205-v0.2.0-feature-verification.md)）：

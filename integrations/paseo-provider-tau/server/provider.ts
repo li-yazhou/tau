@@ -1,15 +1,21 @@
 import { existsSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { runAcpProvider } from "@getpaseo/plugin/server/acp";
 import type { ProviderRegistration } from "@getpaseo/plugin/server/provider";
 
-const DEFAULT_TAU_ROOT = "/Users/liyazhou/Repo/repo_ai/tau";
+const DEFAULT_TAU_ROOT = resolve(
+  dirname(fileURLToPath(import.meta.url)),
+  "..",
+  "..",
+  ".."
+);
 
 /**
  * Resolves the command tuple that launches tau's ACP stdio server.
  * Priority:
  * 1. `TAU_ACP_BIN` (explicit executable, e.g. a globally linked `tau-acp`)
- * 2. `TAU_ROOT` (or default local repo root) using its local `tsx` binary + `src/surfaces/acp.ts`
+ * 2. `TAU_ROOT` (or auto-detected repo root relative to this plugin) using its local `tsx` binary + `src/surfaces/acp.ts`
  * Note: Users can also override the command directly in `~/.paseo/config.json` under `agents.providers.tau.command`.
  */
 export function resolveTauAcpCommand(): readonly [string, ...string[]] {

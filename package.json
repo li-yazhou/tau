@@ -1,7 +1,8 @@
 {
   "name": "tau",
   "version": "0.2.0",
-  "description": "Tau (τ = 2π) — a minimal, extensible personal TypeScript Agent Harness for learning and shipping.",
+  "description": "Tau (τ = 2π) — a minimal, hackable personal Agent Harness for learning, experimenting, and shipping.",
+  "license": "MIT",
   "type": "module",
   "engines": {
     "node": ">=22.0.0"

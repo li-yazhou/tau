@@ -17,7 +17,7 @@
 
 | 项目 | 实测值 |
 | :--- | :--- |
-| 工作区 | `/Users/liyazhou/Repo/repo_ai/tau` |
+| 工作区 | `<tau-repo-root>` |
 | 操作系统 | macOS 27.0（Build 26A428），`x86_64` |
 | Node.js | v24.15.0 |
 | 包管理器 | pnpm 11.28.5 |
@@ -161,7 +161,7 @@
 ## 7. 复现命令与清理说明
 
 ```bash
-cd /Users/liyazhou/Repo/repo_ai/tau
+cd <tau-repo-root>
 ./node_modules/.bin/tsc --noEmit   # 类型检查，期望退出码 0
 ./node_modules/.bin/vitest run     # 单测，期望 8 files / 29 tests 全绿
 pnpm dev                           # 实机交互体验（Banner 显示 sandbox: seatbelt）

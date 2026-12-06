@@ -2,7 +2,7 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="./assets/tau-hero-dark.svg" />
     <source media="(prefers-color-scheme: light)" srcset="./assets/tau-hero-light.svg" />
-    <img alt="Tau — τ = 2π · the full loop" src="./assets/tau-hero-light.svg" width="520" />
+    <img alt="Tau — Minimal agent harness. Ship real." src="./assets/tau-hero-light.svg" width="577" />
   </picture>
 </p>
 

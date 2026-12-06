@@ -1,33 +1,28 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 128" fill="none">
-  <title>Tau — τ = 2π · the full loop</title>
-  <!-- Left: Primary R2 Mark -->
-  <g transform="translate(24 24) scale(1.25)">
-    <path d="M 9.5 13 H 24.4 L 21.4 22 H 9.5 Z" fill="#fafafa"/>
-    <path d="M 28.7 13 H 54.5 V 22 H 35.5 V 39.5 A 5.5 5.5 0 0 0 41 45 H 48.5 V 54 H 41 A 14.5 14.5 0 0 1 26.5 39.5 V 22 H 25.7 Z" fill="#fafafa"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 577 116" fill="none">
+  <title>Tau — Minimal agent harness. Ship real.</title>
+  <!-- Left: N1 Nautilus Mascot -->
+  <g transform="translate(10.5 10) scale(0.75)">
+    <path d="M 63.92 54.42 C 63.58 54.7 62.69 55.67 61.9 56.08 C 61.11 56.49 60.14 56.8 59.19 56.87 C 58.24 56.94 57.16 56.82 56.19 56.48 C 55.22 56.14 54.2 55.57 53.39 54.82 C 52.58 54.07 51.82 53.07 51.34 51.98 C 50.86 50.89 50.54 49.58 50.53 48.3 C 50.52 47.02 50.76 45.58 51.3 44.32 C 51.84 43.06 52.69 41.74 53.76 40.73 C 54.83 39.71 56.24 38.77 57.73 38.23 C 59.22 37.69 61.01 37.37 62.71 37.47 C 64.42 37.57 66.32 38.01 67.96 38.84 C 69.6 39.67 71.28 40.92 72.54 42.44 C 73.8 43.96 74.93 45.92 75.53 47.96 C 76.13 50 76.4 52.41 76.12 54.67 C 75.84 56.94 75.08 59.43 73.83 61.55 C 72.58 63.67 70.77 65.81 68.63 67.37 C 66.49 68.93 63.78 70.26 61.01 70.88 C 58.24 71.5 54.99 71.66 51.99 71.09 C 48.99 70.52 45.73 69.29 43.01 67.44 C 40.29 65.59 37.58 62.98 35.69 59.99 C 33.8 57 32.25 53.28 31.66 49.52 C 31.07 45.77 31.13 41.42 32.16 37.46 C 33.18 33.5 35.11 29.25 37.81 25.78 C 40.51 22.31 44.23 18.93 48.38 16.66 C 52.53 14.39 57.64 12.63 62.7 12.17 C 67.76 11.71 73.56 12.17 78.76 13.88 C 83.96 15.59 89.48 18.52 93.88 22.43 C 98.28 26.34 102.47 31.59 105.14 37.32 C 107.81 43.05 109.71 50.04 109.89 56.84 C 110.07 63.64 108.96 71.34 106.23 78.13 C 103.5 84.92 99.12 92.05 93.52 97.58 C 87.92 103.11 80.54 108.26 72.65 111.33 C 64.76 114.4 55.28 116.33 46.19 115.99 C 37.09 115.64 22.76 110.38 18.08 109.26" stroke="#fafafa" stroke-width="6.2" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M 46.22 69.25 Q 27.15 82.25 18.08 109.26" stroke="#fafafa" stroke-width="5.2" stroke-linecap="round"/>
+    <path d="M 65.61 69.22 Q 81.84 81.43 77.41 109.2" stroke="#fafafa" stroke-width="4.4" stroke-linecap="round"/>
+    <path d="M 75.66 57.13 Q 92.75 53.57 108.17 72.18" stroke="#fafafa" stroke-width="4.1" stroke-linecap="round"/>
+    <path d="M 73.55 43.77 Q 80.95 30.72 101.71 31.32" stroke="#fafafa" stroke-width="3.8" stroke-linecap="round"/>
+    <path d="M 63.73 37.56 Q 59.5 25.37 71.66 12.3" stroke="#fafafa" stroke-width="3.5" stroke-linecap="round"/>
+    <path d="M 54.14 40.38 Q 43.87 36.2 42.34 20.92" stroke="#fafafa" stroke-width="3.2" stroke-linecap="round"/>
+    <path d="M 50.53 48.16 Q 42 52.42 31.26 44.75" stroke="#fafafa" stroke-width="2.9" stroke-linecap="round"/>
+    <path d="M 53.5 54.92 Q 51.42 62.84 40.37 65.42" stroke="#fafafa" stroke-width="2.6" stroke-linecap="round"/>
+    <path d="M 59.55 56.83 Q 63.49 62.67 58.89 71.27" stroke="#fafafa" stroke-width="2.3" stroke-linecap="round"/>
+    <circle cx="63.92" cy="54.42" r="4.2" fill="#fafafa"/>
   </g>
-  <!-- Center: Custom Geometric Wordmark (W1) -->
-  <g fill="#fafafa" aria-label="Tau">
-    <path d="M 122 33 H 156 V 39.5 H 142.25 V 70 H 135.75 V 39.5 H 122 Z"/>
-    <path fill-rule="evenodd" d="M 166.5 41.5 A 14.5 14.5 0 1 0 166.5 70.5 A 14.5 14.5 0 1 0 166.5 41.5 Z M 166.5 48 A 8 8 0 1 1 166.5 64 A 8 8 0 1 1 166.5 48 Z"/>
-    <path d="M 174.5 42 H 181 V 70 H 174.5 Z"/>
-    <path d="M 191 42 H 197.5 V 56.75 A 7.25 7.25 0 0 0 212 56.75 V 42 H 218.5 V 56.75 A 13.75 13.75 0 0 1 191 56.75 Z"/>
-    <path d="M 212 56.75 H 218.5 V 70 H 212 Z"/>
+  <!-- Left: Custom Geometric Wordmark (W1) -->
+  <g transform="translate(119 38.31) scale(1.05)" fill="#fafafa" aria-label="Tau">
+    <path d="M 0 0 H 34 V 6.5 H 20.25 V 37 H 13.75 V 6.5 H 0 Z"/>
+    <path fill-rule="evenodd" d="M 44.5 8.5 A 14.5 14.5 0 1 0 44.5 37.5 A 14.5 14.5 0 1 0 44.5 8.5 Z M 44.5 15 A 8 8 0 1 1 44.5 31 A 8 8 0 1 1 44.5 15 Z"/>
+    <path d="M 52.5 9 H 59 V 37 H 52.5 Z"/>
+    <path d="M 69 9 H 75.5 V 23.75 A 7.25 7.25 0 0 0 90 23.75 V 9 H 96.5 V 23.75 A 13.75 13.75 0 0 1 69 23.75 Z"/>
+    <path d="M 90 23.75 H 96.5 V 37 H 90 Z"/>
   </g>
-  <text x="122" y="95" fill="#a1a1aa" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="14" letter-spacing="0.4">τ = 2π · the full loop</text>
-  <!-- Subtle vertical rule -->
-  <line x1="414" y1="30" x2="414" y2="98" stroke="#27272a" stroke-width="1.5"/>
-  <!-- Right: N1 Nautilus Mascot -->
-  <g transform="translate(438 14) scale(0.78)" color="#fafafa">
-    <path d="M 63.92 54.42 C 63.58 54.7 62.69 55.67 61.9 56.08 C 61.11 56.49 60.14 56.8 59.19 56.87 C 58.24 56.94 57.16 56.82 56.19 56.48 C 55.22 56.14 54.2 55.57 53.39 54.82 C 52.58 54.07 51.82 53.07 51.34 51.98 C 50.86 50.89 50.54 49.58 50.53 48.3 C 50.52 47.02 50.76 45.58 51.3 44.32 C 51.84 43.06 52.69 41.74 53.76 40.73 C 54.83 39.71 56.24 38.77 57.73 38.23 C 59.22 37.69 61.01 37.37 62.71 37.47 C 64.42 37.57 66.32 38.01 67.96 38.84 C 69.6 39.67 71.28 40.92 72.54 42.44 C 73.8 43.96 74.93 45.92 75.53 47.96 C 76.13 50 76.4 52.41 76.12 54.67 C 75.84 56.94 75.08 59.43 73.83 61.55 C 72.58 63.67 70.77 65.81 68.63 67.37 C 66.49 68.93 63.78 70.26 61.01 70.88 C 58.24 71.5 54.99 71.66 51.99 71.09 C 48.99 70.52 45.73 69.29 43.01 67.44 C 40.29 65.59 37.58 62.98 35.69 59.99 C 33.8 57 32.25 53.28 31.66 49.52 C 31.07 45.77 31.13 41.42 32.16 37.46 C 33.18 33.5 35.11 29.25 37.81 25.78 C 40.51 22.31 44.23 18.93 48.38 16.66 C 52.53 14.39 57.64 12.63 62.7 12.17 C 67.76 11.71 73.56 12.17 78.76 13.88 C 83.96 15.59 89.48 18.52 93.88 22.43 C 98.28 26.34 102.47 31.59 105.14 37.32 C 107.81 43.05 109.71 50.04 109.89 56.84 C 110.07 63.64 108.96 71.34 106.23 78.13 C 103.5 84.92 99.12 92.05 93.52 97.58 C 87.92 103.11 80.54 108.26 72.65 111.33 C 64.76 114.4 55.28 116.33 46.19 115.99 C 37.09 115.64 22.76 110.38 18.08 109.26" stroke="currentColor" stroke-width="6.2" stroke-linecap="round" stroke-linejoin="round"/>
-    <path d="M 46.22 69.25 Q 27.15 82.25 18.08 109.26" stroke="currentColor" stroke-width="5.2" stroke-linecap="round"/>
-    <path d="M 65.61 69.22 Q 81.84 81.43 77.41 109.2" stroke="currentColor" stroke-width="4.4" stroke-linecap="round"/>
-    <path d="M 75.66 57.13 Q 92.75 53.57 108.17 72.18" stroke="currentColor" stroke-width="4.1" stroke-linecap="round"/>
-    <path d="M 73.55 43.77 Q 80.95 30.72 101.71 31.32" stroke="currentColor" stroke-width="3.8" stroke-linecap="round"/>
-    <path d="M 63.73 37.56 Q 59.5 25.37 71.66 12.3" stroke="currentColor" stroke-width="3.5" stroke-linecap="round"/>
-    <path d="M 54.14 40.38 Q 43.87 36.2 42.34 20.92" stroke="currentColor" stroke-width="3.2" stroke-linecap="round"/>
-    <path d="M 50.53 48.16 Q 42 52.42 31.26 44.75" stroke="currentColor" stroke-width="2.9" stroke-linecap="round"/>
-    <path d="M 53.5 54.92 Q 51.42 62.84 40.37 65.42" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/>
-    <path d="M 59.55 56.83 Q 63.49 62.67 58.89 71.27" stroke="currentColor" stroke-width="2.3" stroke-linecap="round"/>
-    <circle cx="63.92" cy="54.42" r="4.2" fill="currentColor"/>
-  </g>
+  <!-- Right: Two-line Monospace Tagline -->
+  <text x="332.32" y="51.9" fill="#a1a1aa" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="16" font-weight="400" letter-spacing="0.2">Minimal agent harness.</text>
+  <text x="332.32" y="78.2" fill="#fafafa" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="18" font-weight="700" letter-spacing="0.2">Ship real.</text>
 </svg>

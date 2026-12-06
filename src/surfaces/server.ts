@@ -581,7 +581,39 @@ const INDEX_HTML = `<!doctype html>
     document.getElementById("approveSession").onclick = () => sendApproval("allow_session");
     document.getElementById("approveDeny").onclick = () => sendApproval("deny");
 
-    async function refreshSessions(selectId) {
+    async function hydrateSessionMessages(headerLine) {
+      const r = await fetch("/sessions/" + encodeURIComponent(activeSessionId) + "/messages");
+      if (!r.ok) return;
+      const data = await r.json();
+      out.textContent = headerLine ? headerLine + "\\n" : "";
+      for (const msg of (data.messages || [])) {
+        const blocks = Array.isArray(msg.content) ? msg.content : [];
+        if (msg.role === "user") {
+          for (const b of blocks) {
+            if (b.type === "text" && b.text) {
+              log("\\n> " + b.text + "\\n");
+            } else if (b.type === "tool_result") {
+              const snippet = String(b.content || "").slice(0, 240);
+              const suffix = String(b.content || "").length > 240 ? "..." : "";
+              log("[tool_result" + (b.isError ? " error" : "") + "] " + snippet + suffix + "\\n");
+            }
+          }
+        } else if (msg.role === "assistant") {
+          for (const b of blocks) {
+            if (b.type === "text" && b.text) {
+              log(b.text + "\\n");
+            } else if (b.type === "tool_use") {
+              log("[tool:" + b.name + "] " + JSON.stringify(b.input || {}) + "\\n");
+            }
+          }
+        }
+      }
+      const pending = Array.isArray(data.pendingApprovals) ? data.pendingApprovals : [];
+      renderApproval(pending.length > 0 ? pending[0] : null);
+    }
+
+    async function refreshSessions(selectId, opts) {
+      const hydrate = Boolean(opts && opts.hydrate);
       const r = await fetch("/sessions");
       const data = await r.json();
       let list = data.sessions || [];
@@ -604,6 +636,9 @@ const INDEX_HTML = `<!doctype html>
       }
       sessionSelect.value = activeSessionId;
       await refreshTree();
+      if (hydrate) {
+        await hydrateSessionMessages("[session: " + activeSessionId + "]");
+      }
     }
 
     async function refreshTree() {
@@ -626,8 +661,8 @@ const INDEX_HTML = `<!doctype html>
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ entryId: e.id }),
           });
-          log("\\n[checkout " + e.id.slice(0, 8) + "]\\n");
-          await refreshTree();
+          await refreshSessions(activeSessionId, { hydrate: false });
+          await hydrateSessionMessages("[checkout " + e.id.slice(0, 8) + " · session: " + activeSessionId + "]");
         };
         treeList.appendChild(li);
       }
@@ -635,29 +670,28 @@ const INDEX_HTML = `<!doctype html>
 
     sessionSelect.onchange = async () => {
       activeSessionId = sessionSelect.value;
-      renderApproval(null);
-      out.textContent = "";
-      log("[switched to session: " + activeSessionId + "]\\n");
       await refreshTree();
+      await hydrateSessionMessages("[switched to session: " + activeSessionId + "]");
     };
 
     document.getElementById("newSession").onclick = async () => {
       const r = await fetch("/sessions", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
       const data = await r.json();
       if (data.session) {
-        out.textContent = "";
-        log("[created session: " + data.session.id + "]\\n");
-        await refreshSessions(data.session.id);
+        await refreshSessions(data.session.id, { hydrate: false });
+        out.textContent = "[created session: " + data.session.id + "]\\n";
+        renderApproval(null);
       }
     };
 
     document.getElementById("compactBtn").onclick = async () => {
       const r = await fetch("/sessions/" + encodeURIComponent(activeSessionId) + "/compact", { method: "POST" });
-      log("\\n[compact] " + await r.text() + "\\n");
-      await refreshTree();
+      const info = await r.text();
+      await refreshSessions(activeSessionId, { hydrate: false });
+      await hydrateSessionMessages("[compact] " + info);
     };
 
-    document.getElementById("refreshBtn").onclick = () => refreshSessions(activeSessionId);
+    document.getElementById("refreshBtn").onclick = () => refreshSessions(activeSessionId, { hydrate: true });
 
     document.getElementById("abort").onclick = async () => {
       const r = await fetch("/sessions/" + encodeURIComponent(activeSessionId) + "/abort", { method: "POST" });
@@ -726,7 +760,7 @@ const INDEX_HTML = `<!doctype html>
 
     promptEl.addEventListener("keydown", (e) => { if (e.key === "Enter") document.getElementById("send").click(); });
     steerEl.addEventListener("keydown", (e) => { if (e.key === "Enter") document.getElementById("steerBtn").click(); });
-    refreshSessions("default");
+    refreshSessions("default", { hydrate: true });
   </script>
 </body>
 </html>`;

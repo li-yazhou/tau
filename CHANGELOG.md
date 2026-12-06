@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **只读检索防自我污染与超长单行保护**（`src/tools/glob.ts`、`src/tools/grep.ts`、`src/tools/read.ts`）：
   - `glob` 与 `grep`（`rg` 与纯 Node 双引擎）默认全仓库检索时自动跳过 `.tau/` 运行时产物（`backups`/`outputs`/`sessions`/`acp-sessions` 及 `.tau/*.jsonl`），保留 `.tau/skills/`、`.tau/extensions/`、`.tau/memory.md`、`.tau/mcp.json` 可见，且显式指定 `path` 时仍允许按需检索外部化输出文件。
   - `read` 工具新增单行字符上限（`8,192` 字符），防止 minified JS / 单行大 JSON 绕过 32KB 字节上限撑爆上下文。
+- **Headless Web 控制台历史回放与挂起审批恢复**（`src/surfaces/server.ts`）：页面初始化、切换会话、分支树 `checkout`、`compact` 与 `refresh` 时自动调用 `GET /sessions/:id/messages` 回放当前分支对话并恢复挂起中的审批卡片。
 
 ## [0.2.0] - 2026-12-05
 

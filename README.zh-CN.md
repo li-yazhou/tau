@@ -23,7 +23,9 @@
 
 一个**仅依赖 1 个运行时包（`zod`）**、极简透明、高度可定制的个人 **Agent Harness** —— 面向深入掌握 Agent 底层工程原理、开展 Agent 实验与日常实战协作。
 
-> 不依赖重型 Agent 框架，不做黑盒抽象。从 OpenAI-compatible SSE 流式解析、Fail-Closed 安全护栏，到零依赖 stdio MCP、树状会话持久化与 Trajectory Evals，每一层都精炼到可以通读并随手改造。
+> **「我不能创造的东西，我就没有真正理解。」** —— 理查德·费曼
+>
+> 理解一个事物最好的方式，就是亲手创造它。不依赖重型 Agent 框架，不做黑盒抽象——从 OpenAI-compatible SSE 流式解析、Fail-Closed 安全护栏，到 stdio MCP、树状会话持久化与 Trajectory Evals，每一层都精炼到可以通读并随手改造。
 
 ```text
    TAU  v0.2.1 · τ = 2π · the full loop · sandbox: seatbelt
@@ -40,12 +42,12 @@
 
 | 层级 | 核心机制 | 关键源码 |
 | :--- | :--- | :--- |
-| **L1 · 模型协议与韧性** | 厂商无关 OpenAI-compatible SSE 适配（兼容 `reasoning` / `reasoning_content` 思考链）、`RetryingProvider` 429/5xx 指数退避重试（带 jitter、感知 `AbortSignal`、拒绝 mid-stream 重复输出） | [`src/ai/`](./src/ai/) |
-| **L2 · 核心循环与并发** | 多轮 `TauAgent` 循环、在途 `steer` / `followUp` / `abort` 控制队列（中断自动补齐合成 `tool_result` 保持协议自洽）、相邻只读工具并发批次 + 写屏障保序、`DoomLoopDetector` 重复失败熔断 | [`src/core/`](./src/core/) |
-| **L3 · Fail-Closed 安全底线** | L0–L3 四级策略引擎、**物理删除永久硬禁**（`rm`/`unlink`/`git clean`）、`realpath` 防符号链接逃逸、`.env`/私钥保护、写前自动快照（`.tau/backups/`）、`[y/s/N]` 会话级授权（高自由度网络/Shell/内联执行命令强制单次审批）、macOS `SeatbeltExecutor` 与跨平台 `DockerExecutor` | [`src/security/`](./src/security/), [`src/tools/executor.ts`](./src/tools/executor.ts) |
-| **L4 · 工具、记忆与生态** | 纯只读 `glob` / `grep`（优先 `rg`，无 `rg` 自动降级纯 Node，默认隔离 `.tau/` 运行时产物）、>32KB 输出外部化落盘（`.tau/outputs/`）、隔离上下文只读子 Agent（`delegate_explore`）、DeepSeek/Ollama `web_search` & `web_fetch`（SSRF 拦截）、树状 Append-only JSONL 会话（`/checkout`、`/compact`）、`AGENTS.md`/`.tau/memory.md`、渐进式披露 `SKILL.md`、可热重载 `.tau/extensions/`、零依赖 stdio JSON-RPC 2.0 MCP 客户端 | [`src/tools/`](./src/tools/), [`src/session/`](./src/session/), [`src/skills/`](./src/skills/), [`src/mcp/`](./src/mcp/), [`src/extensions/`](./src/extensions/) |
-| **L5 · 多端交互控制面** | 交互式终端 CLI（TTY Raw Mode 拦截 `Ctrl+C` 防进程树误杀）、标准 JSON-RPC 2.0 **ACP v1** stdio Surface（附 Paseo Provider 插件）、多会话 Headless HTTP/SSE 控制面与异步 HITL Web 审批台 | [`src/surfaces/`](./src/surfaces/), [`integrations/paseo-provider-tau/`](./integrations/paseo-provider-tau/) |
-| **L6 · 可观测性与评测** | `SessionTracer`（TTFT、耗时、Token 与 Prompt Cache 命中率 → `.tau/traces.jsonl`，CLI `/stats`）、JSONL 会话时间线导出与零网络确定性 `ReplayProvider`、Trajectory Evals 评测框架（`--mock` 回归与 `--live --verbose` 实机评测） | [`src/observability/`](./src/observability/), [`evals/`](./evals/) |
+| **L1 · 模型协议与韧性** | 厂商无关 OpenAI-compatible SSE 适配（兼容 `reasoning` / `reasoning_content` 思考链）、`RetryingProvider` 429/5xx 指数退避重试（带 jitter、感知 `AbortSignal`、拒绝 mid-stream 重复输出） | [`packages/ai/`](./packages/ai/) |
+| **L2 · 核心循环与并发** | 多轮 `TauAgent` 循环、在途 `steer` / `followUp` / `abort` 控制队列（中断自动补齐合成 `tool_result` 保持协议自洽）、相邻只读工具并发批次 + 写屏障保序、`DoomLoopDetector` 重复失败熔断 | [`packages/core/src/core/`](./packages/core/src/core/) |
+| **L3 · Fail-Closed 安全底线** | L0–L3 四级策略引擎、**物理删除永久硬禁**（`rm`/`unlink`/`git clean`）、`realpath` 防符号链接逃逸、`.env`/私钥保护、写前自动快照（`.tau/backups/`）、`[y/s/N]` 会话级授权（高自由度网络/Shell/内联执行命令强制单次审批）、macOS `SeatbeltExecutor` 与跨平台 `DockerExecutor` | [`packages/core/src/security/`](./packages/core/src/security/), [`packages/agent/src/tools/executor.ts`](./packages/agent/src/tools/executor.ts) |
+| **L4 · 工具、记忆与生态** | 纯只读 `glob` / `grep`（优先 `rg`，无 `rg` 自动降级纯 Node，默认隔离 `.tau/` 运行时产物）、>32KB 输出外部化落盘（`.tau/outputs/`）、隔离上下文只读子 Agent（`delegate_explore`）、DeepSeek/Ollama `web_search` & `web_fetch`（SSRF 拦截）、树状 Append-only JSONL 会话（`/checkout`、`/compact`）、`AGENTS.md`/`.tau/memory.md`、渐进式披露 `SKILL.md`、可热重载 `.tau/extensions/`、零依赖 stdio JSON-RPC 2.0 MCP 客户端 | [`packages/agent/`](./packages/agent/), [`packages/core/src/session/`](./packages/core/src/session/), [`packages/core/src/extensions/`](./packages/core/src/extensions/) |
+| **L5 · 多端交互控制面** | 交互式终端 CLI（TTY Raw Mode 拦截 `Ctrl+C` 防进程树误杀）、标准 JSON-RPC 2.0 **ACP v1** stdio Surface（附 Paseo Provider 插件）、多会话 Headless HTTP/SSE 控制面与异步 HITL Web 审批台 | [`packages/cli/`](./packages/cli/), [`integrations/paseo-provider-tau/`](./integrations/paseo-provider-tau/) |
+| **L6 · 可观测性与评测** | `SessionTracer`（TTFT、耗时、Token 与 Prompt Cache 命中率 → `.tau/traces.jsonl`，CLI `/stats`）、JSONL 会话时间线导出与零网络确定性 `ReplayProvider`、Trajectory Evals 评测框架（`--mock` 回归与 `--live --verbose` 实机评测） | [`packages/core/src/observability/`](./packages/core/src/observability/), [`packages/evals/`](./packages/evals/) |
 
 ---
 
@@ -76,7 +78,7 @@ OPENAI_API_KEY=your-key
 运行校验并启动任意入口：
 
 ```bash
-pnpm typecheck          # TypeScript 严格类型检查（tsc --noEmit）
+pnpm typecheck          # TypeScript 全包构建与严格类型检查（tsc -b + tsconfig.check.json）
 pnpm test               # 77 项单元测试与集成测试（vitest）
 pnpm eval               # 离线确定性 Trajectory Evals 回归（--mock）
 pnpm eval:live -- -v    # 使用真实模型运行 Trajectory Evals 并输出轨迹明细
@@ -92,11 +94,11 @@ pnpm acp                # 启动标准 ACP v1 stdio 服务（供 Paseo / IDE 接
 
 如果你同样在研究 Agent Harness 底层实现，或想基于 Tau 做自己的定制实验，按以下 5 步顺序阅读即可串起完整闭环：
 
-1. **核心循环、并发写屏障与协议不变量** → [`src/core/agent-loop.ts`](./src/core/agent-loop.ts)
-2. **Fail-Closed 安全策略、命令分级与会话授权** → [`src/security/policy.ts`](./src/security/policy.ts)
-3. **轻量级 OS 沙箱包装（macOS Seatbelt & Docker）** → [`src/tools/executor.ts`](./src/tools/executor.ts)
-4. **零依赖 stdio MCP 客户端与 Skills 渐进式披露** → [`src/mcp/stdio-client.ts`](./src/mcp/stdio-client.ts)、[`src/skills/loader.ts`](./src/skills/loader.ts)
-5. **指标追踪、离线确定性回放与 Trajectory Evals** → [`src/observability/tracer.ts`](./src/observability/tracer.ts)、[`evals/runner.ts`](./evals/runner.ts)
+1. **核心循环、并发写屏障与协议不变量** → [`packages/core/src/core/agent-loop.ts`](./packages/core/src/core/agent-loop.ts)
+2. **Fail-Closed 安全策略、命令分级与会话授权** → [`packages/core/src/security/policy.ts`](./packages/core/src/security/policy.ts)
+3. **轻量级 OS 沙箱包装（macOS Seatbelt & Docker）** → [`packages/agent/src/tools/executor.ts`](./packages/agent/src/tools/executor.ts)
+4. **零依赖 stdio MCP 客户端与 Skills 渐进式披露** → [`packages/agent/src/mcp/stdio-client.ts`](./packages/agent/src/mcp/stdio-client.ts)、[`packages/agent/src/skills/loader.ts`](./packages/agent/src/skills/loader.ts)
+5. **指标追踪、离线确定性回放与 Trajectory Evals** → [`packages/core/src/observability/tracer.ts`](./packages/core/src/observability/tracer.ts)、[`packages/evals/src/runner.ts`](./packages/evals/src/runner.ts)
 
 ---
 
@@ -130,22 +132,15 @@ tau/
 │   ├── notes/                     # 专题笔记与 v0.2.0 实机验收记录
 │   ├── rfp/                       # 方向评估与暂缓决策留档
 │   └── archive/                   # 历史设计基线归档
-├── evals/                         # Trajectory Evals 执行器（--mock / --live）与基准用例
 ├── integrations/
 │   └── paseo-provider-tau/        # Paseo ACP Provider 插件
 ├── scripts/release.mjs            # 零依赖版本锁步与发版脚本
-└── src/
-    ├── version.ts                 # 版本号唯一真相源（读取根 package.json）
-    ├── ai/                        # 厂商无关模型协议、SSE 适配与 RetryingProvider
-    ├── core/                      # 核心 Agent Loop、只读并发批次、Doom-Loop 与队列控制面
-    ├── security/                  # Fail-Closed 分级策略、路径防逃逸、写前备份与会话授权
-    ├── session/                   # 树状 Append-only 会话持久化、上下文压缩与项目记忆
-    ├── skills/                    # Skills 渐进式披露（.tau/skills/*/SKILL.md）
-    ├── mcp/                       # 极简 stdio JSON-RPC 2.0 MCP 客户端与工具桥接
-    ├── observability/             # TTFT/Token/Cache 指标追踪、.tau/traces.jsonl 与离线回放
-    ├── tools/                     # 读写编辑/bash、glob/grep、输出外部化、沙箱、联网搜索与子 Agent
-    ├── extensions/                # 类型安全插件钩子与 .tau/extensions/ 动态热加载
-    └── surfaces/                  # 终端 CLI、ACP v1 stdio 与多会话 Headless HTTP/SSE 控制面
+└── packages/                      # pi 风格 pnpm Workspace Monorepo（严格单向依赖）
+    ├── ai/                        # @tau/ai    — 厂商无关模型协议、SSE 适配与 RetryingProvider
+    ├── core/                      # @tau/core  — 核心循环、安全策略、树状会话、扩展总线与可观测
+    ├── agent/                     # @tau/agent — 工具、沙箱、Skills、MCP、SessionManager 与审批协调器
+    ├── cli/                       # @tau/cli   — 终端 CLI、ACP v1 stdio 与多会话 HTTP/SSE 控制面
+    └── evals/                     # @tau/evals — Trajectory Evals 执行器（--mock / --live）与基准用例
 ```
 
 ---

@@ -23,7 +23,9 @@
 
 A minimal, strictly-typed, hackable **Agent Harness** built with **1 production dependency (`zod`)** — designed for deeply understanding agent internals, running real-world agent experiments, and serving as a customizable personal coding companion.
 
-> No heavyweight agent frameworks, no black-box orchestration SDKs. Every layer — from OpenAI-compatible SSE parsing and Fail-Closed safety guardrails to stdio MCP, tree-structured sessions, and trajectory evals — is small enough to read end-to-end and hack directly.
+> *"What I cannot create, I do not understand."* — Richard Feynman
+>
+> The best way to truly understand an agent harness is to build one from first principles. No heavyweight agent frameworks, no black-box orchestration SDKs — every layer, from OpenAI-compatible SSE parsing and Fail-Closed safety guardrails to stdio MCP, tree-structured sessions, and trajectory evals, is small enough to read end-to-end and hack directly.
 
 ```text
    TAU  v0.2.1 · τ = 2π · the full loop · sandbox: seatbelt
@@ -40,12 +42,12 @@ A minimal, strictly-typed, hackable **Agent Harness** built with **1 production 
 
 | Layer | Capabilities | Key Modules |
 | :--- | :--- | :--- |
-| **L1 · Model & Protocol** | Vendor-agnostic OpenAI-compatible SSE streaming (incl. `reasoning`/`reasoning_content`), `RetryingProvider` exponential backoff + jitter (429/5xx, `AbortSignal`-aware) | [`src/ai/`](./src/ai/) |
-| **L2 · Core Loop & Concurrency** | Multi-turn `TauAgent` loop, in-flight `steer`/`followUp`/`abort` queue with synthetic `tool_result` invariants, concurrent read-only tool batching with write barriers, `DoomLoopDetector` circuit breaker | [`src/core/`](./src/core/) |
-| **L3 · Fail-Closed Safety** | 4-tier policy (`L0–L3`), permanent hard-deny on physical file deletion (`rm`/`unlink`/`git clean`), `realpath` symlink escape guard, `.env`/secret protection, pre-write snapshots (`.tau/backups/`), `[y/s/N]` session grants (high-freedom binaries excluded), macOS `SeatbeltExecutor` & `DockerExecutor` | [`src/security/`](./src/security/), [`src/tools/executor.ts`](./src/tools/executor.ts) |
-| **L4 · Tools, Memory & Ecosystem** | Read-only `glob`/`grep` (`rg` + pure-Node fallback), >32KB output externalization (`.tau/outputs/`), isolated read-only subagent (`delegate_explore`), DeepSeek/Ollama `web_search` & `web_fetch` (SSRF-guarded), tree-structured JSONL sessions (`/checkout`, `/compact`), `AGENTS.md`/`.tau/memory.md`, progressive-disclosure `SKILL.md`, hot-reloadable `.tau/extensions/`, zero-dep stdio JSON-RPC 2.0 MCP client | [`src/tools/`](./src/tools/), [`src/session/`](./src/session/), [`src/skills/`](./src/skills/), [`src/mcp/`](./src/mcp/), [`src/extensions/`](./src/extensions/) |
-| **L5 · Surfaces & Control Plane** | Interactive TTY CLI (raw-mode `Ctrl+C` safe), standard JSON-RPC 2.0 **ACP v1** stdio surface (with Paseo provider plugin), multi-session Headless HTTP/SSE Control Plane with async HITL approval UI | [`src/surfaces/`](./src/surfaces/), [`integrations/paseo-provider-tau/`](./integrations/paseo-provider-tau/) |
-| **L6 · Observability & Evals** | `SessionTracer` (TTFT, latency, token & prompt cache hit rate → `.tau/traces.jsonl`, CLI `/stats`), JSONL timeline export & deterministic offline `ReplayProvider`, Trajectory Evals framework (`--mock` & `--live --verbose`) | [`src/observability/`](./src/observability/), [`evals/`](./evals/) |
+| **L1 · Model & Protocol** | Vendor-agnostic OpenAI-compatible SSE streaming (incl. `reasoning`/`reasoning_content`), `RetryingProvider` exponential backoff + jitter (429/5xx, `AbortSignal`-aware) | [`packages/ai/`](./packages/ai/) |
+| **L2 · Core Loop & Concurrency** | Multi-turn `TauAgent` loop, in-flight `steer`/`followUp`/`abort` queue with synthetic `tool_result` invariants, concurrent read-only tool batching with write barriers, `DoomLoopDetector` circuit breaker | [`packages/core/src/core/`](./packages/core/src/core/) |
+| **L3 · Fail-Closed Safety** | 4-tier policy (`L0–L3`), permanent hard-deny on physical file deletion (`rm`/`unlink`/`git clean`), `realpath` symlink escape guard, `.env`/secret protection, pre-write snapshots (`.tau/backups/`), `[y/s/N]` session grants (high-freedom binaries excluded), macOS `SeatbeltExecutor` & `DockerExecutor` | [`packages/core/src/security/`](./packages/core/src/security/), [`packages/agent/src/tools/executor.ts`](./packages/agent/src/tools/executor.ts) |
+| **L4 · Tools, Memory & Ecosystem** | Read-only `glob`/`grep` (`rg` + pure-Node fallback), >32KB output externalization (`.tau/outputs/`), isolated read-only subagent (`delegate_explore`), DeepSeek/Ollama `web_search` & `web_fetch` (SSRF-guarded), tree-structured JSONL sessions (`/checkout`, `/compact`), `AGENTS.md`/`.tau/memory.md`, progressive-disclosure `SKILL.md`, hot-reloadable `.tau/extensions/`, zero-dep stdio JSON-RPC 2.0 MCP client | [`packages/agent/`](./packages/agent/), [`packages/core/src/session/`](./packages/core/src/session/), [`packages/core/src/extensions/`](./packages/core/src/extensions/) |
+| **L5 · Surfaces & Control Plane** | Interactive TTY CLI (raw-mode `Ctrl+C` safe), standard JSON-RPC 2.0 **ACP v1** stdio surface (with Paseo provider plugin), multi-session Headless HTTP/SSE Control Plane with async HITL approval UI | [`packages/cli/`](./packages/cli/), [`integrations/paseo-provider-tau/`](./integrations/paseo-provider-tau/) |
+| **L6 · Observability & Evals** | `SessionTracer` (TTFT, latency, token & prompt cache hit rate → `.tau/traces.jsonl`, CLI `/stats`), JSONL timeline export & deterministic offline `ReplayProvider`, Trajectory Evals framework (`--mock` & `--live --verbose`) | [`packages/core/src/observability/`](./packages/core/src/observability/), [`packages/evals/`](./packages/evals/) |
 
 ---
 
@@ -76,7 +78,7 @@ OPENAI_API_KEY=your-key
 Run verification & launch any surface:
 
 ```bash
-pnpm typecheck          # tsc --noEmit (strict + noUncheckedIndexedAccess)
+pnpm typecheck          # tsc -b + strict test/eval check (strict + noUncheckedIndexedAccess)
 pnpm test               # 77 unit & integration tests (vitest)
 pnpm eval               # deterministic offline Trajectory Evals (--mock)
 pnpm eval:live -- -v    # run Trajectory Evals against your live LLM
@@ -92,11 +94,11 @@ pnpm acp                # standard ACP v1 stdio server (for Paseo / IDEs)
 
 If you are exploring Agent Harness internals or want to fork Tau for your own experiments, reading these 5 files in order covers the entire loop:
 
-1. **Agent loop, concurrency & protocol invariants** → [`src/core/agent-loop.ts`](./src/core/agent-loop.ts)
-2. **Fail-Closed policy, command classification & session grants** → [`src/security/policy.ts`](./src/security/policy.ts)
-3. **Lightweight OS sandboxes (Seatbelt & Docker)** → [`src/tools/executor.ts`](./src/tools/executor.ts)
-4. **Zero-dependency stdio MCP client & progressive Skills** → [`src/mcp/stdio-client.ts`](./src/mcp/stdio-client.ts), [`src/skills/loader.ts`](./src/skills/loader.ts)
-5. **Observability tracing, offline replay & Trajectory Evals** → [`src/observability/tracer.ts`](./src/observability/tracer.ts), [`evals/runner.ts`](./evals/runner.ts)
+1. **Agent loop, concurrency & protocol invariants** → [`packages/core/src/core/agent-loop.ts`](./packages/core/src/core/agent-loop.ts)
+2. **Fail-Closed policy, command classification & session grants** → [`packages/core/src/security/policy.ts`](./packages/core/src/security/policy.ts)
+3. **Lightweight OS sandboxes (Seatbelt & Docker)** → [`packages/agent/src/tools/executor.ts`](./packages/agent/src/tools/executor.ts)
+4. **Zero-dependency stdio MCP client & progressive Skills** → [`packages/agent/src/mcp/stdio-client.ts`](./packages/agent/src/mcp/stdio-client.ts), [`packages/agent/src/skills/loader.ts`](./packages/agent/src/skills/loader.ts)
+5. **Observability tracing, offline replay & Trajectory Evals** → [`packages/core/src/observability/tracer.ts`](./packages/core/src/observability/tracer.ts), [`packages/evals/src/runner.ts`](./packages/evals/src/runner.ts)
 
 ---
 
@@ -130,22 +132,15 @@ tau/
 │   ├── notes/                     # Deep dives & v0.2.0 live verification report
 │   ├── rfp/                       # Direction evaluations & deferred decisions
 │   └── archive/                   # Historical design baselines
-├── evals/                         # Trajectory Evals runner (--mock / --live) & benchmark cases
 ├── integrations/
 │   └── paseo-provider-tau/        # Paseo ACP Provider plugin
 ├── scripts/release.mjs            # Zero-dependency release & version sync script
-└── src/
-    ├── version.ts                 # Single source of truth for version
-    ├── ai/                        # LLM protocol, OpenAI-compatible SSE & RetryingProvider
-    ├── core/                      # TauAgent loop, concurrent batching, Doom-Loop & queues
-    ├── security/                  # Fail-Closed policy, path-guard, pre-write backups & grants
-    ├── session/                   # Append-only tree JSONL store, compactor & project memory
-    ├── skills/                    # Progressive-disclosure SKILL.md discovery & index
-    ├── mcp/                       # Minimal stdio JSON-RPC 2.0 MCP client & bridge
-    ├── observability/             # SessionTracer, .tau/traces.jsonl & offline ReplayProvider
-    ├── tools/                     # read/write/edit/bash, glob/grep, output-store, sandboxes, web & subagent
-    ├── extensions/                # Typed hooks & hot-reloadable .tau/extensions/ loader
-    └── surfaces/                  # CLI, ACP v1 stdio & multi-session HTTP/SSE Control Plane
+└── packages/                      # pi-style pnpm workspace monorepo (strict unidirectional deps)
+    ├── ai/                        # @tau/ai    — LLM protocol, OpenAI-compatible SSE & RetryingProvider
+    ├── core/                      # @tau/core  — TauAgent loop, security, session tree, extensions & observability
+    ├── agent/                     # @tau/agent — Tools, sandboxes, skills, MCP, SessionManager & ApprovalCoordinator
+    ├── cli/                       # @tau/cli   — Interactive CLI, ACP v1 stdio & multi-session HTTP/SSE Control Plane
+    └── evals/                     # @tau/evals — Trajectory Evals runner (--mock / --live) & benchmark cases
 ```
 
 ---

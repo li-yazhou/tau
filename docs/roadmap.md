@@ -6,7 +6,9 @@
 >
 > 各特性的详细设计、接口契约与实现清单按 `YYMMDD-<slug>.md` 沉淀在 `docs/features/` 并由本文引用；重大方向评估与暂缓决策留档在 `docs/rfp/`。
 >
-> 原则延续：**零重型框架依赖、单向分层、强类型契约、每个特性均带单元测试与实机验证路径**。
+> 原则演进：**核心自研可控（`src/core/`、`src/security/`、`src/session/`），外围善用聚焦、成熟的轻量依赖（不引入重型 Agent 框架）；单向分层、强类型契约、每个特性均带单元测试与实机验证路径**。
+>
+> Surface 分工：**本地 TUI / CLI**（基于 `pi-tui` 内联差分渲染 + `readline` 降级）负责终端高频干活；**标准 ACP Surface** 对接 Paseo / Orca 等专业桌面与远程宿主；**轻量自建 WebUI** 聚焦打通全栈 Agent 链路与白盒观测调试，严控体量。
 
 ---
 
@@ -24,16 +26,24 @@
 | **只读检索、输出外部化、韧性护栏与子 Agent 并发** | ✅ 已完成 (`v0.2.0`) | L2 + L3 + L4 | `glob`/`grep`、超长输出落盘、指数退避重试、Doom-Loop 熔断、并发批次与 `delegate_explore`；见 [261204-retrieval-resilience-subagent.md](./features/261204-retrieval-resilience-subagent.md) | ~520 行 |
 | **多会话控制面、异步审批与 Docker 沙箱扩展** | ✅ 已完成 (`v0.2.0`) | L5 + L6 | `DockerExecutor` 沙箱扩展、多会话控制面与 Web/SSE 异步审批；见 [261204-control-plane-sandbox.md](./features/261204-control-plane-sandbox.md) | ~400 行 |
 | **可观测性、离线回放与 Trajectory Evals** | ✅ 已完成 (`v0.2.0`) | L6 生产闭环 | TTFT/Token/Cache 追踪、JSONL 离线回放与轨迹评测；见 [261204-observability-evals.md](./features/261204-observability-evals.md) | ~350 行 |
+| **`pi` 风格 5 包 Monorepo 架构演进** | 📋 规划中 (`v0.3.0`) | 工程基建 | 拆分为 `@tau/ai` / `@tau/core` / `@tau/agent` / `@tau/cli` / `@tau/web` 五包 pnpm Workspace + TS Project References；见 [261209-monorepo-workspace.md](./features/261209-monorepo-workspace.md) | 结构迁移 |
+| **轻量自建 WebUI 与 Snapshot-First 控制面** | 📋 规划中 (`v0.3.0`) | L6 全栈与控制面 | Hono 控制面重构、Snapshot-First 持久 SSE、`@tau/web` 轻量 SPA（流式渲染 / Diff 审批 / 树状分支 / 双队列输入 / Trace 抽屉）；见 [261209-lightweight-webui.md](./features/261209-lightweight-webui.md) | 后端 ~250 行 + 前端 ~700 行 |
+| **多模型底座、配置体系与多模态输入** | 📋 规划中 (`v0.3.0`) | L2 + L6 | 引入 `pi-ai` 适配、分层 `tau.config.json` 多 Profile、`/model` 切换、轻重模型路由与图片多模态输入；见 [261209-multi-model-multimodal.md](./features/261209-multi-model-multimodal.md) | ~380 行 |
+| **安全护栏二期与交互模式（Bash AST / Diff & Undo / Plan Mode）** | 📋 规划中 (`v0.3.0`) | L3 + L5 | `web-tree-sitter` Bash AST 语义审查、审批 Unified Diff 预览、`/backups` & `/undo` 可逆恢复、`code`/`plan` 模式与 `todo_write` / `ask_user`；见 [261209-security-v2-plan-mode.md](./features/261209-security-v2-plan-mode.md) | ~450 行 |
+| **上下文工程深化（Pruner / `/context` / 工具提质）** | 📋 规划中 (`v0.3.0`) | L3 + L4 | Cache 友好的 Tool Result Pruner、`/context` 预算透视、`tinyglobby` 完整 `.gitignore` 与 `web_fetch` 本地 Markdown 正文清洗；见 [261209-context-engineering-v2.md](./features/261209-context-engineering-v2.md) | ~350 行 |
+| **全局 CLI 产品化、ACP 二期与 Remote MCP** | 📋 规划中 (`v0.3.0`) | L5 + L6 | `commander`/`tsup` 全局 `tau` 与 `tau -p` 管道模式、`jiti` 扩展热加载、ACP `session/load`/`set_mode`/`set_model` 与 Streamable HTTP Remote MCP；见 [261209-cli-acp-remote-mcp.md](./features/261209-cli-acp-remote-mcp.md) | ~450 行 |
+| **基于 `pi-tui` 的交互式终端界面（TUI Surface）** | 📋 规划中 (`v0.3.0`) | L6 Surface | 抽离公共 `runtime.ts`，引入 `pi-tui` 内联差分渲染（多行编辑 / 常驻状态栏 / Diff 审批 / 交互式 `/tree` / Steering 不冲突），保留 `readline` 非 TTY 降级；见 [261209-pi-tui-surface.md](./features/261209-pi-tui-surface.md) | ~500–650 行 |
+| **扩展契约精炼与 Evals 多模型基准台** | 📋 规划中 (`v0.3.0`) | L5 + L6 质量门禁 | `TauError` 结构化错误、扩展斜杠命令与上下文贡献者、8–10 场景 Trajectory Evals 与多模型横向对比报表；见 [261209-extensions-evals-benchmark.md](./features/261209-extensions-evals-benchmark.md) | ~400 行 |
 | **Electron 桌面端界面** | ⏸️ 暂缓（P3） | L6 Surface | 评估决策与触发条件；见 [261203-electron-desktop-surface.md](./rfp/261203-electron-desktop-surface.md) | — |
 
 ---
 
 ## Non-Goals（明确不做的边界说明）
 
-为了保持 Tau 的代码精炼度（整体控制在 ~3,000 行以内、可通读可掌控），避免陷入与 Agent 编排核心无关的重型工程泥潭，以下能力**明确不纳入本仓库**：
+为了保持 Tau 核心精炼可控、可通读可掌控，外围模块允许按需选用聚焦、成熟的轻量依赖（如 `hono`、`diff`、`streamdown` 等），同时避免陷入与 Agent 编排核心无关的重型工程泥潭，以下能力**明确不纳入本仓库**：
 
 1. **重型沙箱基础设施**：不自研 Firecracker MicroVM、Rust/C 级 seccomp/Landlock 封装或云端容器编排集群；仅通过 `CommandExecutor` 接口提供轻量 Docker / macOS Seatbelt 包装以验证沙箱解耦范式。
 2. **完整 LSP 客户端集成**：LSP 协议状态同步（文档增量版本、诊断推送、工作区索引）样板代码极重；代码定位优先通过轻量 `glob` + `grep` + `read` + Subagent 解决（LSP 留作阅读 OpenCode 源码时的专题）。
 3. **向量数据库 / Embedding RAG**：中小型代码仓库场景下，按需 `grep` / `glob` + `read` + 树状压缩往往比维护向量索引更准确且零外部服务依赖。
-4. **复杂终端 TUI 渲染框架**：不引入 React Ink / OpenTUI 等全屏终端渲染层；终端侧保持零依赖 `readline` + ANSI 流式输出，复杂可视化统一走 Paseo（经 ACP）或 Headless Server + Web 控制台。
+4. **重型全屏终端 TUI 框架**：不引入 React Ink / OpenTUI 等重型全屏终端渲染框架；终端侧采用 `pi` 同源的极简内联差分渲染引擎 `pi-tui`（保留原生回滚与复制）及零依赖 `readline` 非 TTY 降级，复杂多端可视化统一走 Paseo / Orca（经 ACP）或轻量自建 WebUI。
 5. **额外闭源厂商专有适配器**：暂不实现 Anthropic 原生适配器（当前无对应账号，后续若需要可按 `LLMProvider` 接口独立扩展 `src/ai/adapters/anthropic.ts`，不影响核心循环）。

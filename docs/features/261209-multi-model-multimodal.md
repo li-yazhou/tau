@@ -1,0 +1,72 @@
+# 特性设计：多模型底座、配置体系与多模态输入
+
+| 字段 | 内容 |
+| :--- | :--- |
+| **日期** | 2026-12-09 |
+| **状态** | `Planned`（`v0.3.0` 核心能力 A） |
+| **对应知识层** | L2（多厂商 AI 适配与多模态）+ L6（配置与运行时路由） |
+| **涉及包** | `@tau/ai`、`@tau/core`、`@tau/agent`、`@tau/cli` |
+| **关联文档** | [roadmap.md](../roadmap.md) · [261209-monorepo-workspace.md](./261209-monorepo-workspace.md) |
+
+---
+
+## 1. 背景与目标
+
+当前 Tau 仅依赖手写 `OpenAIProvider` 与 `.env` 中的单个 `TAU_PROVIDER` / `TAU_MODEL`，存在 4 个明显局限：
+1. 无法在会话中动态切换模型（`/model`）或调整思考强度（`reasoningEffort`）；
+2. `delegate_explore` 子 Agent 与 `SessionCompactor` 摘要强制复用昂贵主模型，无法做轻重模型分级路由；
+3. 仅支持纯文本 `ContentBlock`，无法输入报错截图、架构图或设计稿；
+4. 扩展 Gemini / DeepSeek / OpenRouter / 本地 Ollama 等厂商需手写维护各家差异补丁。
+
+**本特性目标**：在 `@tau/ai` 引入 `pi` 同源的 **`pi-ai`** 作为多厂商适配器（保留手写 `OpenAIProvider` 作为学习对照与零外部依赖兜底），建立分层 `tau.config.json` 配置体系，并全链路打通多模态图片与轻重模型路由。
+
+---
+
+## 2. 核心设计
+
+### 2.1 `@tau/ai` 协议扩展与 `pi-ai` 适配
+- **保留现有 `LLMProvider` 抽象**：`TauAgent` 不直接耦合 `pi-ai`；新增 `PiAiProvider`（`packages/ai/src/adapters/pi-ai.ts`）实现 `LLMProvider`，将 `pi-ai` 的统一流式事件映射为 Tau 的 `StreamEvent`（含 `text_delta`、`thinking_delta`、`tool_call_*`、`usage`、`done`）。
+- **多模态内容块扩展**：在 `ContentBlock` 中新增图片块：
+  ```typescript
+  export interface ImageBlock {
+    readonly type: "image";
+    readonly mimeType: "image/png" | "image/jpeg" | "image/webp" | "image/gif";
+    readonly data: string; // base64（序列化落盘时可存本地相对路径引用避免撑爆 JSONL）
+    readonly sourcePath?: string;
+  }
+  ```
+- **思考强度透传**：在 `StreamParams` 新增可选 `reasoningEffort?: "low" | "medium" | "high"`。
+
+### 2.2 分层配置体系（`tau.config.json`）
+- 加载优先级：**命令行参数 / 环境变量 > 项目级 `.tau/config.json` > 用户级 `~/.tau/config.json` > 内置默认**（Zod 严格校验）。
+- 支持命名 **Model Profiles** 与角色路由：
+  ```json
+  {
+    "defaultProfile": "main",
+    "routing": {
+      "explore": "fast",
+      "compact": "fast"
+    },
+    "profiles": {
+      "main": { "adapter": "pi-ai", "provider": "deepseek", "model": "deepseek-reasoner", "reasoningEffort": "medium" },
+      "fast": { "adapter": "openai", "provider": "ollama-cloud", "model": "deepseek-v4.1-flash:1017" }
+    }
+  }
+  ```
+- 严守安全红线：API Key 仍只通过环境变量或 `.env` 读取，配置文件仅引用 `apiKeyEnv` 名称，禁止明文落盘密钥。
+
+### 2.3 运行时 `/model` 切换与多模态输入入口
+- `TauAgent` 支持运行时切换 `model` / `provider` / `reasoningEffort`，并在 `JsonlSessionStore` 中记录元数据变更节点（不破坏树状历史）；
+- **CLI / TUI**：支持 `/model` 查看/交互选择 Profile、`/model <name>` 快速切换；支持在输入中以 `@path/to/image.png` 附带工作区图片（经 `PathGuard` 校验 + 大小上限保护）；
+- **WebUI / ACP**：同步支持图片附件透传与模型切换。
+
+---
+
+## 3. 实现清单
+
+- [ ] 在 `@tau/ai` 扩展 `ImageBlock` 与 `reasoningEffort` 类型，更新 `OpenAIProvider` 支持 `image_url`（base64 data URI）与推理强度参数
+- [ ] 在 `@tau/ai` 接入 `pi-ai` 适配器 `PiAiProvider` 并补齐事件映射与单元测试
+- [ ] 新增 Zod 校验的分层配置加载器（`~/.tau/config.json` + `.tau/config.json` + `.env` 兼容）与 `routing` 分级路由
+- [ ] 在 `TauAgent`、`SessionCompactor` 与 `delegate_explore` 接入轻重模型路由及运行时模型切换
+- [ ] 在 CLI / TUI 新增 `/model` 命令与 `@image` 本地图片挂载校验，并在 `JsonlSessionStore` 安全持久化图片引用
+- [ ] 补齐单元测试（配置合并、路由回退、多模态序列化与 `PiAiProvider` Mock 流测试）

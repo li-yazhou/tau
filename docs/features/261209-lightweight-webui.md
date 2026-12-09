@@ -1,0 +1,235 @@
+# 特性设计：轻量自建 WebUI 与 Snapshot-First 控制面
+
+| 字段 | 内容 |
+| :--- | :--- |
+| **日期** | 2026-12-09 |
+| **状态** | `Planned`（已定案，待实现） |
+| **对应知识层** | L6（全栈 Control Plane + 轻量 WebUI） |
+| **预计增量** | 后端控制面（`@tau/cli`）~250 行 + 前端（`@tau/web`）~600–800 行 |
+| **关联文档** | [roadmap.md](../roadmap.md) · [architecture.md](../architecture.md) · [261209-monorepo-workspace.md](./261209-monorepo-workspace.md) · [261204-control-plane-sandbox.md](./261204-control-plane-sandbox.md) · [261204-paseo-acp-integration.md](./261204-paseo-acp-integration.md) · [261204-observability-evals.md](./261204-observability-evals.md) |
+
+---
+
+## 1. 背景、定位与边界
+
+### 1.1 为什么自建简易 WebUI
+- **打通并吃透完整 Agent 全栈链路**：亲手串联「浏览器交互状态机 ↔ HTTP/SSE 控制面 ↔ `SessionManager` / `ApprovalCoordinator` ↔ `TauAgent` 内核」，掌握流式渲染、异步审批（HITL）、双队列纠偏（Steering / Follow-up）、断线恢复与白盒观测的端到端工程实践。
+- **补齐 CLI 与通用 ACP 客户端看不到的白盒能力**：直观展示 Tau 独有的**树状会话分支（`/tree` & `/checkout`）**、**Compaction 分界节点**、**TTFT / Token / Cache 命中率 Trace** 与 **带 Diff 的异步审批卡片**。
+
+### 1.2 Surface 明确分工（严守轻量化红线）
+- **日常桌面 / 远程 / 手机 / 多 Worktree 工作台**：通过标准 **ACP Surface** 接入 **Paseo / Orca** 等专业宿主，不重复造重型工作台。
+- **终端高频开发与脚本**：使用本地 **CLI**（`src/surfaces/cli.ts`）。
+- **自建 WebUI（本特性）**：严格控制在 **~600–800 行核心前端代码**，仅作为轻巧的本地调试台与全栈参考实现。
+
+> **明确不做（防膨胀边界）**：不做多窗格分屏、不做微信/飞书等 IM 渠道配对、不做 i18n 多语言系统、不做复杂手势弹簧分页、不做 Electron 桌面打包与内嵌伪终端。
+
+---
+
+## 2. 技术选型与架构设计
+
+### 2.1 依赖策略升级
+从本特性起，Tau 遵循 **“核心自研可控，外围善用聚焦依赖”**：
+- `src/core/`、`src/security/`、`src/session/` 继续保持零框架、纯自研、强类型契约；
+- 控制面网关与轻量前端选用成熟小巧的生态依赖，避免在路由拼接、流式 Markdown 防抖与 Diff 计算上重复造轮子：
+  - **后端控制面**：`hono` + `@hono/node-server`
+  - **前端工程（独立 `web/` 目录）**：`vite` + `react` + `typescript` + `tailwindcss`
+  - **前端聚焦组件库**：`streamdown` + `remark-gfm` + `remark-cjk-friendly`（流式 Markdown 防闪烁与中文标点加粗修复）、`diff`（审批 Diff 计算）、`lucide-react`（图标）
+
+### 2.2 传输方式决策：方案 A（REST + Snapshot-First 持久 SSE）
+对比「REST + 持久 SSE」与「WebSocket 全双工多路复用」，本特性采用 **方案 A**：
+1. **契合 Agent 流量特征**：用户低频发指令（POST）、模型高频流式吐事件（SSE），HTTP 状态码天然表达指令成败，无需手写 WebSocket 心跳、重连退避与 `requestId` 关联表。
+2. **吸收 Snapshot-First + Delta 同步范式**：
+   - 客户端订阅 `GET /sessions/:id/events` 时，**首帧立即下发完整 `snapshot`**（消息列表、会话树、挂起审批、运行状态、Trace 统计），后续只推增量事件；
+   - 断线重连、页面刷新或切换会话时，先保持旧视图不闪烁清空，收到新 `snapshot` 后原子替换，彻底消除“先拉 REST 再连流”的时间窗竞态与挂起审批丢失问题。
+3. **平滑兼容现有架构**：复用并升级现有 [server.ts](../../src/surfaces/server.ts)、[session-manager.ts](../../src/surfaces/session-manager.ts) 与 [approval-coordinator.ts](../../src/surfaces/approval-coordinator.ts)，同时保持已有 `tests/sandbox-server.test.ts` 全绿兼容。
+
+### 2.3 整体链路拓扑
+
+```mermaid
+flowchart LR
+  subgraph Client["web/ 轻量 SPA (Vite + React + Tailwind)"]
+    Sidebar["左侧栏: 会话列表 + 树状分支"]
+    Chat["主区: 流式对话 + Diff 审批 + 双队列输入"]
+    Drawer["顶部状态条 + Trace 观测抽屉"]
+  end
+
+  subgraph ControlPlane["src/surfaces/ (Hono Control Plane)"]
+    Routes["REST 指令端点 (run/steer/abort/approve/checkout/compact)"]
+    EventBus["SessionEventBus (Snapshot-First 持久 SSE)"]
+    Static["静态托管 web/dist"]
+  end
+
+  subgraph Runtime["SessionManager & Core"]
+    SM["SessionManager (多会话隔离)"]
+    AC["ApprovalCoordinator (HITL 挂起/超时)"]
+    Agent["TauAgent + JsonlSessionStore + SessionTracer"]
+  end
+
+  Sidebar --> Routes
+  Chat --> Routes
+  Routes --> SM
+  EventBus --> Chat
+  EventBus --> Sidebar
+  EventBus --> Drawer
+  SM --> Agent
+  SM --> AC
+  Agent --> EventBus
+  AC --> EventBus
+
+  classDef ui fill:#e8f4fd,stroke:#3b82f6,color:#1e293b
+  classDef gw fill:#fef3c7,stroke:#d97706,color:#1e293b
+  classDef core fill:#dcfce7,stroke:#16a34a,color:#1e293b
+  class Sidebar,Chat,Drawer ui
+  class Routes,EventBus,Static gw
+  class SM,AC,Agent core
+```
+
+### 2.4 Snapshot-First 订阅与异步审批时序
+
+```mermaid
+sequenceDiagram
+  participant UI as WebUI
+  participant GW as Hono Server
+  participant Bus as SessionEventBus
+  participant Engine as TauAgent
+  participant Approver as ApprovalCoordinator
+
+  UI->>GW: GET /sessions/:id/events (SSE)
+  GW->>Bus: subscribe(sessionId)
+  Bus-->>UI: event: snapshot (messages + tree + pendingApprovals + stats)
+
+  UI->>GW: POST /sessions/:id/run { prompt, async: true }
+  GW-->>UI: 202 Accepted { sessionId, running: true }
+  GW->>Engine: agent.run(prompt)
+  Engine-->>Bus: llm_event / tool_start / tool_progress
+  Bus-->>UI: event: delta (流式增量推送)
+
+  Engine->>Approver: requestApproval(req, signal)
+  Approver-->>Bus: approval_required (含 command / targetPath / diff)
+  Bus-->>UI: event: approval_required (弹出 Diff 审批卡)
+
+  UI->>GW: POST /sessions/:id/approve { approvalId, outcome }
+  GW->>Approver: resolve(approvalId, outcome)
+  Approver-->>Bus: approval_resolved
+  Bus-->>UI: event: approval_resolved (卡片自动消隐)
+  Approver-->>Engine: 返回审批结论，继续执行
+
+  Engine-->>Bus: turn_end + session_updated (最新 tree / stats)
+  Bus-->>UI: event: session_updated
+```
+
+---
+
+## 3. 模块结构规划
+
+```plaintext
+packages/
+├── agent/src/
+│   └── session-manager.ts       # 为每个 ManagedSession 挂接 SessionTracer 统计与统一事件转发（含 ApprovalCoordinator）
+├── cli/src/surfaces/
+│   ├── event-bus.ts             # 按 sessionId 广播实时事件的轻量 EventBus，支持快照装配与多订阅者扇出
+│   └── server.ts                # 基于 Hono 重构 REST + Snapshot-First SSE 控制面，并静态托管 packages/web/dist
+└── web/                         # @tau/web：独立轻量前端包（纯浏览器环境，共享 @tau/core 契约类型）
+    ├── package.json
+    ├── vite.config.ts           # 开发期代理 /sessions、/health 至 127.0.0.1:3030；构建产物输出至 packages/web/dist
+    ├── tsconfig.json
+    ├── index.html
+    └── src/
+        ├── main.tsx
+        ├── index.css
+        ├── api/
+        │   ├── types.ts         # 与后端对齐的 Snapshot / Delta / Tree / Trace 契约类型
+        │   └── client.ts        # REST 调用封装 + Snapshot-First EventSource/SSE 订阅与自动重连 Hook
+        ├── components/
+        │   ├── Sidebar.tsx      # 多会话创建/切换 + 树状分支图（点击 checkout）+ Compact 按钮
+        │   ├── MessageList.tsx  # streamdown 流式 Markdown + 可折叠 Working/Worked for 活动条 + Compaction 分界卡
+        │   ├── ApprovalCard.tsx # 实时挂起审批卡（内嵌 unified diff 视图 + 允许一次 / 本会话允许 / 拒绝）
+        │   ├── Composer.tsx     # 空闲直发；运行中支持 Follow-up / Steering 纠偏与 Abort 中断
+        │   └── TraceDrawer.tsx  # 顶部状态条 + 可折叠观测抽屉（TTFT / Token / Cache 命中率 / /context / 备份回滚）
+        └── App.tsx              # 轻量顶层状态组合（无重型状态管理库）
+```
+
+---
+
+## 4. 协议与接口设计
+
+### 4.1 快照与流式事件契约
+
+```typescript
+export interface SessionSnapshot {
+  readonly sessionId: string;
+  readonly running: boolean;
+  readonly leafId: string | null;
+  readonly model: string;
+  readonly provider: string;
+  readonly messages: readonly Message[];
+  readonly tree: readonly SessionTreeNode[];
+  readonly pendingApprovals: readonly PendingApprovalSnapshot[];
+  readonly stats: SessionStatsSummary;
+}
+
+export type SessionSseEnvelope =
+  | { readonly type: "snapshot"; readonly data: SessionSnapshot }
+  | { readonly type: "agent_event"; readonly event: AgentEvent }
+  | { readonly type: "session_updated"; readonly data: Pick<SessionSnapshot, "running" | "leafId" | "tree" | "stats"> }
+  | { readonly type: "error"; readonly message: string };
+```
+
+### 4.2 服务端点清单
+
+| 端点 | 方法 | 作用 | 备注 |
+| :--- | :--- | :--- | :--- |
+| `/health` | `GET` | 服务健康与运行时元信息（模型、版本、工作区） | 保留向下兼容 |
+| `/sessions` | `GET` / `POST` | 列举与创建多会话 | 保留向下兼容 |
+| `/sessions/:id/events` | `GET` | **新增**：Snapshot-First 持久 SSE 事件流 | 首帧 `snapshot`，后续增量帧 + 心跳注释防断连 |
+| `/sessions/:id/run` | `POST` | 触发模型执行 | 支持 `{ prompt, async: true }` 立刻返回 `202` 由持久流推送；保留默认同步 SSE 行为兼容旧测试 |
+| `/sessions/:id/steer` | `POST` | 运行中注入 Steering 纠偏 | 保留向下兼容 |
+| `/sessions/:id/followup` | `POST` | **新增**：运行中注入 Follow-up 排队指令 | 对接 `TauAgent.followUp()` |
+| `/sessions/:id/abort` | `POST` | 中断当前运行轮次 | 保留向下兼容 |
+| `/sessions/:id/approve` | `POST` | 审批响应（`allow_once` / `allow_session` / `deny`） | 保留向下兼容 |
+| `/sessions/:id/messages` | `GET` | 拉取当前分支消息与挂起审批 | 保留向下兼容 |
+| `/sessions/:id/tree` | `GET` | 拉取会话分支树 | 保留向下兼容 |
+| `/sessions/:id/checkout` | `POST` | 无损切换分支并广播 `session_updated` | 保留向下兼容 |
+| `/sessions/:id/compact` | `POST` | 触发摘要压缩并广播 `session_updated` | 保留向下兼容 |
+| `/sessions/:id/stats` | `GET` | **新增**：读取当前会话 `SessionTracer` 汇总指标 | 含 TTFT、Token、Cache 命中率与工具分布 |
+| `/*` | `GET` | 静态托管 `web/dist`（SPA fallback）；未构建时回退内置极简页面 | 单端口开箱即用 |
+
+### 4.3 审批 Diff 预览增强
+- 当 `write` / `edit` 触发 L1 审批时，策略层或审批请求在 `details` / 扩展字段中附带变更前后的精简 Diff（或目标路径与新旧片段）；前端用 `diff` 库直接渲染红绿行级差异，避免“盲批”。
+
+---
+
+## 5. 前端交互与体验细节（克制高质）
+
+1. **流式活动折叠条（`Working for / Worked for`）**：
+   - 运行中展示实时步骤与计时器（思考链 + 当前工具进度）；
+   - 轮次结束后默认折叠为单行摘要（如 `Worked for 4.2s · 3 tool calls`），点击可展开完整思考与工具入参/出参。
+2. **双队列输入体验（Composer）**：
+   - 空闲态：`Enter` 发送，`Shift+Enter` 换行；
+   - 运行态：保留输入框可用，允许用户一键选择 **Steering（立即插队纠偏）** 或 **Follow-up（本轮结束顺延执行）**，并置顶 **Abort** 中止按钮。
+3. **树状分支可视化（Sidebar）**：
+   - 展示 `JsonlSessionStore` 树节点缩进、当前 `leafId` 高亮与 `compaction` 节点标记；点击任意节点即可无损 `/checkout` 分支。
+4. **断线无闪烁恢复**：
+   - SSE 断开时仅在顶部状态栏提示“重连中”，保留当前对话画面；重连成功收到首帧 `snapshot` 后原子对齐。
+5. **开发与启动脚本**（根 `package.json`）：
+   - `pnpm web:dev`：启动 Vite HMR（代理至 `127.0.0.1:3030`）；
+   - `pnpm web:build`：打包生产产物至 `web/dist`；
+   - `pnpm serve`：单端口启动 Hono 控制面并直接托管 `web/dist`。
+
+---
+
+## 6. 验收标准与实现清单
+
+### 验收标准
+- 根工程 `./node_modules/.bin/tsc --noEmit`、`./node_modules/.bin/vitest run`（含原有 `tests/sandbox-server.test.ts` 与新增 Snapshot-First 持久流/Follow-up/Stats 单测）全绿；
+- `web/` 工程 TypeScript 类型检查与 `vite build` 零报错；
+- 实机执行 `pnpm web:build && pnpm serve` 后，在浏览器端完整走通：创建会话 → 流式对话（含 Thinking / Tool 折叠）→ 触发 L1/L2 审批并展示 Diff → 批准恢复 → 运行中 Steering / Abort → 树状分支 Checkout → 查看 Trace 统计 → 刷新页面状态无损恢复。
+
+### 实现清单
+- [ ] 在根工程安装 `hono`、`@hono/node-server` 与 `diff`（及 `@types/diff`），配置 `pnpm-workspace.yaml` 支持 `web/` 子工程
+- [ ] 新增 `src/surfaces/event-bus.ts`，并在 `SessionManager` 接入 `SessionTracer` 与事件广播
+- [ ] 基于 Hono 重构 `src/surfaces/server.ts`，实现 `GET /sessions/:id/events`（Snapshot-First 持久 SSE）、异步 `POST /run`、`POST /followup`、`GET /stats` 与 `web/dist` 静态托管，保持旧 API 兼容
+- [ ] 在审批流程补充 `write`/`edit` 改动预览信息，便于前端渲染统一 Diff
+- [ ] 搭建轻量 `web/` 工程（Vite + React + TS + Tailwind + `streamdown` + `remark-cjk-friendly` + `diff` + `lucide-react`），实现 Sidebar、MessageList、ApprovalCard、Composer 与 TraceDrawer
+- [ ] 补齐服务端单测（Snapshot 首帧、多订阅者广播、断线重连恢复、异步审批消隐、Follow-up 与 Stats）并完成浏览器实机验收
+- [ ] 同步更新 `docs/roadmap.md` 状态与 `CHANGELOG.md` `[Unreleased]` 区块

@@ -18,7 +18,7 @@
   - **只读检索、输出外部化、韧性护栏与子 Agent 并发**：`glob`/`grep` 只读检索、超长输出落盘 `.tau/outputs/`、`RetryingProvider` 指数退避重试、`DoomLoopDetector` 熔断、相邻只读并发批次与 `delegate_explore` 只读子 Agent（见 [docs/features/261204-retrieval-resilience-subagent.md](docs/features/261204-retrieval-resilience-subagent.md)）。
   - **多会话控制面、异步审批与 Docker 沙箱扩展**：跨平台 `DockerExecutor`（`TAU_SANDBOX=docker`）、`SessionManager` 多会话隔离、`ApprovalCoordinator` 异步审批挂起恢复与新版 Headless SSE Control Plane（见 [docs/features/261204-control-plane-sandbox.md](docs/features/261204-control-plane-sandbox.md)）。
   - **可观测性、离线回放与 Trajectory Evals（`v0.2.0` 六层闭环收官）**：`SessionTracer`（TTFT/Token/Cache 命中率 + `.tau/traces.jsonl` + CLI `/stats`）、JSONL 时间线与确定性离线 `ReplayProvider`、`evals/` Trajectory Evals 框架（`pnpm eval` / `pnpm eval:live`，见 [docs/features/261204-observability-evals.md](docs/features/261204-observability-evals.md)），以及 `src/version.ts` 唯一版本号真相源与 `scripts/release.mjs` 发版脚本。
-- **特性路线图**：[docs/roadmap.md](docs/roadmap.md) 首轮规划的 L1–L6 全部核心特性已完成（`v0.2.0`）；后续按实战使用反馈增量演进（Electron 桌面端保持 `⏸️ 暂缓`，见 [docs/rfp/261203-electron-desktop-surface.md](docs/rfp/261203-electron-desktop-surface.md)）。
+- **特性路线图**：[docs/roadmap.md](docs/roadmap.md) 首轮规划的 L1–L6 全部核心特性已完成（`v0.2.1`）；新一轮 **`v0.3.0` 全景蓝图**已定案（8 项特性按序推进：5 包 `pi` 风格 Monorepo 架构演进 → 轻量自建 WebUI 与 Snapshot-First 控制面 → 多模型 `pi-ai` 与多模态 → Bash AST / Diff & Undo / Plan Mode → 上下文 Pruner 与工具提质 → 全局 `tau` CLI / ACP 二期 / Remote MCP → `pi-tui` 交互终端 → 扩展契约与 Evals 多模型基准台），远程与重型桌面工作台继续通过 ACP 对接 Paseo / Orca 等专业宿主（Electron 桌面端保持 `⏸️ 暂缓`，见 [docs/rfp/261203-electron-desktop-surface.md](docs/rfp/261203-electron-desktop-surface.md)）。
 
 ---
 
@@ -42,13 +42,13 @@
 
 ## 3. 架构硬约束与 Non-Goals
 
-- **单向分层与零重型依赖**：严格遵守 [docs/architecture.md](docs/architecture.md) 中的依赖方向表——核心循环 `src/core/` 只依赖抽象接口，不耦合具体厂商、存储、沙箱或 UI；避免引入庞大第三方 Agent/SDK 框架，保持全仓库精炼可读。
+- **单向分层与聚焦依赖策略**：严格遵守 [docs/architecture.md](docs/architecture.md) 中的依赖方向表——核心层（`src/core/`、`src/security/`、`src/session/`）保持自研可控、只依赖抽象接口，不耦合具体厂商、存储、沙箱或 UI；外围层（协议适配、Web 控制面、轻量 WebUI、CLI/工具链）允许按需引入成熟、聚焦的轻量依赖，但禁止引入庞大第三方 Agent 编排框架。
 - **安全底线红线（不可回归）**：任何文件修改/命令执行默认走 Fail-Closed 审批（未注入审批器即拒绝）、覆写前强制自动备份、物理删除（`rm` / `unlink` / `git clean` 等）永久硬禁、macOS 下默认启用 `SeatbeltExecutor` 锁死工作区写边界（详见 [docs/features/261204-safety-guardrails.md](docs/features/261204-safety-guardrails.md)）。
 - **明确不做（Non-Goals）**：
   1. 不做重型沙箱内核（Firecracker / 自研 seccomp / 容器编排集群），仅做轻量 `CommandExecutor` 包装。
   2. 不做完整 LSP 客户端集成。
   3. 不做向量数据库 / Embedding RAG。
-  4. 不引入复杂终端 TUI 渲染框架（如 React Ink / OpenTUI）。
+  4. 不引入重型全屏终端 TUI 框架（如 React Ink / OpenTUI）；交互终端仅采用轻量内联差分引擎 `pi-tui` 并保留 `readline` 非 TTY 降级。
   5. 暂不做 Anthropic 专有适配器（用户无对应账号）。
 
 ---

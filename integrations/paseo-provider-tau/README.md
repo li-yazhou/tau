@@ -41,7 +41,7 @@ paseo plugin logs paseo-provider-tau
 
 ## Configuration Overrides
 
-By default, `server/provider.ts` auto-detects the parent Tau checkout relative to this plugin folder and launches `<tau-root>/node_modules/.bin/tsx <tau-root>/src/surfaces/acp.ts`.
+By default, `server/provider.ts` auto-detects the parent Tau checkout relative to this plugin folder and launches `<tau-root>/node_modules/.bin/tsx <tau-root>/packages/cli/src/surfaces/acp.ts`.
 
 You can override launch resolution with environment variables:
 

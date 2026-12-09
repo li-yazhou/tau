@@ -3,7 +3,7 @@
 | 字段 | 内容 |
 | :--- | :--- |
 | **日期** | 2026-12-09 |
-| **状态** | `Planned`（`v0.3.0` 第 0 步，结构前置） |
+| **状态** | `Done`（已完成，通过 `tsc -b`、`tsconfig.check.json`、77/77 单测、3/3 离线 Eval 与 Paseo 插件类型检查） |
 | **对应知识层** | 全栈工程基础设施（TypeScript Monorepo / Project References / 分层测试） |
 | **预计增量** | 结构迁移 + Workspace / TS / Vitest / CI / Release / Paseo 入口适配（零业务逻辑变更） |
 | **关联文档** | [roadmap.md](../roadmap.md) · [architecture.md](../architecture.md) · [releasing.md](../releasing.md) · [261209-lightweight-webui.md](./261209-lightweight-webui.md) |
@@ -25,6 +25,7 @@
 flowchart TB
   WEB["@tau/web (packages/web) · 浏览器轻量 SPA (下一步初始化)"]
   CLI["@tau/cli (packages/cli) · tau bin / CLI / pi-tui / ACP / Hono Server"]
+  EVALS["@tau/evals (packages/evals) · 私有 Trajectory Evals 基准套件"]
   AGENT["@tau/agent (packages/agent) · Tools / Sandbox / Skills / MCP / SessionManager / Runtime"]
   CORE["@tau/core (packages/core) · TauAgent / Session / Security / Extensions / Observability"]
   AI["@tau/ai (packages/ai) · LLMProvider / Retry / OpenAI & pi-ai 适配 / Multimodal"]
@@ -33,6 +34,9 @@ flowchart TB
   CLI --> AGENT
   CLI --> CORE
   CLI --> AI
+  EVALS --> AGENT
+  EVALS --> CORE
+  EVALS --> AI
   AGENT --> CORE
   AGENT --> AI
   CORE --> AI
@@ -41,10 +45,12 @@ flowchart TB
   classDef app fill:#fef3c7,stroke:#d97706,color:#1e293b
   classDef core fill:#dcfce7,stroke:#16a34a,color:#1e293b
   classDef base fill:#f3e8ff,stroke:#7c3aed,color:#1e293b
+  classDef eval fill:#fce7f3,stroke:#db2777,color:#1e293b
   class WEB ui
   class CLI,AGENT app
   class CORE core
   class AI base
+  class EVALS eval
 ```
 
 | 包名 | 目录 | 对标 `pi-mono` | 迁入现有代码 | 允许依赖边界 |
@@ -54,8 +60,9 @@ flowchart TB
 | **`@tau/agent`** | `packages/agent` | `pi-coding-agent` (SDK) | `src/tools/`、`src/skills/`、`src/mcp/`、`src/surfaces/session-manager.ts`、`src/surfaces/approval-coordinator.ts` + 后续抽离的 `runtime.ts` | 依赖 `@tau/core`、`@tau/ai` 及工具/协议依赖（MCP SDK、`tinyglobby`、`defuddle`、`jiti`）；可作为完整可编程 Agent SDK 独立嵌入 |
 | **`@tau/cli`** | `packages/cli` | `pi-coding-agent` (CLI/TUI) | `src/surfaces/{cli,acp,server,banner}.ts` + 后续 `tui.ts`、`event-bus.ts` | 保持极致薄壳，仅承载交互与网关入口；依赖 `@tau/agent`、`@tau/core`、`@tau/ai` 及入口依赖（`commander`、`pi-tui`、`hono`、ACP SDK） |
 | **`@tau/web`** | `packages/web` | `pi-web-ui` | 第 0 步不建空壳，紧随下一步「轻量自建 WebUI」特性初始化 | 纯浏览器端依赖（`react`、`streamdown`、`diff`、`lucide-react`），构建产物由 `@tau/cli` 静态托管 |
+| **`@tau/evals`** | `packages/evals` | `pi-evals`（最新 `pi` 1.8） | 原根 `evals/` 与 `tests/observability-evals.test.ts` | 私有评测工作区包（`"private": true`），依赖 `@tau/agent` / `@tau/core` / `@tau/ai`，独立隔离评测工具链与多模型基准依赖 |
 
-> 命名与私有策略：根 `package.json`（`"name": "tau"`, `"private": true`）仅作 Workspace Root；5 个内部包统一命名 `@tau/*` 并标记 `"private": true`（未来若公开发布至 npm 再评估 scope 调整）。
+> 命名与私有策略：根 `package.json`（`"name": "tau"`, `"private": true`）仅作 Workspace Root；内部包统一命名 `@tau/*` 并标记 `"private": true`（未来若公开发布至 npm 再评估 scope 调整）。
 
 ---
 
@@ -70,9 +77,9 @@ flowchart TB
 | **`packages/agent/tests/`** | `tools.test.ts`、`web-search.test.ts`、`skills-memory-loader.test.ts`、`resilience-subagent.test.ts`、`security.test.ts`、`extensions.test.ts` | 验证工具、安全策略与扩展钩子在真实工具上的完整联动；仅依赖 `@tau/agent`、`@tau/core`、`@tau/ai`（Node） |
 | **`packages/cli/tests/`** | `banner.test.ts`、`acp.test.ts`、`sandbox-server.test.ts`、`mcp.test.ts`（含 ACP 桥接验证） | 依赖 `@tau/cli` 及下层包（Node） |
 | **`packages/web/tests/`** | 后续轻量 WebUI 前端测试 | 独立浏览器 DOM 测试环境（`happy-dom` / `jsdom`），与 Node 包彻底隔离 |
-| **根 `tests/`** | `observability-evals.test.ts` | 横跨 `evals/` 与全包的根端到端测试（Node） |
+| **`packages/evals/tests/`** | `observability-evals.test.ts` | 归位 `@tau/evals`，横跨可观测与 Trajectory Evals 套件（Node），根目录不再散落 `tests/` 与 `evals/` |
 
-- **运行方式**：根目录提供统一的 `vitest.config.ts`（支持 `pnpm test` 一次性全跑，也支持 `vitest run packages/core` 或 `pnpm --filter @tau/core test` 按包单跑）；后续各包新增纯单测均就近落入对应 `packages/<pkg>/tests/`。
+- **运行方式**：根目录提供统一的 `vitest.config.ts`（统一扫描 `packages/*/tests/**/*.test.ts`，支持 `pnpm test` 一次性全跑，也支持 `vitest run packages/core` 或 `pnpm --filter @tau/core test` 按包单跑）；后续各包新增纯单测均就近落入对应 `packages/<pkg>/tests/`。
 
 ---
 
@@ -103,9 +110,9 @@ flowchart TB
 - `integrations/paseo-provider-tau` 的 `tsc --noEmit` 通过且指向新 ACP 入口。
 
 ### 实现清单
-- [ ] 更新 `pnpm-workspace.yaml`、根 `package.json` 与 `tsconfig.base.json` / 根 `tsconfig.json`，建立 `packages/{ai,core,agent,cli}` 4 个后端包骨架与 TypeScript Project References
-- [ ] 将现有 `src/` 按 4 包职责无损迁移至 `packages/{ai,core,agent,cli}/src/`（含 `SessionManager` 与 `ApprovalCoordinator` 归位 `@tau/agent`，`version.ts` 归位 `@tau/core`），补齐各包 `package.json`、`tsconfig.json` 与 `src/index.ts` 导出
-- [ ] 配置根 `vitest.config.ts`（`@tau/*` 源码直读映射 + 全包/根测试发现），并将 15 个既有测试按单向依赖归位至 `packages/{ai,core,agent,cli}/tests/` 与根 `tests/`
-- [ ] 更新 `evals/`、根脚本、`integrations/paseo-provider-tau/`（入口路径与文档）、`.github/workflows/ci.yml` 与 `scripts/release.mjs`
-- [ ] 跑通全量 `typecheck`、`vitest run`（全量 + 单包验证）、`eval --mock` 与 `paseo-provider-tau` 类型检查
-- [ ] 同步更新 `docs/architecture.md` 模块路径、`docs/roadmap.md` 状态与 `CHANGELOG.md` `[Unreleased]` 区块
+- [x] 更新 `pnpm-workspace.yaml`、根 `package.json` 与 `tsconfig.base.json` / 根 `tsconfig.json`，建立 `packages/{ai,core,agent,cli,evals}` 工作区包骨架与 TypeScript Project References
+- [x] 将现有 `src/` 与 `evals/` 按职责无损迁移至 `packages/{ai,core,agent,cli,evals}/src/`（含 `SessionManager` 与 `ApprovalCoordinator` 归位 `@tau/agent`，`version.ts` 归位 `@tau/core`），补齐各包 `package.json`、`tsconfig.json` 与 `src/index.ts` 导出
+- [x] 配置根 `vitest.config.ts`（`@tau/*` 源码直读映射 + 全包 `packages/*/tests/**/*.test.ts` 发现），并将 15 个既有测试按严格单向依赖全部归位至 `packages/{ai,core,agent,cli,evals}/tests/`（顺带补齐 6 个测试文件的严格类型标注）
+- [x] 更新根脚本、`integrations/paseo-provider-tau/`（入口路径与文档）、`.github/workflows/ci.yml`（沿用根脚本自动适配）与 `scripts/release.mjs`（锁定同步全包与 Paseo 插件版本）
+- [x] 跑通全量 `typecheck`（`tsc -b` + `tsconfig.check.json`）、`vitest run`（全量 15/15 77 tests + 单包验证）、`eval --mock`（3/3）与 `paseo-provider-tau` 类型检查
+- [x] 同步更新 `docs/architecture.md` 模块路径、`docs/roadmap.md` 状态与 `CHANGELOG.md` `[Unreleased]` 区块

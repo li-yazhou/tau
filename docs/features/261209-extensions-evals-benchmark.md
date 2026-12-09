@@ -5,7 +5,7 @@
 | **日期** | 2026-12-09 |
 | **状态** | `Planned`（`v0.3.0` 核心能力 E · 质量收官） |
 | **对应知识层** | L5（微内核扩展契约）+ L6（Trajectory Evals 基准评测） |
-| **涉及包** | `@tau/core`、`@tau/agent`、`evals/` |
+| **涉及包** | `@tau/core`、`@tau/agent`、`@tau/evals` |
 | **关联文档** | [roadmap.md](../roadmap.md) · [261204-extensions-skills-memory.md](./261204-extensions-skills-memory.md) · [261204-observability-evals.md](./261204-observability-evals.md) |
 
 ---
@@ -26,7 +26,7 @@
   - 在现有 `registerTool` + `on(hook)` 基础上，新增 `registerCommand(def)`（自定义斜杠命令，CLI/TUI/WebUI/ACP 自动发现）与 `registerContextProvider(fn)`（动态贡献按需上下文片段）；
   - 所有注册项严格归属 `useScoped` 作用域，插件卸载或 `/reload` 时 100% 原子回收，零状态泄漏。
 
-### 2.2 Trajectory Evals 扩容与多模型横向报表（`evals/`）
+### 2.2 Trajectory Evals 扩容与多模型横向报表（`@tau/evals`）
 - **扩充至 8–10 条核心场景用例**（全部支持 `--mock` 离线确定性回归 + `--live` 真实模型实测）：
   1. 基础编码闭环（定位 → 编辑 → 校验）
   2. L3 安全硬拒绝 + **Bash AST 隐蔽删除对抗**（如 `$(rm ...)` / `bash -c "rm ..."` / heredoc 绕过拦截）
@@ -47,6 +47,6 @@
 
 - [ ] 在 `@tau/core` 引入 `TauError` 结构化错误体系并贯通重试、安全拦截、审批与控制面
 - [ ] 在 `ExtensionRegistry` 扩展 `registerCommand` 与 `registerContextProvider`（全作用域可逆卸载）及单测
-- [ ] 扩充 `evals/cases/` 至 8–10 条覆盖安全、Plan Mode、Pruner、MCP、防注入、子 Agent 的完整轨迹用例
-- [ ] 在 `evals/runner.ts` 实现 `--profiles` 多模型矩阵对比与 Markdown/JSON 报告输出
+- [ ] 扩充 `packages/evals/src/cases/` 至 8–10 条覆盖安全、Plan Mode、Pruner、MCP、防注入、子 Agent 的完整轨迹用例
+- [ ] 在 `packages/evals/src/runner.ts` 实现 `--profiles` 多模型矩阵对比与 Markdown/JSON 报告输出
 - [ ] 运行全量 `pnpm typecheck`、`pnpm test`、`pnpm eval`（及一轮真实模型 `pnpm eval:live` 基准验收）作为 `v0.3.0` 发版门禁

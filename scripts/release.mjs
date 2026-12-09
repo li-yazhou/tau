@@ -7,6 +7,12 @@ import { fileURLToPath } from "node:url";
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const PACKAGE_FILES = [
   resolve(ROOT, "package.json"),
+  resolve(ROOT, "packages/ai/package.json"),
+  resolve(ROOT, "packages/core/package.json"),
+  resolve(ROOT, "packages/agent/package.json"),
+  resolve(ROOT, "packages/cli/package.json"),
+  resolve(ROOT, "packages/evals/package.json"),
+  resolve(ROOT, "packages/web/package.json"),
   resolve(ROOT, "integrations/paseo-provider-tau/package.json"),
 ];
 const CHANGELOG_PATH = resolve(ROOT, "CHANGELOG.md");
@@ -116,7 +122,11 @@ function main() {
 
   if (!skipChecks && !dryRun) {
     console.log("[release] Running typecheck and tests...");
-    execFileSync(resolve(ROOT, "node_modules/.bin/tsc"), ["--noEmit"], {
+    execFileSync(resolve(ROOT, "node_modules/.bin/tsc"), ["-b"], {
+      cwd: ROOT,
+      stdio: "inherit",
+    });
+    execFileSync(resolve(ROOT, "node_modules/.bin/tsc"), ["--noEmit", "-p", "tsconfig.check.json"], {
       cwd: ROOT,
       stdio: "inherit",
     });

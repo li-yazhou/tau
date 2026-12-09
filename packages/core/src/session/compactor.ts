@@ -1,0 +1,111 @@
+import { randomUUID } from "node:crypto";
+import type { LLMProvider, Message } from "@tau/ai";
+import type { SessionEntry } from "./types.js";
+
+export interface CompactorOptions {
+  provider: LLMProvider;
+  model: string;
+  /** Rough character threshold (~4 chars per token) before auto-compaction triggers */
+  maxEstimatedTokens?: number;
+}
+
+const COMPACTION_SYSTEM_PROMPT =
+  "You are a concise technical summarizer. Summarize the conversation history into a dense, factual checkpoint preserving key decisions, file paths, tool results, and remaining TODOs. Keep it under 400 words.";
+
+/**
+ * Rough token estimator (~4 chars per token for mixed English/code, conservative for CJK).
+ */
+export function estimateMessagesTokens(messages: readonly Message[]): number {
+  let chars = 0;
+  for (const msg of messages) {
+    for (const block of msg.content) {
+      switch (block.type) {
+        case "text":
+          chars += block.text.length;
+          break;
+        case "thinking":
+          chars += block.thinking.length;
+          break;
+        case "tool_use":
+          chars += block.name.length + JSON.stringify(block.input).length;
+          break;
+        case "tool_result":
+          chars += block.content.length;
+          break;
+      }
+    }
+  }
+  return Math.ceil(chars / 3.5);
+}
+
+/**
+ * Compacts long conversation histories by generating a summary entry (SessionEntry type: "compaction")
+ * without deleting any historical nodes in the append-only tree.
+ */
+export class SessionCompactor {
+  private readonly provider: LLMProvider;
+  private readonly model: string;
+  private readonly maxEstimatedTokens: number;
+
+  constructor(options: CompactorOptions) {
+    this.provider = options.provider;
+    this.model = options.model;
+    this.maxEstimatedTokens = options.maxEstimatedTokens ?? 24_000;
+  }
+
+  shouldCompact(messages: readonly Message[]): boolean {
+    return estimateMessagesTokens(messages) >= this.maxEstimatedTokens;
+  }
+
+  async compact(params: {
+    messages: readonly Message[];
+    parentId: string | null;
+    signal: AbortSignal;
+  }): Promise<Extract<SessionEntry, { type: "compaction" }>> {
+    const transcript = params.messages
+      .map((m) => {
+        const body = m.content
+          .map((b) => {
+            if (b.type === "text") return b.text;
+            if (b.type === "tool_use") return `[tool_use:${b.name}(${JSON.stringify(b.input)})]`;
+            if (b.type === "tool_result") return `[tool_result:${b.content.slice(0, 500)}]`;
+            return "";
+          })
+          .filter(Boolean)
+          .join("\n");
+        return `${m.role.toUpperCase()}:\n${body}`;
+      })
+      .join("\n\n---\n\n");
+
+    let summary = "";
+    for await (const ev of this.provider.stream({
+      model: this.model,
+      systemPrompt: COMPACTION_SYSTEM_PROMPT,
+      messages: [
+        {
+          role: "user",
+          content: [{ type: "text", text: `Summarize this conversation:\n\n${transcript}` }],
+          timestamp: Date.now(),
+        },
+      ],
+      tools: [],
+      signal: params.signal,
+    })) {
+      if (ev.type === "text_delta") {
+        summary += ev.delta;
+      } else if (ev.type === "error") {
+        throw ev.error;
+      }
+    }
+
+    const cleanedSummary = summary.trim() || "(empty summary)";
+    return {
+      id: randomUUID(),
+      parentId: params.parentId,
+      timestamp: Date.now(),
+      type: "compaction",
+      summary: cleanedSummary,
+      compactedUpToId: params.parentId ?? "root",
+    };
+  }
+}

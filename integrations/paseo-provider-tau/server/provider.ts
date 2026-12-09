@@ -15,7 +15,7 @@ const DEFAULT_TAU_ROOT = resolve(
  * Resolves the command tuple that launches tau's ACP stdio server.
  * Priority:
  * 1. `TAU_ACP_BIN` (explicit executable, e.g. a globally linked `tau-acp`)
- * 2. `TAU_ROOT` (or auto-detected repo root relative to this plugin) using its local `tsx` binary + `src/surfaces/acp.ts`
+ * 2. `TAU_ROOT` (or auto-detected repo root relative to this plugin) using its local `tsx` binary + `packages/cli/src/surfaces/acp.ts`
  * Note: Users can also override the command directly in `~/.paseo/config.json` under `agents.providers.tau.command`.
  */
 export function resolveTauAcpCommand(): readonly [string, ...string[]] {
@@ -26,7 +26,7 @@ export function resolveTauAcpCommand(): readonly [string, ...string[]] {
 
   const tauRoot = resolve(process.env["TAU_ROOT"]?.trim() || DEFAULT_TAU_ROOT);
   const localTsx = join(tauRoot, "node_modules", ".bin", "tsx");
-  const acpEntry = join(tauRoot, "src", "surfaces", "acp.ts");
+  const acpEntry = join(tauRoot, "packages", "cli", "src", "surfaces", "acp.ts");
 
   if (existsSync(localTsx)) {
     return [localTsx, acpEntry];

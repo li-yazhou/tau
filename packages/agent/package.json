@@ -1,0 +1,23 @@
+{
+  "name": "@tau/agent",
+  "version": "0.2.1",
+  "description": "Tau programmable agent SDK: built-in tools, sandboxes, skills, MCP client, session manager, and approval coordinator.",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --config ../../vitest.config.ts tests"
+  },
+  "dependencies": {
+    "@tau/ai": "workspace:*",
+    "@tau/core": "workspace:*",
+    "zod": "^3.24.2"
+  }
+}

@@ -8,6 +8,21 @@ importers:
 
   .:
     dependencies:
+      '@tau/agent':
+        specifier: workspace:*
+        version: link:packages/agent
+      '@tau/ai':
+        specifier: workspace:*
+        version: link:packages/ai
+      '@tau/cli':
+        specifier: workspace:*
+        version: link:packages/cli
+      '@tau/core':
+        specifier: workspace:*
+        version: link:packages/core
+      '@tau/evals':
+        specifier: workspace:*
+        version: link:packages/evals
       zod:
         specifier: ^3.24.2
         version: 3.25.76
@@ -24,6 +39,53 @@ importers:
       vitest:
         specifier: ^3.1.3
         version: 3.2.7(@types/node@22.20.7)(tsx@4.23.15)
+
+  packages/agent:
+    dependencies:
+      '@tau/ai':
+        specifier: workspace:*
+        version: link:../ai
+      '@tau/core':
+        specifier: workspace:*
+        version: link:../core
+      zod:
+        specifier: ^3.24.2
+        version: 3.25.76
+
+  packages/ai: {}
+
+  packages/cli:
+    dependencies:
+      '@tau/agent':
+        specifier: workspace:*
+        version: link:../agent
+      '@tau/ai':
+        specifier: workspace:*
+        version: link:../ai
+      '@tau/core':
+        specifier: workspace:*
+        version: link:../core
+
+  packages/core:
+    dependencies:
+      '@tau/ai':
+        specifier: workspace:*
+        version: link:../ai
+      zod:
+        specifier: ^3.24.2
+        version: 3.25.76
+
+  packages/evals:
+    dependencies:
+      '@tau/agent':
+        specifier: workspace:*
+        version: link:../agent
+      '@tau/ai':
+        specifier: workspace:*
+        version: link:../ai
+      '@tau/core':
+        specifier: workspace:*
+        version: link:../core
 
 packages:
 

@@ -185,15 +185,17 @@ graph LR
 
 ---
 
-## 四、单向依赖约束（架构护栏）
+## 四、单向依赖约束与 Monorepo 编译期护栏
 
-| 层级 | 允许依赖 | 严禁依赖 |
-| :--- | :--- | :--- |
-| `src/ai/` | Node 标准库、`ai/types` | `core`、`tools`、`session`、`surfaces` |
-| `src/session/` | `ai/types`、`ai/provider`（仅 `compactor`） | `core`、`tools`、`extensions`、`surfaces` |
-| `src/tools/` | `core/tool`（接口）、Node 标准库 | `surfaces`、`session` |
-| `src/extensions/` | `ai/types`、`core/tool` | `surfaces`（审批交互通过回调注入解耦） |
-| `src/core/` | `ai`、`session`、`extensions` 的**抽象接口** | 具体厂商实现、具体 CLI/HTTP 入口 |
-| `src/surfaces/` | 装配所有具体实现（Composition Root） | — |
+从 `v0.3.0` 周期起，仓库演进为 `pi` 风格 pnpm Workspace Monorepo，由 `package.json` `workspace:*` 与 TypeScript Project References (`tsc -b`) 在编译期强制锁死以下单向包依赖：
 
-相关文档：[基线原始设计](./archive/nano-pi-design.md) · [开发路线图](./roadmap.md) · [安全底线设计](./features/261204-safety-guardrails.md) · [ACP 与 Paseo 接入](./features/261204-paseo-acp-integration.md) · [TS Agent Harness 指南](./notes/ts-agent-harness-guide.md)
+| 包名 | 目录 | 对应内部模块 | 允许依赖 | 严禁依赖 |
+| :--- | :--- | :--- | :--- | :--- |
+| **`@tau/ai`** | `packages/ai` | `types` / `provider` / `retry` / `adapters` | Node 标准库、聚焦模型适配库 | `@tau/core`、`@tau/agent`、`@tau/cli`、`@tau/web` |
+| **`@tau/core`** | `packages/core` | `core` / `session` / `security` / `extensions` / `observability` / `version` | `@tau/ai`、`zod` 及聚焦解析/安全库 | `@tau/agent`、`@tau/cli`、`@tau/web`、具体 UI/HTTP 框架 |
+| **`@tau/agent`** | `packages/agent` | `tools` / `skills` / `mcp` / `session-manager` / `approval-coordinator` | `@tau/core`、`@tau/ai`、工具与协议 SDK | `@tau/cli`、`@tau/web` |
+| **`@tau/cli`** | `packages/cli` | `surfaces/{cli,acp,server,banner}`（及后续 `tui`） | `@tau/agent`、`@tau/core`、`@tau/ai`（Composition Root） | — |
+| **`@tau/web`** | `packages/web`（下一步初始化） | 轻量浏览器 SPA | 纯浏览器端依赖 + 共享类型契约 | Node 运行时与后端包实现 |
+| **`@tau/evals`** | `packages/evals` | Trajectory Evals 框架与用例 | `@tau/agent`、`@tau/core`、`@tau/ai`（私有评测包） | 禁止被任何业务包反向依赖 |
+
+相关文档：[Monorepo 架构演进](./features/261209-monorepo-workspace.md) · [基线原始设计](./archive/nano-pi-design.md) · [开发路线图](./roadmap.md) · [安全底线设计](./features/261204-safety-guardrails.md) · [ACP 与 Paseo 接入](./features/261204-paseo-acp-integration.md) · [TS Agent Harness 指南](./notes/ts-agent-harness-guide.md)

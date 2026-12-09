@@ -1,0 +1,635 @@
+import { existsSync } from "node:fs";
+import { resolve } from "node:path";
+import * as readline from "node:readline/promises";
+import { stdin as input, stdout as output } from "node:process";
+import { OpenAIProvider, RetryingProvider } from "@tau/ai";
+import {
+  appendProjectMemory,
+  composeSystemPrompt,
+  DynamicExtensionManager,
+  ExtensionRegistry,
+  JsonlSessionStore,
+  loadProjectContext,
+  SessionCompactor,
+  SessionTracer,
+  TAU_VERSION,
+  TauAgent,
+  type AgentTool,
+  type ApprovalOutcome,
+  type ApprovalRequest,
+} from "@tau/core";
+import {
+  createBashTool,
+  createDefaultCommandExecutor,
+  createLoadSkillTool,
+  createSubagentTool,
+  createWebSearchProvider,
+  createWebTools,
+  discoverSkills,
+  editTool,
+  globTool,
+  grepTool,
+  McpManager,
+  readTool,
+  writeTool,
+} from "@tau/agent";
+import { renderStartupBanner, supportsColor } from "./banner.js";
+
+const DIM = "\x1b[2m";
+const CYAN = "\x1b[36m";
+const YELLOW = "\x1b[33m";
+const RED = "\x1b[31m";
+const GREEN = "\x1b[32m";
+const RESET = "\x1b[0m";
+
+function loadLocalEnv(): void {
+  const envPath = resolve(process.cwd(), ".env");
+  if (existsSync(envPath) && typeof process.loadEnvFile === "function") {
+    try {
+      process.loadEnvFile(envPath);
+    } catch {
+      // Ignore malformed optional .env file
+    }
+  }
+}
+
+async function main(): Promise<void> {
+  loadLocalEnv();
+
+  const providerName = (
+    process.env["TAU_PROVIDER"] ??
+    process.env["NANO_PI_PROVIDER"] ??
+    "openai"
+  )
+    .trim()
+    .toLowerCase();
+  const isOllamaCloud = providerName === "ollama-cloud" || providerName === "ollama";
+
+  const apiKey = isOllamaCloud
+    ? (process.env["OLLAMA_API_KEY"] ?? process.env["OPENAI_API_KEY"] ?? "")
+    : (process.env["OPENAI_API_KEY"] ?? "");
+  const baseUrl =
+    process.env["OPENAI_BASE_URL"] ||
+    (isOllamaCloud ? "https://ollama.com/v1" : undefined);
+  const model =
+    process.env["TAU_MODEL"] ??
+    process.env["NANO_PI_MODEL"] ??
+    (isOllamaCloud ? "deepseek-v4.1-flash:1017" : "gpt-4o-mini");
+
+  if (!apiKey) {
+    const keyName = isOllamaCloud ? "OLLAMA_API_KEY" : "OPENAI_API_KEY";
+    console.error(
+      `${RED}Missing ${keyName}.${RESET} Set ${keyName} in .env before running pnpm dev.`
+    );
+    process.exit(1);
+  }
+
+  const sessionPath = resolve(
+    process.cwd(),
+    process.env["TAU_SESSION_FILE"] ??
+      process.env["NANO_PI_SESSION_FILE"] ??
+      ".tau/session.jsonl"
+  );
+  const sessionStore = new JsonlSessionStore(sessionPath);
+
+  const rawProvider = new OpenAIProvider({
+    apiKey,
+    ...(baseUrl ? { baseUrl } : {}),
+  });
+  const provider = new RetryingProvider(rawProvider, {
+    onRetry: ({ attempt, maxRetries, delayMs, error }) => {
+      output.write(
+        `\n${YELLOW}[LLM retry ${attempt}/${maxRetries} in ${delayMs}ms]${RESET} ${DIM}${error.message}${RESET}\n`
+      );
+    },
+  });
+
+  const cwd = process.cwd();
+  const baseSystemPrompt =
+    "You are tau, a concise and pragmatic personal coding & learning assistant. You have access to read, glob, grep, write, edit, bash, and delegate_explore tools in the current workspace. Prefer glob/grep over bash for file and code search, use delegate_explore for broad read-only codebase investigations, inspect files before editing, keep changes minimal, and report results accurately. Safety policy: physical file deletion is permanently forbidden—never attempt rm, unlink, rmdir, or git clean; if a file needs to be deleted, instruct the user to delete it manually.";
+
+  const compactor = new SessionCompactor({ provider, model });
+  const tracer = new SessionTracer({
+    sessionId: "cli",
+    model,
+    traceFilePath: resolve(cwd, ".tau", "traces.jsonl"),
+  });
+  const extensions = new ExtensionRegistry({
+    onHookError: (event, err) => {
+      output.write(
+        `\n${RED}[extension error in ${event}]${RESET} ${err instanceof Error ? err.message : String(err)}\n`
+      );
+    },
+  });
+  const extensionManager = new DynamicExtensionManager(cwd, extensions, {
+    onWarning: (filePath, message) => {
+      output.write(`${YELLOW}[extension warning: ${filePath}]${RESET} ${message}\n`);
+    },
+    onError: (filePath, err) => {
+      output.write(
+        `${RED}[extension load failed: ${filePath}]${RESET} ${err instanceof Error ? err.message : String(err)}\n`
+      );
+    },
+  });
+  await extensionManager.loadAll();
+
+  const mcpManager = new McpManager(extensions, {
+    onWarning: (message) => {
+      output.write(`${YELLOW}${message}${RESET}\n`);
+    },
+    onError: (serverName, err) => {
+      output.write(
+        `${RED}[mcp connect failed: ${serverName}]${RESET} ${err instanceof Error ? err.message : String(err)}\n`
+      );
+    },
+  });
+  await mcpManager.loadFromConfig(cwd);
+
+  let projectContext = loadProjectContext(cwd);
+  let skillRegistry = discoverSkills(cwd);
+  const skillToolHolder: { dispose: (() => void) | null } = { dispose: null };
+
+  const syncSkillTool = async (): Promise<void> => {
+    skillToolHolder.dispose?.();
+    skillToolHolder.dispose = null;
+    if (skillRegistry.list().length > 0) {
+      const loadSkillTool = createLoadSkillTool(() => skillRegistry);
+      skillToolHolder.dispose = await extensions.useScoped((api) => {
+        api.registerTool(loadSkillTool);
+      });
+    }
+  };
+  await syncSkillTool();
+
+  const buildSystemPrompt = (): string =>
+    composeSystemPrompt({
+      basePrompt: baseSystemPrompt,
+      projectContext,
+      skillsIndex: skillRegistry.buildPromptIndex(),
+    });
+
+  let rl: readline.Interface | null = null;
+  let isRunningTurn = false;
+  let abortRequested = false;
+  let rawModeSuspended = false;
+
+  const suspendRawMode = (): void => {
+    if (input.isTTY && isRunningTurn && !rawModeSuspended) {
+      rawModeSuspended = true;
+      input.setRawMode(false);
+      rl?.resume();
+    }
+  };
+
+  const restoreRawMode = (): void => {
+    if (input.isTTY && isRunningTurn && rawModeSuspended) {
+      rawModeSuspended = false;
+      rl?.pause();
+      input.setRawMode(true);
+      input.resume();
+    }
+  };
+
+  const executor = createDefaultCommandExecutor({
+    onFallbackWarning: (msg) => {
+      output.write(`${YELLOW}${msg}${RESET}\n`);
+    },
+  });
+  const searchProvider = createWebSearchProvider({
+    onWarning: (msg) => {
+      output.write(`${YELLOW}${msg}${RESET}\n`);
+    },
+  });
+  const cliTools = [
+    readTool,
+    globTool,
+    grepTool,
+    writeTool,
+    editTool,
+    createBashTool({ executor }),
+    createSubagentTool({
+      provider,
+      model,
+      readonlyTools: [readTool, globTool, grepTool],
+    }),
+    ...(searchProvider ? createWebTools(searchProvider) : []),
+  ];
+
+  const requestCliApproval = async (req: ApprovalRequest): Promise<ApprovalOutcome> => {
+    suspendRawMode();
+    try {
+      const tag = req.riskLevel === "write" ? "WRITE APPROVAL" : "EXEC APPROVAL";
+      const indentedDetails = req.details
+        .split("\n")
+        .map((detailLine) => `    ${detailLine}`)
+        .join("\n");
+      const promptLine = req.grantKey
+        ? `  Allow? [y] once / [s] session (${CYAN}${req.grantKey}${RESET}) / [N] deny: `
+        : `  Allow this action once? [y/N] `;
+      if (!rl) {
+        return "deny";
+      }
+      const answer = await rl.question(
+        `\n${RED}[${tag}]${RESET} ${YELLOW}${req.summary}${RESET}\n` +
+          `  Reason: ${DIM}${req.reason}${RESET}\n` +
+          `${DIM}${indentedDetails}${RESET}\n` +
+          promptLine
+      );
+      const normalized = answer.trim().toLowerCase();
+      if (normalized === "y" || normalized === "yes") {
+        return "allow_once";
+      }
+      if (
+        req.grantKey &&
+        (normalized === "s" || normalized === "session" || normalized === "a" || normalized === "always")
+      ) {
+        output.write(`${GREEN}[Granted for session: ${req.grantKey}]${RESET}\n`);
+        return "allow_session";
+      }
+      return "deny";
+    } finally {
+      restoreRawMode();
+    }
+  };
+
+  const agent = new TauAgent({
+    provider,
+    model,
+    cwd,
+    tools: cliTools,
+    sessionStore,
+    compactor,
+    extensions,
+    security: {
+      onApproval: requestCliApproval,
+    },
+    systemPrompt: buildSystemPrompt(),
+  });
+
+  await agent.loadSession();
+
+  rl = readline.createInterface({ input, output });
+  const rlCloseController = new AbortController();
+  rl.once("close", () => {
+    rlCloseController.abort();
+  });
+  const pipedLineIterator = !input.isTTY ? rl[Symbol.asyncIterator]() : null;
+
+  const onSigInt = (): void => {
+    if (isRunningTurn) {
+      if (!abortRequested) {
+        abortRequested = true;
+        output.write(`\n${YELLOW}[Aborting current turn...]${RESET}\n`);
+        agent.abort();
+      }
+    } else {
+      output.write("\nBye!\n");
+      rl?.close();
+      void mcpManager.closeAll().finally(() => {
+        process.exit(0);
+      });
+    }
+  };
+  rl.on("SIGINT", onSigInt);
+  process.on("SIGINT", onSigInt);
+
+  output.write(
+    renderStartupBanner({
+      version: TAU_VERSION,
+      model,
+      ...(baseUrl ? { baseUrl } : {}),
+      tools: agent.getActiveToolNames(),
+      sandbox: executor.name,
+      sessionPath,
+      messageCount: agent.getMessages().length,
+      instructionCount: projectContext.instructionFiles.length,
+      skillCount: skillRegistry.list().length,
+      extensionCount: extensionManager.list().length,
+      mcpCount: mcpManager.list().length,
+      color: supportsColor(output.isTTY),
+    })
+  );
+
+  try {
+    while (true) {
+      let line: string;
+      try {
+        if (pipedLineIterator) {
+          const next = await pipedLineIterator.next();
+          if (next.done) {
+            break;
+          }
+          line = next.value;
+        } else {
+          if (rlCloseController.signal.aborted) {
+            break;
+          }
+          line = await rl.question(`${CYAN}you> ${RESET}`, {
+            signal: rlCloseController.signal,
+          });
+        }
+      } catch {
+        break;
+      }
+
+      const trimmed = line.trim();
+      if (!trimmed) {
+        continue;
+      }
+      if (trimmed === "/exit" || trimmed === "/quit") {
+        break;
+      }
+      if (trimmed === "/history") {
+        output.write(
+          `${DIM}Messages in context: ${agent.getMessages().length} | leaf: ${agent.getLeafId()?.slice(0, 8) ?? "none"}${RESET}\n`
+        );
+        continue;
+      }
+      if (trimmed === "/stats") {
+        output.write(`${GREEN}Session observability stats:${RESET}\n`);
+        for (const statLine of tracer.formatStatsSummary().split("\n")) {
+          output.write(`  ${DIM}${statLine}${RESET}\n`);
+        }
+        continue;
+      }
+      if (trimmed === "/tools") {
+        const activeTools = new Map<string, AgentTool>();
+        for (const tool of cliTools) {
+          activeTools.set(tool.name, tool);
+        }
+        for (const tool of extensions.getRegisteredTools()) {
+          activeTools.set(tool.name, tool);
+        }
+        for (const tool of activeTools.values()) {
+          output.write(`${YELLOW}${tool.name}${RESET}: ${DIM}${tool.description}${RESET}\n`);
+        }
+        continue;
+      }
+      if (trimmed === "/skills") {
+        const skills = skillRegistry.list();
+        if (skills.length === 0) {
+          output.write(`${DIM}(no skills found in .tau/skills/)${RESET}\n`);
+        } else {
+          output.write(`${GREEN}Discovered skills (${skills.length}):${RESET}\n`);
+          for (const skill of skills) {
+            output.write(
+              `  - ${CYAN}${skill.name}${RESET}: ${skill.description} ${DIM}(${skill.filePath})${RESET}\n`
+            );
+          }
+        }
+        continue;
+      }
+      if (trimmed === "/extensions") {
+        const loaded = extensionManager.list();
+        if (loaded.length === 0) {
+          output.write(`${DIM}(no dynamic extensions loaded from .tau/extensions/)${RESET}\n`);
+        } else {
+          output.write(`${GREEN}Loaded dynamic extensions (${loaded.length}):${RESET}\n`);
+          for (const ext of loaded) {
+            output.write(`  - ${CYAN}${ext.name}${RESET} ${DIM}(${ext.filePath})${RESET}\n`);
+          }
+        }
+        continue;
+      }
+      if (trimmed === "/mcp") {
+        const servers = mcpManager.list();
+        if (servers.length === 0) {
+          output.write(
+            `${DIM}(no MCP servers connected; configure stdio servers in .tau/mcp.json)${RESET}\n`
+          );
+        } else {
+          output.write(`${GREEN}Connected MCP servers (${servers.length}):${RESET}\n`);
+          for (const srv of servers) {
+            const ver = srv.serverInfo?.version ? ` v${srv.serverInfo.version}` : "";
+            output.write(
+              `  - ${CYAN}${srv.name}${RESET}${DIM}${ver} (${srv.tools.length} tool(s))${RESET}\n`
+            );
+            for (const toolName of srv.tools) {
+              output.write(`      • ${YELLOW}${toolName}${RESET}\n`);
+            }
+          }
+        }
+        continue;
+      }
+      if (trimmed === "/reload") {
+        await extensionManager.reloadAll();
+        await mcpManager.reload(cwd);
+        projectContext = loadProjectContext(cwd);
+        skillRegistry = discoverSkills(cwd);
+        await syncSkillTool();
+        agent.setSystemPrompt(buildSystemPrompt());
+        output.write(
+          `${GREEN}Reloaded:${RESET} ${extensionManager.list().length} extension(s), ` +
+            `${mcpManager.list().length} MCP server(s), ` +
+            `${skillRegistry.list().length} skill(s), ` +
+            `${projectContext.instructionFiles.length} instruction file(s)` +
+            `${projectContext.memoryNotes ? ", project memory loaded" : ""}\n`
+        );
+        continue;
+      }
+      if (trimmed === "/remember") {
+        if (!projectContext.memoryNotes) {
+          output.write(
+            `${DIM}(.tau/memory.md is empty; use "/remember <note>" to save a persistent project note)${RESET}\n`
+          );
+        } else {
+          output.write(`${GREEN}Project memory (${projectContext.memoryFilePath}):${RESET}\n`);
+          output.write(`${projectContext.memoryNotes}\n`);
+        }
+        continue;
+      }
+      if (trimmed.startsWith("/remember ")) {
+        const note = trimmed.slice("/remember ".length).trim();
+        if (!note) {
+          output.write(`${DIM}Usage: /remember <note>${RESET}\n`);
+          continue;
+        }
+        try {
+          const saved = await appendProjectMemory(cwd, note);
+          projectContext = loadProjectContext(cwd);
+          agent.setSystemPrompt(buildSystemPrompt());
+          output.write(`${GREEN}Saved memory to ${saved.filePath}:${RESET} ${saved.entry}\n`);
+        } catch (err) {
+          output.write(
+            `${RED}Failed to save memory:${RESET} ${err instanceof Error ? err.message : String(err)}\n`
+          );
+        }
+        continue;
+      }
+      if (trimmed === "/grants") {
+        const activeGrants = agent.getSessionGrants().list();
+        if (activeGrants.length === 0) {
+          output.write(`${DIM}(no active session grants; L3 red lines remain permanently forbidden)${RESET}\n`);
+        } else {
+          output.write(`${GREEN}Active session grants (${activeGrants.length}):${RESET}\n`);
+          for (const key of activeGrants) {
+            output.write(`  - ${CYAN}${key}${RESET}\n`);
+          }
+          output.write(`${DIM}Use "/grants clear" to revoke all. L3 red lines are never grantable.${RESET}\n`);
+        }
+        continue;
+      }
+      if (trimmed === "/grants clear") {
+        const count = agent.getSessionGrants().size;
+        agent.getSessionGrants().clear();
+        output.write(`${GREEN}Cleared ${count} session grant(s).${RESET}\n`);
+        continue;
+      }
+      if (trimmed === "/tree") {
+        const entries = await sessionStore.getAll();
+        if (entries.length === 0) {
+          output.write(`${DIM}(empty session)${RESET}\n`);
+          continue;
+        }
+        const activeLeaf = agent.getLeafId();
+        for (const e of entries) {
+          const marker = e.id === activeLeaf ? `${GREEN}*${RESET}` : " ";
+          const parentShort = e.parentId ? e.parentId.slice(0, 8) : "root    ";
+          const preview =
+            e.type === "message"
+              ? `${e.message.role}: ${e.message.content
+                  .map((b) => (b.type === "text" ? b.text : `[${b.type}]`))
+                  .join(" ")
+                  .replace(/\s+/g, " ")
+                  .slice(0, 60)}`
+              : e.type === "compaction"
+                ? `[COMPACTION] ${e.summary.replace(/\s+/g, " ").slice(0, 60)}`
+                : `[LABEL] ${e.label}`;
+          output.write(`${marker} ${CYAN}${e.id.slice(0, 8)}${RESET} <- ${DIM}${parentShort}${RESET} ${preview}\n`);
+        }
+        continue;
+      }
+      if (trimmed.startsWith("/checkout ")) {
+        const prefix = trimmed.slice("/checkout ".length).trim();
+        const entries = await sessionStore.getAll();
+        const matches = entries.filter((e) => e.id.startsWith(prefix));
+        if (matches.length !== 1 || !matches[0]) {
+          output.write(
+            `${RED}Expected exactly 1 entry matching "${prefix}", found ${matches.length}.${RESET}\n`
+          );
+          continue;
+        }
+        await agent.checkout(matches[0].id);
+        output.write(
+          `${GREEN}Checked out ${matches[0].id.slice(0, 8)}${RESET} (${agent.getMessages().length} messages in context)\n`
+        );
+        continue;
+      }
+      if (trimmed === "/compact") {
+        output.write(`${DIM}Compacting session...${RESET}\n`);
+        const compacted = await agent.compactNow();
+        if (!compacted) {
+          output.write(`${DIM}Nothing to compact.${RESET}\n`);
+        } else {
+          output.write(
+            `${GREEN}Compacted into ${compacted.id.slice(0, 8)}${RESET} (${agent.getMessages().length} message in context)\n`
+          );
+        }
+        continue;
+      }
+
+      isRunningTurn = true;
+      abortRequested = false;
+      rawModeSuspended = false;
+      let printedThinkingHeader = false;
+      let printedTextHeader = false;
+
+      // Keep TTY in raw mode during a turn so Ctrl+C (\x03) is captured in-process
+      // instead of sending OS SIGINT to parent pnpm/tsx wrappers and killing the REPL.
+      const onRawData = (chunk: Buffer | string): void => {
+        if (rawModeSuspended) return;
+        const str = typeof chunk === "string" ? chunk : chunk.toString("utf8");
+        if (str.includes("\x03")) {
+          onSigInt();
+        }
+      };
+      if (input.isTTY) {
+        rl.pause();
+        input.setRawMode(true);
+        input.resume();
+        input.on("data", onRawData);
+      }
+
+      try {
+        for await (const event of agent.run(trimmed)) {
+          tracer.observe(event);
+          switch (event.type) {
+            case "turn_start":
+              printedThinkingHeader = false;
+              printedTextHeader = false;
+              break;
+            case "llm_event": {
+              const ev = event.event;
+              if (ev.type === "thinking_delta") {
+                if (!printedThinkingHeader) {
+                  output.write(`${DIM}[thinking] `);
+                  printedThinkingHeader = true;
+                }
+                output.write(ev.delta);
+              } else if (ev.type === "text_delta") {
+                if (printedThinkingHeader && !printedTextHeader) {
+                  output.write(`${RESET}\n`);
+                }
+                if (!printedTextHeader) {
+                  printedTextHeader = true;
+                }
+                output.write(ev.delta);
+              } else if (ev.type === "error") {
+                output.write(`\n${RED}[LLM Error] ${ev.error.message}${RESET}\n`);
+              }
+              break;
+            }
+            case "tool_start":
+              output.write(
+                `\n${YELLOW}[tool:${event.name}]${RESET} ${DIM}${JSON.stringify(event.input)}${RESET}\n`
+              );
+              break;
+            case "tool_progress":
+              output.write(`${DIM}${event.chunk}${RESET}`);
+              break;
+            case "tool_end":
+              output.write(
+                `${DIM}[tool:${event.name} done in ${event.durationMs}ms${event.result.isError ? " (error)" : ""}]${RESET}\n`
+              );
+              break;
+            case "steered":
+              output.write(`\n${YELLOW}[steered] skipped ${event.skippedToolIds.length} tool(s)${RESET}\n`);
+              break;
+            case "turn_end":
+              if (printedThinkingHeader && !printedTextHeader) {
+                output.write(RESET);
+              }
+              output.write("\n");
+              if (event.reason === "aborted") {
+                output.write(`${YELLOW}[Turn aborted]${RESET}\n`);
+              } else if (event.reason === "max_turns") {
+                output.write(`${YELLOW}[Stopped: reached maxTurns]${RESET}\n`);
+              } else if (event.reason === "doom_loop") {
+                output.write(`${RED}[Stopped: doom-loop circuit breaker triggered]${RESET}\n`);
+              }
+              break;
+          }
+        }
+      } finally {
+        if (input.isTTY) {
+          input.off("data", onRawData);
+          input.setRawMode(false);
+          rl.resume();
+        }
+        isRunningTurn = false;
+        abortRequested = false;
+        rawModeSuspended = false;
+      }
+    }
+  } finally {
+    await tracer.flush();
+    await mcpManager.closeAll();
+    skillToolHolder.dispose?.();
+    extensionManager.unloadAll();
+    rl.off("SIGINT", onSigInt);
+    process.off("SIGINT", onSigInt);
+    rl.close();
+  }
+}
+
+void main();

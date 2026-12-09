@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **`pi` 风格 pnpm Workspace Monorepo 架构演进**（[docs/features/261209-monorepo-workspace.md](docs/features/261209-monorepo-workspace.md)）：
+  - 将原单包 `src/` 与根 `evals/` 无损重构为严格单向依赖的工作区包（`@tau/ai` → `@tau/core` → `@tau/agent` → `@tau/cli` + 私有评测包 `@tau/evals`，预留 `@tau/web` 给轻量 WebUI），通过 `tsconfig.base.json` + TypeScript Project References（`tsc -b`）在编译期锁死分层边界。
+  - 将 `SessionManager` 与 `ApprovalCoordinator` 归入 `@tau/agent` 作为完整可编程 SDK，`version.ts` 归入 `@tau/core` 直接读取本包版本；更新 `acp.ts` 回退加载根 `.env` 的相对路径与 `integrations/paseo-provider-tau` 的 ACP 启动入口路径（`packages/cli/src/surfaces/acp.ts`）。
+  - 新增根 `vitest.config.ts`（`@tau/*` 直读源码别名防双份单例），将全部 15 个既有测试按严格单向依赖全部归位至 `packages/{ai,core,agent,cli,evals}/tests/`，并通过 `tsconfig.check.json` 补齐测试的全量严格类型检查。
+  - 升级 `scripts/release.mjs` 支持锁定同步根、`packages/*` 与 Paseo 插件版本号。
+
 ## [0.2.1] - 2026-12-06
 
 ### Added

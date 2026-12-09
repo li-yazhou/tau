@@ -18,7 +18,7 @@
   - **只读检索、输出外部化、韧性护栏与子 Agent 并发**：`glob`/`grep` 只读检索、超长输出落盘 `.tau/outputs/`、`RetryingProvider` 指数退避重试、`DoomLoopDetector` 熔断、相邻只读并发批次与 `delegate_explore` 只读子 Agent（见 [docs/features/261204-retrieval-resilience-subagent.md](docs/features/261204-retrieval-resilience-subagent.md)）。
   - **多会话控制面、异步审批与 Docker 沙箱扩展**：跨平台 `DockerExecutor`（`TAU_SANDBOX=docker`）、`SessionManager` 多会话隔离、`ApprovalCoordinator` 异步审批挂起恢复与新版 Headless SSE Control Plane（见 [docs/features/261204-control-plane-sandbox.md](docs/features/261204-control-plane-sandbox.md)）。
   - **可观测性、离线回放与 Trajectory Evals（`v0.2.0` 六层闭环收官）**：`SessionTracer`（TTFT/Token/Cache 命中率 + `.tau/traces.jsonl` + CLI `/stats`）、JSONL 时间线与确定性离线 `ReplayProvider`、`evals/` Trajectory Evals 框架（`pnpm eval` / `pnpm eval:live`，见 [docs/features/261204-observability-evals.md](docs/features/261204-observability-evals.md)），以及 `src/version.ts` 唯一版本号真相源与 `scripts/release.mjs` 发版脚本。
-- **特性路线图**：[docs/roadmap.md](docs/roadmap.md) 首轮规划的 L1–L6 全部核心特性已完成（`v0.2.1`）；新一轮 **`v0.3.0` 全景蓝图**已定案（8 项特性按序推进：5 包 `pi` 风格 Monorepo 架构演进 → 轻量自建 WebUI 与 Snapshot-First 控制面 → 多模型 `pi-ai` 与多模态 → Bash AST / Diff & Undo / Plan Mode → 上下文 Pruner 与工具提质 → 全局 `tau` CLI / ACP 二期 / Remote MCP → `pi-tui` 交互终端 → 扩展契约与 Evals 多模型基准台），远程与重型桌面工作台继续通过 ACP 对接 Paseo / Orca 等专业宿主（Electron 桌面端保持 `⏸️ 暂缓`，见 [docs/rfp/261203-electron-desktop-surface.md](docs/rfp/261203-electron-desktop-surface.md)）。
+- **特性路线图**：[docs/roadmap.md](docs/roadmap.md) 首轮规划的 L1–L6 全部核心特性已完成（`v0.2.1`）；新一轮 **`v0.3.0` 全景蓝图**已启动（8 项特性按序推进：**✅ 5 包 `pi` 风格 Monorepo 架构演进** → 轻量自建 WebUI 与 Snapshot-First 控制面 → 多模型 `pi-ai` 与多模态 → Bash AST / Diff & Undo / Plan Mode → 上下文 Pruner 与工具提质 → 全局 `tau` CLI / ACP 二期 / Remote MCP → `pi-tui` 交互终端 → 扩展契约与 Evals 多模型基准台），远程与重型桌面工作台继续通过 ACP 对接 Paseo / Orca 等专业宿主（Electron 桌面端保持 `⏸️ 暂缓`，见 [docs/rfp/261203-electron-desktop-surface.md](docs/rfp/261203-electron-desktop-surface.md)）。
 
 ---
 
@@ -29,9 +29,9 @@
 - **默认联调模型**：Ollama Cloud OpenAI-compatible 接口（`TAU_PROVIDER=ollama-cloud`、`TAU_MODEL=deepseek-v4.1-flash:1017`），API Key 保存在本地 `.env`（已被 `.gitignore` 忽略，**严禁提交任何密钥**）。
 - **校验命令**（沙箱环境下直接调用本地二进制，避免 pnpm store 路径差异触发重装提示）：
   ```bash
-  ./node_modules/.bin/tsc --noEmit
+  ./node_modules/.bin/tsc -b && ./node_modules/.bin/tsc --noEmit -p tsconfig.check.json
   ./node_modules/.bin/vitest run
-  ./node_modules/.bin/tsx evals/runner.ts --mock
+  ./node_modules/.bin/tsx packages/evals/src/runner.ts --mock
   ```
 - **发版与版本号约定**：以根 `package.json` 为唯一版本号真相源（代码中统一引用 `src/version.ts` 的 `TAU_VERSION`），通过 `pnpm release <patch|minor|major|X.Y.Z>`（`scripts/release.mjs`）锁定同步主包与 `integrations/paseo-provider-tau/package.json` 并归档 `CHANGELOG.md`（详见 [docs/releasing.md](docs/releasing.md)）。
 - **实机启动**：

@@ -1,0 +1,25 @@
+{
+  "name": "@tau/evals",
+  "version": "0.2.1",
+  "description": "Tau Trajectory Evals framework, baseline cases, and offline/live benchmark runner.",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    }
+  },
+  "scripts": {
+    "eval": "tsx src/runner.ts --mock",
+    "eval:live": "tsx src/runner.ts --live",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --config ../../vitest.config.ts tests"
+  },
+  "dependencies": {
+    "@tau/agent": "workspace:*",
+    "@tau/ai": "workspace:*",
+    "@tau/core": "workspace:*"
+  }
+}

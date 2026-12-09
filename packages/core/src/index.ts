@@ -1,0 +1,105 @@
+export { getTauVersion, TAU_VERSION } from "./version.js";
+export {
+  defineTool,
+  executeToolSafely,
+  toJSONSchemaToolDef,
+  zodToJsonSchema,
+} from "./core/tool.js";
+export type { AgentTool, ToolContext, ToolResult } from "./core/tool.js";
+export { AgentControlQueue } from "./core/queue.js";
+export { canonicalizeToolArgs, DoomLoopDetector } from "./core/doom-loop.js";
+export type {
+  DoomLoopConfig,
+  DoomLoopDecision,
+  DoomLoopObservation,
+} from "./core/doom-loop.js";
+export { TauAgent } from "./core/agent-loop.js";
+export type { AgentLoopConfig } from "./core/agent-loop.js";
+export type { AgentEvent, AgentRuntime } from "./core/types.js";
+export {
+  backupBeforeWrite,
+  DefaultSecurityPolicy,
+  deriveBashGrantKey,
+  FORBIDDEN_BASH_RULES,
+  getProtectedPathReason,
+  isStrictReadOnlyBashCommand,
+  matchForbiddenBashCommand,
+  normalizeApprovalOutcome,
+  resolveSafePath,
+  SessionGrantStore,
+  validatePublicHttpUrl,
+} from "./security/index.js";
+export type {
+  ApprovalHandler,
+  ApprovalOutcome,
+  ApprovalRequest,
+  BackupRecord,
+  ForbiddenCommandRule,
+  PathAccessMode,
+  PolicyDecision,
+  PolicyEvaluationContext,
+  RiskLevel,
+  SafePathOptions,
+  SecurityGuardConfig,
+  SecurityPolicy,
+  SessionGrantReaderWriter,
+} from "./security/index.js";
+export { JsonlSessionStore } from "./session/jsonl-store.js";
+export {
+  appendProjectMemory,
+  composeSystemPrompt,
+  discoverProjectInstructions,
+  loadProjectContext,
+  readProjectMemory,
+} from "./session/memory.js";
+export type {
+  DiscoverInstructionsOptions,
+  ProjectContextBundle,
+} from "./session/memory.js";
+export { estimateMessagesTokens, SessionCompactor } from "./session/compactor.js";
+export type { CompactorOptions } from "./session/compactor.js";
+export type { SessionEntry } from "./session/types.js";
+export type { SessionStore } from "./session/store.js";
+export { ExtensionRegistry } from "./extensions/registry.js";
+export type { ExtensionRegistryOptions } from "./extensions/registry.js";
+export {
+  discoverExtensionFiles,
+  DynamicExtensionManager,
+  loadExtensionsFromDir,
+} from "./extensions/loader.js";
+export type {
+  DynamicExtensionLoaderOptions,
+  LoadedExtensionHandle,
+} from "./extensions/loader.js";
+export {
+  createApprovalExtension,
+  DEFAULT_DANGEROUS_BASH_PATTERNS,
+  matchDangerousCommand,
+} from "./extensions/builtin/approval.js";
+export type { ApprovalExtensionOptions, DangerousPattern } from "./extensions/builtin/approval.js";
+export type {
+  ExtensionAPI,
+  ExtensionCleanup,
+  ExtensionEventMap,
+  HookHandler,
+  TauExtension,
+} from "./extensions/types.js";
+export {
+  createReplayProviderFromFile,
+  exportSessionTimeline,
+  formatSessionTimeline,
+  loadSessionTimeline,
+  readTraceFile,
+  ReplayProvider,
+  SessionTracer,
+} from "./observability/index.js";
+export type {
+  ReplayTimelineStep,
+  SessionStats,
+  SessionTracerOptions,
+  ToolBreakdownStats,
+  ToolMetrics,
+  TraceRecord,
+  TurnMetrics,
+  TurnStopReason,
+} from "./observability/index.js";

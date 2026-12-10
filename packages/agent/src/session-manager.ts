@@ -3,6 +3,7 @@ import { existsSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import {
   JsonlSessionStore,
+  SessionTracer,
   type ApprovalHandler,
   type TauAgent,
 } from "@tau/core";
@@ -29,6 +30,9 @@ export interface ManagedSession {
   readonly sessionPath: string;
   readonly sessionStore: JsonlSessionStore;
   readonly approvals: ApprovalCoordinator;
+  readonly tracer: SessionTracer;
+  readonly model: string;
+  readonly provider: string;
   readonly agent: TauAgent;
   activeRunController: AbortController | null;
 }
@@ -45,6 +49,10 @@ export interface SessionManagerOptions {
   /** Directory storing per-session JSONL files (default: `<cwd>/.tau/sessions`) */
   readonly sessionsDir?: string;
   readonly cwd?: string;
+  readonly model?: string;
+  readonly provider?: string;
+  /** Optional JSONL trace output path for per-turn observability (e.g. `.tau/traces.jsonl`) */
+  readonly traceFilePath?: string;
   readonly approvalOptions?: ApprovalCoordinatorOptions;
   readonly createAgent: (params: SessionFactoryParams) => TauAgent | Promise<TauAgent>;
 }
@@ -58,18 +66,36 @@ export function isValidSessionId(id: string): boolean {
  * each with its own JsonlSessionStore, ApprovalCoordinator, and SessionGrantStore.
  */
 export class SessionManager {
+  private readonly cwd: string;
   private readonly sessionsDir: string;
+  private readonly model: string;
+  private readonly provider: string;
+  private readonly traceFilePath?: string;
   private readonly approvalOptions: ApprovalCoordinatorOptions;
   private readonly createAgent: SessionManagerOptions["createAgent"];
   private readonly sessions = new Map<string, ManagedSession>();
 
   constructor(options: SessionManagerOptions) {
     const cwd = resolve(options.cwd ?? process.cwd());
+    this.cwd = cwd;
     this.sessionsDir = options.sessionsDir
       ? resolve(cwd, options.sessionsDir)
       : join(cwd, ".tau", "sessions");
+    this.model = options.model ?? "unknown";
+    this.provider = options.provider ?? "unknown";
+    if (options.traceFilePath) {
+      this.traceFilePath = resolve(cwd, options.traceFilePath);
+    }
     this.approvalOptions = options.approvalOptions ?? {};
     this.createAgent = options.createAgent;
+  }
+
+  getCwd(): string {
+    return this.cwd;
+  }
+
+  getRuntimeMeta(): { readonly cwd: string; readonly model: string; readonly provider: string } {
+    return { cwd: this.cwd, model: this.model, provider: this.provider };
   }
 
   getSessionsDir(): string {
@@ -185,12 +211,21 @@ export class SessionManager {
     });
     await agent.loadSession();
 
+    const tracer = new SessionTracer({
+      sessionId,
+      model: this.model,
+      ...(this.traceFilePath ? { traceFilePath: this.traceFilePath } : {}),
+    });
+
     const managed: ManagedSession = {
       id: sessionId,
       createdAt: Date.now(),
       sessionPath,
       sessionStore,
       approvals,
+      tracer,
+      model: this.model,
+      provider: this.provider,
       agent,
       activeRunController: null,
     };

@@ -1,0 +1,206 @@
+export type ContentBlock =
+  | { readonly type: "text"; readonly text: string }
+  | { readonly type: "thinking"; readonly thinking: string }
+  | {
+      readonly type: "tool_use";
+      readonly id: string;
+      readonly name: string;
+      readonly input: Record<string, unknown>;
+    }
+  | {
+      readonly type: "tool_result";
+      readonly toolUseId: string;
+      readonly content: string;
+      readonly isError?: boolean;
+    };
+
+export interface Message {
+  readonly role: "user" | "assistant";
+  readonly content: readonly ContentBlock[];
+  readonly timestamp: number;
+  readonly model?: string;
+}
+
+export type SessionEntry =
+  | {
+      readonly id: string;
+      readonly parentId: string | null;
+      readonly timestamp: number;
+      readonly type: "message";
+      readonly message: Message;
+    }
+  | {
+      readonly id: string;
+      readonly parentId: string | null;
+      readonly timestamp: number;
+      readonly type: "compaction";
+      readonly summary: string;
+      readonly compactedUpToId: string;
+    }
+  | {
+      readonly id: string;
+      readonly parentId: string | null;
+      readonly timestamp: number;
+      readonly type: "label";
+      readonly label: string;
+    };
+
+export interface SessionSummary {
+  readonly id: string;
+  readonly leafId: string | null;
+  readonly messageCount: number;
+  readonly pendingApprovals: number;
+  readonly running: boolean;
+  readonly loaded: boolean;
+}
+
+export interface PendingApprovalSnapshot {
+  readonly approvalId: string;
+  readonly createdAt: number;
+  readonly expiresAt: number;
+  readonly toolName: string;
+  readonly riskLevel: "write" | "exec";
+  readonly summary: string;
+  readonly reason: string;
+  readonly details: string;
+  readonly grantKey?: string;
+  readonly command?: string;
+  readonly targetPath?: string;
+  readonly diff?: string;
+}
+
+export interface ToolBreakdownStats {
+  readonly count: number;
+  readonly errors: number;
+  readonly totalMs: number;
+}
+
+export interface SessionStats {
+  readonly runCount: number;
+  readonly turnCount: number;
+  readonly totalMs: number;
+  readonly avgTtftMs: number | null;
+  readonly inputTokens: number;
+  readonly outputTokens: number;
+  readonly cacheReadTokens: number;
+  readonly cacheHitRate: number;
+  readonly toolCallCount: number;
+  readonly toolErrorCount: number;
+  readonly toolBreakdown: Readonly<Record<string, ToolBreakdownStats>>;
+}
+
+export interface LiveToolActivity {
+  readonly toolUseId: string;
+  readonly name: string;
+  readonly input: Record<string, unknown>;
+  readonly status: "running" | "done" | "error";
+  readonly startedAt: number;
+  readonly durationMs?: number;
+  readonly progress: string;
+  readonly resultContent?: string;
+}
+
+export interface LiveActivitySnapshot {
+  readonly turnId: string;
+  readonly startedAt: number;
+  readonly streamingText: string;
+  readonly streamingThinking: string;
+  readonly tools: readonly LiveToolActivity[];
+}
+
+export interface SessionSnapshot {
+  readonly sessionId: string;
+  readonly running: boolean;
+  readonly leafId: string | null;
+  readonly model: string;
+  readonly provider: string;
+  readonly cwd: string;
+  readonly messages: readonly Message[];
+  readonly tree: readonly SessionEntry[];
+  readonly pendingApprovals: readonly PendingApprovalSnapshot[];
+  readonly stats: SessionStats;
+  readonly liveActivity: LiveActivitySnapshot | null;
+}
+
+export interface SessionUpdatePayload {
+  readonly running: boolean;
+  readonly leafId: string | null;
+  readonly messages: readonly Message[];
+  readonly tree: readonly SessionEntry[];
+  readonly stats: SessionStats;
+}
+
+export type LLMStreamEvent =
+  | { readonly type: "text_delta"; readonly delta: string }
+  | { readonly type: "thinking_delta"; readonly delta: string }
+  | { readonly type: "tool_call_start"; readonly id: string; readonly name: string }
+  | {
+      readonly type: "tool_call_complete";
+      readonly id: string;
+      readonly name: string;
+      readonly input: Record<string, unknown>;
+    }
+  | { readonly type: "message_done"; readonly message: Message }
+  | { readonly type: "error"; readonly error: { readonly message?: string } };
+
+export type AgentEvent =
+  | { readonly type: "turn_start"; readonly turnId: string }
+  | { readonly type: "llm_event"; readonly event: LLMStreamEvent }
+  | {
+      readonly type: "tool_start";
+      readonly toolUseId: string;
+      readonly name: string;
+      readonly input: Record<string, unknown>;
+    }
+  | { readonly type: "tool_progress"; readonly toolUseId: string; readonly chunk: string }
+  | {
+      readonly type: "tool_end";
+      readonly toolUseId: string;
+      readonly name: string;
+      readonly result: { readonly content: string; readonly isError?: boolean };
+      readonly durationMs: number;
+    }
+  | {
+      readonly type: "approval_required";
+      readonly approvalId: string;
+      readonly toolName: string;
+      readonly riskLevel: "write" | "exec";
+      readonly summary: string;
+      readonly reason: string;
+      readonly details: string;
+      readonly grantKey?: string;
+      readonly command?: string;
+      readonly targetPath?: string;
+      readonly diff?: string;
+      readonly expiresAt?: number;
+    }
+  | {
+      readonly type: "approval_resolved";
+      readonly approvalId: string;
+      readonly approved: boolean;
+      readonly outcome: "allow_once" | "allow_session" | "deny";
+    }
+  | { readonly type: "steered"; readonly skippedToolIds: readonly string[]; readonly message: string }
+  | {
+      readonly type: "turn_end";
+      readonly reason: "completed" | "aborted" | "max_turns" | "error" | "doom_loop";
+    };
+
+export type SessionSseEnvelope =
+  | { readonly type: "snapshot"; readonly data: SessionSnapshot }
+  | { readonly type: "agent_event"; readonly event: AgentEvent }
+  | { readonly type: "session_updated"; readonly data: SessionUpdatePayload }
+  | { readonly type: "error"; readonly message: string };
+
+export interface HealthResponse {
+  readonly status: string;
+  readonly version?: string;
+  readonly mode: string;
+  readonly sessionCount: number;
+  readonly leafId: string | null;
+  readonly model?: string;
+  readonly provider?: string;
+  readonly cwd?: string;
+}
+
+export type ApprovalOutcome = "allow_once" | "allow_session" | "deny";

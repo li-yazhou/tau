@@ -30,6 +30,8 @@
     "dev": "tsx packages/cli/src/surfaces/cli.ts",
     "serve": "tsx packages/cli/src/surfaces/server.ts",
     "acp": "tsx packages/cli/src/surfaces/acp.ts",
+    "web:dev": "pnpm --filter @tau/web dev",
+    "web:build": "pnpm --filter @tau/web build",
     "typecheck": "tsc -b && tsc --noEmit -p tsconfig.check.json",
     "test": "vitest run",
     "test:watch": "vitest",

@@ -16,8 +16,10 @@
     "test": "vitest run --config ../../vitest.config.ts tests"
   },
   "dependencies": {
+    "@hono/node-server": "^1.14.1",
     "@tau/agent": "workspace:*",
     "@tau/ai": "workspace:*",
-    "@tau/core": "workspace:*"
+    "@tau/core": "workspace:*",
+    "hono": "^4.7.10"
   }
 }

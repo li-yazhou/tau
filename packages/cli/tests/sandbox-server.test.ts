@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, it } from "vitest";
 import type { LLMProvider, LLMStreamEvent, LLMStreamParams } from "@tau/ai";
-import { SessionCompactor, TauAgent } from "@tau/core";
+import { DefaultSecurityPolicy, SessionCompactor, TauAgent } from "@tau/core";
 import {
   ApprovalCoordinator,
   buildDockerRunArgs,
@@ -16,7 +16,7 @@ import {
   SessionManager,
   writeTool,
 } from "@tau/agent";
-import { createTauRequestHandler } from "@tau/cli";
+import { createTauApp, createTauRequestHandler, type SessionSseEnvelope } from "@tau/cli";
 
 const tempDirs: string[] = [];
 
@@ -503,6 +503,331 @@ describe("Multi-session Headless Control Plane & SSE Async HITL Approval", () =>
       const toolEnd = deniedEvents.find((e) => e.type === "tool_end");
       expect((toolEnd?.["result"] as { isError?: boolean })?.isError).toBe(true);
       expect((toolEnd?.["result"] as { content?: string })?.content).toContain("APPROVAL DENIED");
+    } finally {
+      sessionManager.disposeAll();
+    }
+  });
+});
+
+describe("Unified Diff approval preview & Snapshot-First Hono Control Plane", () => {
+  it("generates concise unified diffs for write (create/overwrite) and edit approvals", () => {
+    const cwd = makeTempDir("tau-policy-diff-");
+    const policy = new DefaultSecurityPolicy();
+
+    // 1. New file write
+    const createDecision = policy.evaluate({
+      toolName: "write",
+      input: { path: "hello.ts", content: "export const x = 1;\n" },
+      cwd,
+    });
+    expect(createDecision.action).toBe("ask");
+    if (createDecision.action === "ask") {
+      expect(createDecision.request.diff).toContain("--- /dev/null");
+      expect(createDecision.request.diff).toContain("+++ b/hello.ts");
+      expect(createDecision.request.diff).toContain("+export const x = 1;");
+    }
+
+    // 2. Overwrite existing file
+    writeFileSync(join(cwd, "hello.ts"), "export const x = 1;\nexport const y = 2;\n", "utf8");
+    const overwriteDecision = policy.evaluate({
+      toolName: "write",
+      input: { path: "hello.ts", content: "export const x = 42;\nexport const y = 2;\n" },
+      cwd,
+    });
+    expect(overwriteDecision.action).toBe("ask");
+    if (overwriteDecision.action === "ask") {
+      expect(overwriteDecision.request.diff).toContain("-export const x = 1;");
+      expect(overwriteDecision.request.diff).toContain("+export const x = 42;");
+    }
+
+    // 3. Edit existing file with surrounding context
+    const editDecision = policy.evaluate({
+      toolName: "edit",
+      input: { path: "hello.ts", oldText: "x = 1", newText: "x = 99" },
+      cwd,
+    });
+    expect(editDecision.action).toBe("ask");
+    if (editDecision.action === "ask") {
+      expect(editDecision.request.diff).toContain("@@");
+      expect(editDecision.request.diff).toContain("-export const x = 1;");
+      expect(editDecision.request.diff).toContain("+export const x = 99;");
+    }
+  });
+
+  it("streams Snapshot-First SSE to multiple subscribers, survives client refresh during approval, and serves followup/stats/static UI", async () => {
+    const cwd = makeTempDir("tau-hono-sse-");
+    const fakeDist = makeTempDir("tau-web-dist-");
+    writeFileSync(join(fakeDist, "index.html"), "<!doctype html><html><body>TAU_WEB_SPA</body></html>", "utf8");
+    writeFileSync(join(cwd, "note.txt"), "old line\n", "utf8");
+
+    let runCalls = 0;
+    const provider: LLMProvider = {
+      name: "mock-sse",
+      async *stream(params: LLMStreamParams): AsyncGenerator<LLMStreamEvent, void, void> {
+        const lastMsg = params.messages.at(-1);
+        const lastText =
+          lastMsg?.content
+            .filter((b): b is Extract<typeof b, { type: "text" }> => b.type === "text")
+            .map((b) => b.text)
+            .join(" ") ?? "";
+
+        if (lastText.includes("UPDATE_NOTE")) {
+          runCalls += 1;
+          yield {
+            type: "message_done",
+            message: {
+              role: "assistant",
+              model: "mock-model",
+              timestamp: Date.now(),
+              usage: { inputTokens: 120, outputTokens: 30, cacheReadTokens: 60 },
+              content: [
+                {
+                  type: "tool_use",
+                  id: `write_note_${runCalls}`,
+                  name: "write",
+                  input: { path: "note.txt", content: "new line\n" },
+                },
+              ],
+            },
+          };
+          return;
+        }
+
+        if (lastMsg?.content.some((b) => b.type === "tool_result")) {
+          const reply = "Updated note.txt successfully.";
+          yield { type: "text_delta", delta: reply };
+          yield {
+            type: "message_done",
+            message: {
+              role: "assistant",
+              model: "mock-model",
+              timestamp: Date.now(),
+              usage: { inputTokens: 180, outputTokens: 20, cacheReadTokens: 120 },
+              content: [{ type: "text", text: reply }],
+            },
+          };
+          return;
+        }
+
+        if (lastText.includes("TRIGGER_LLM_ERROR")) {
+          yield { type: "error", error: new Error("upstream network unreachable") };
+          return;
+        }
+
+        const reply = `Handled: ${lastText}`;
+        yield { type: "text_delta", delta: reply };
+        yield {
+          type: "message_done",
+          message: {
+            role: "assistant",
+            model: "mock-model",
+            timestamp: Date.now(),
+            usage: { inputTokens: 50, outputTokens: 10, cacheReadTokens: 25 },
+            content: [{ type: "text", text: reply }],
+          },
+        };
+      },
+    };
+
+    const sessionManager = new SessionManager({
+      cwd,
+      model: "mock-model",
+      provider: "mock-provider",
+      approvalOptions: { timeoutMs: 10_000 },
+      createAgent: ({ sessionStore, onApproval }) =>
+        new TauAgent({
+          provider,
+          model: "mock-model",
+          cwd,
+          tools: [readTool, writeTool],
+          sessionStore,
+          security: { onApproval },
+          systemPrompt: "Test control plane",
+        }),
+    });
+
+    await sessionManager.createSession("sess_live");
+    const app = createTauApp({ sessionManager, webDistDir: fakeDist, keepAliveMs: 0 });
+
+    const openSse = async (sessionId: string) => {
+      const ac = new AbortController();
+      const res = await app.fetch(
+        new Request(`http://127.0.0.1/sessions/${sessionId}/events`, { signal: ac.signal })
+      );
+      expect(res.status).toBe(200);
+      const reader = res.body!.getReader();
+      const decoder = new TextDecoder();
+      let buf = "";
+      const received: SessionSseEnvelope[] = [];
+      const waiters: Array<() => void> = [];
+
+      const pump = (async () => {
+        try {
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            buf += decoder.decode(value, { stream: true });
+            let idx: number;
+            while ((idx = buf.indexOf("\n\n")) !== -1) {
+              const block = buf.slice(0, idx);
+              buf = buf.slice(idx + 2);
+              const dataLine = block.split("\n").find((l) => l.startsWith("data: "));
+              if (!dataLine) continue;
+              received.push(JSON.parse(dataLine.slice(6)) as SessionSseEnvelope);
+              while (waiters.length > 0) waiters.shift()?.();
+            }
+          }
+        } catch {
+          // Aborted stream
+        }
+      })();
+
+      const waitFor = async (
+        predicate: (env: SessionSseEnvelope) => boolean,
+        timeoutMs = 3000
+      ): Promise<SessionSseEnvelope> => {
+        const deadline = Date.now() + timeoutMs;
+        while (Date.now() < deadline) {
+          const found = received.find(predicate);
+          if (found) return found;
+          await new Promise<void>((r) => {
+            const timer = setTimeout(r, 25);
+            waiters.push(() => {
+              clearTimeout(timer);
+              r();
+            });
+          });
+        }
+        throw new Error(`Timed out waiting for SSE event. Received: ${JSON.stringify(received)}`);
+      };
+
+      return {
+        received,
+        waitFor,
+        close: async () => {
+          ac.abort();
+          await reader.cancel().catch(() => {});
+          await pump;
+        },
+      };
+    };
+
+    try {
+      // Static WebUI serving & fallback guide
+      const spaRes = await app.request("/");
+      expect(spaRes.status).toBe(200);
+      expect(await spaRes.text()).toContain("TAU_WEB_SPA");
+
+      const unbuiltApp = createTauApp({
+        sessionManager,
+        webDistDir: join(cwd, "missing-dist"),
+        keepAliveMs: 0,
+      });
+      const guideRes = await unbuiltApp.request("/");
+      expect(guideRes.status).toBe(200);
+      expect(await guideRes.text()).toContain("pnpm web:build");
+
+      // Open two concurrent Snapshot-First SSE subscribers
+      const sub1 = await openSse("sess_live");
+      const sub2 = await openSse("sess_live");
+
+      const snap1 = await sub1.waitFor((e) => e.type === "snapshot");
+      expect(snap1.type).toBe("snapshot");
+      if (snap1.type === "snapshot") {
+        expect(snap1.data.sessionId).toBe("sess_live");
+        expect(snap1.data.model).toBe("mock-model");
+        expect(snap1.data.running).toBe(false);
+      }
+
+      // Trigger async run -> 202 Accepted
+      const runRes = await app.request("/sessions/sess_live/run", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ prompt: "UPDATE_NOTE", async: true }),
+      });
+      expect(runRes.status).toBe(202);
+
+      // Queue a follow-up while running
+      const followRes = await app.request("/sessions/sess_live/followup", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: "FOLLOWUP_CHECK" }),
+      });
+      expect(followRes.status).toBe(200);
+
+      // Both subscribers receive approval_required with unified diff
+      const apprEnv = await sub2.waitFor(
+        (e) => e.type === "agent_event" && e.event.type === "approval_required"
+      );
+      expect(apprEnv.type).toBe("agent_event");
+      let approvalId = "";
+      if (apprEnv.type === "agent_event" && apprEnv.event.type === "approval_required") {
+        approvalId = apprEnv.event.approvalId;
+        expect(apprEnv.event.diff).toContain("-old line");
+        expect(apprEnv.event.diff).toContain("+new line");
+        expect(typeof apprEnv.event.expiresAt).toBe("number");
+      }
+
+      // Simulate browser refresh: close sub1 and open fresh sub3 while approval is pending
+      await sub1.close();
+      const sub3 = await openSse("sess_live");
+      const snap3 = await sub3.waitFor((e) => e.type === "snapshot");
+      if (snap3.type === "snapshot") {
+        expect(snap3.data.running).toBe(true);
+        expect(snap3.data.pendingApprovals).toHaveLength(1);
+        expect(snap3.data.pendingApprovals[0]?.approvalId).toBe(approvalId);
+        expect(snap3.data.pendingApprovals[0]?.diff).toContain("+new line");
+      }
+
+      // Approve -> both sub2 and sub3 receive approval_resolved & final session_updated (after followup too)
+      const approveRes = await app.request("/sessions/sess_live/approve", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ approvalId, outcome: "allow_once" }),
+      });
+      expect(approveRes.status).toBe(200);
+
+      await sub3.waitFor((e) => e.type === "agent_event" && e.event.type === "approval_resolved");
+      const finalUpdate = await sub3.waitFor(
+        (e) => e.type === "session_updated" && e.data.running === false
+      );
+      if (finalUpdate.type === "session_updated") {
+        const allText = finalUpdate.data.messages
+          .flatMap((m) => m.content)
+          .filter((b): b is Extract<typeof b, { type: "text" }> => b.type === "text")
+          .map((b) => b.text)
+          .join("\n");
+        expect(allText).toContain("Updated note.txt successfully.");
+        expect(allText).toContain("Handled: FOLLOWUP_CHECK");
+      }
+
+      // Verify SessionTracer /stats endpoint
+      const statsRes = await app.request("/sessions/sess_live/stats");
+      expect(statsRes.status).toBe(200);
+      const statsJson = (await statsRes.json()) as {
+        stats: { runCount: number; turnCount: number; toolCallCount: number; inputTokens: number; cacheReadTokens: number };
+      };
+      expect(statsJson.stats.runCount).toBeGreaterThanOrEqual(1);
+      expect(statsJson.stats.turnCount).toBeGreaterThanOrEqual(3);
+      expect(statsJson.stats.toolCallCount).toBe(1);
+      expect(statsJson.stats.inputTokens).toBe(350);
+      expect(statsJson.stats.cacheReadTokens).toBe(205);
+
+      // Verify LLM stream error is serialized as SSE `error` envelope (not swallowed as `{}`)
+      const errRun = await app.request("/sessions/sess_live/run", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ prompt: "TRIGGER_LLM_ERROR", async: true }),
+      });
+      expect(errRun.status).toBe(202);
+      const errEnvelope = await sub3.waitFor((e) => e.type === "error");
+      expect(errEnvelope).toEqual({
+        type: "error",
+        message: "upstream network unreachable",
+      });
+
+      await sub2.close();
+      await sub3.close();
     } finally {
       sessionManager.disposeAll();
     }

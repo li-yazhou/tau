@@ -17,6 +17,7 @@ export type ApprovalStreamEvent = Extract<
 export interface PendingApprovalSnapshot {
   readonly approvalId: string;
   readonly createdAt: number;
+  readonly expiresAt: number;
   readonly toolName: string;
   readonly riskLevel: "write" | "exec";
   readonly summary: string;
@@ -25,6 +26,7 @@ export interface PendingApprovalSnapshot {
   readonly grantKey?: string;
   readonly command?: string;
   readonly targetPath?: string;
+  readonly diff?: string;
 }
 
 export interface ApprovalCoordinatorOptions {
@@ -82,9 +84,12 @@ export class ApprovalCoordinator {
     }
 
     const approvalId = `appr_${randomUUID().replace(/-/g, "").slice(0, 12)}`;
+    const createdAt = Date.now();
+    const expiresAt = createdAt + this.timeoutMs;
     const snapshot: PendingApprovalSnapshot = {
       approvalId,
-      createdAt: Date.now(),
+      createdAt,
+      expiresAt,
       toolName: req.toolName,
       riskLevel: req.riskLevel,
       summary: req.summary,
@@ -93,6 +98,7 @@ export class ApprovalCoordinator {
       ...(req.grantKey ? { grantKey: req.grantKey } : {}),
       ...(req.command ? { command: req.command } : {}),
       ...(req.targetPath ? { targetPath: req.targetPath } : {}),
+      ...(req.diff ? { diff: req.diff } : {}),
     };
 
     return new Promise<ApprovalOutcome>((resolvePromise) => {
@@ -141,6 +147,8 @@ export class ApprovalCoordinator {
         ...(snapshot.grantKey ? { grantKey: snapshot.grantKey } : {}),
         ...(snapshot.command ? { command: snapshot.command } : {}),
         ...(snapshot.targetPath ? { targetPath: snapshot.targetPath } : {}),
+        ...(snapshot.diff ? { diff: snapshot.diff } : {}),
+        expiresAt: snapshot.expiresAt,
       });
     });
   }

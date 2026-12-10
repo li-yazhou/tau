@@ -24,6 +24,8 @@ export type AgentEvent =
       grantKey?: string;
       command?: string;
       targetPath?: string;
+      diff?: string;
+      expiresAt?: number;
     }
   | {
       type: "approval_resolved";

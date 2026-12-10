@@ -23,6 +23,8 @@ export interface ApprovalRequest {
   readonly grantKey?: string;
   readonly targetPath?: string;
   readonly command?: string;
+  /** Optional concise unified diff for write/edit approval previews (shared across CLI/ACP/WebUI) */
+  readonly diff?: string;
 }
 
 export type ApprovalHandler = (

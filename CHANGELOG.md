@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **轻量自建 WebUI 与 Snapshot-First Hono 控制面**（[docs/features/261209-lightweight-webui.md](docs/features/261209-lightweight-webui.md)）：
+  - **后端统一 Unified Diff 审批与 Trace 挂接**：在 `@tau/core` 的 `ApprovalRequest` 与 `approval_required` 事件新增可选 `diff` / `expiresAt` 字段，由 `DefaultSecurityPolicy` 基于 `diff` 库统一为 `write`/`edit` 生成精简 unified diff（供 CLI / ACP / WebUI 共享）；`SessionManager` 为每个会话挂接 `SessionTracer` 与运行时元信息。
+  - **Hono 控制面与 Snapshot-First 持久 SSE**：新增 `packages/cli/src/surfaces/event-bus.ts`（含 `LiveActivitySnapshot` 在途流式状态跟踪），基于 `hono` + `@hono/node-server` 重构 `packages/cli/src/surfaces/server.ts`，新增 `GET /sessions/:id/events`（首帧 `snapshot` + 增量事件 + 15s keep-alive）、异步 `POST /sessions/:id/run { async: true }`（202 Accepted，浏览器刷新不中断后台 Agent）、`POST /sessions/:id/followup`、`GET /sessions/:id/stats` 与 `packages/web/dist` 静态托管（移除旧 330 行内嵌 HTML，保留全部既有 API 与同步 SSE 兼容；`pnpm serve` 审批超时放宽至 300s）。
+  - **浅色系轻量前端 `@tau/web`**：基于 Vite + React 19 + Tailwind CSS v4 + `streamdown`（`remark-gfm` + `remark-cjk-friendly`）+ `lucide-react` 实现 `Sidebar`（多会话切换 + 树状分支 `checkout` + `Compact`）、`MessageList`（流式 Markdown + `Working for / Worked` 折叠活动条 + Compaction 分界卡）、`ApprovalCard`（Unified Diff 着色渲染 + 实时倒计时 + `Allow once / Allow session / Deny`）、`Composer`（空闲发送 + 运行中 `Steering / Follow-up / Abort`）与 `TraceDrawer`（连接状态、TTFT/Token/Cache 命中率与工具耗时分布）。
+  - **测试与实机验收**：补齐 Unified Diff 审批预览、Snapshot-First 多订阅者广播、断线刷新恢复、Follow-up、Stats、LLM 错误 SSE 透传与静态托管单测（全库 15 文件 79 测试全绿）。
+
 ### Changed
 - **`pi` 风格 pnpm Workspace Monorepo 架构演进**（[docs/features/261209-monorepo-workspace.md](docs/features/261209-monorepo-workspace.md)）：
   - 将原单包 `src/` 与根 `evals/` 无损重构为严格单向依赖的工作区包（`@tau/ai` → `@tau/core` → `@tau/agent` → `@tau/cli` + 私有评测包 `@tau/evals`，预留 `@tau/web` 给轻量 WebUI），通过 `tsconfig.base.json` + TypeScript Project References（`tsc -b`）在编译期锁死分层边界。

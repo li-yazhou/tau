@@ -1,0 +1,223 @@
+import { AlertCircle, X } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import {
+  abortSession,
+  approveAction,
+  checkoutSession,
+  compactSession,
+  createSession,
+  fetchHealth,
+  followUpSession,
+  listSessions,
+  runSessionAsync,
+  steerSession,
+  useSessionStream,
+} from "./api/client";
+import type { ApprovalOutcome, HealthResponse, SessionSummary } from "./api/types";
+import { ApprovalCard } from "./components/ApprovalCard";
+import { Composer } from "./components/Composer";
+import { MessageList } from "./components/MessageList";
+import { Sidebar } from "./components/Sidebar";
+import { TraceDrawer } from "./components/TraceDrawer";
+
+function readSessionFromHash(): string | null {
+  const hash = window.location.hash;
+  const match = /session=([^&]+)/.exec(hash);
+  return match?.[1] ? decodeURIComponent(match[1]) : null;
+}
+
+function writeSessionToHash(sessionId: string): void {
+  const next = `#session=${encodeURIComponent(sessionId)}`;
+  if (window.location.hash !== next) {
+    window.history.replaceState(null, "", next);
+  }
+}
+
+export function App() {
+  const [sessions, setSessions] = useState<SessionSummary[]>([]);
+  const [activeSessionId, setActiveSessionId] = useState<string | null>(() =>
+    readSessionFromHash()
+  );
+  const [health, setHealth] = useState<HealthResponse | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  const refreshSessions = useCallback(async (preferredId?: string): Promise<void> => {
+    try {
+      let list = await listSessions();
+      if (list.length === 0) {
+        await createSession("default");
+        list = await listSessions();
+      }
+      setSessions(list);
+      setActiveSessionId((current) => {
+        const target = preferredId ?? current;
+        if (target && list.some((s) => s.id === target)) {
+          writeSessionToHash(target);
+          return target;
+        }
+        const fallback = list[0]?.id ?? null;
+        if (fallback) writeSessionToHash(fallback);
+        return fallback;
+      });
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : String(err));
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshSessions();
+    void fetchHealth()
+      .then(setHealth)
+      .catch(() => {});
+  }, [refreshSessions]);
+
+  const handleSessionsDirty = useCallback(() => {
+    void refreshSessions();
+  }, [refreshSessions]);
+
+  const { snapshot, status, streamError, clearStreamError } = useSessionStream(
+    activeSessionId,
+    handleSessionsDirty
+  );
+
+  const runAction = async (fn: () => Promise<void>): Promise<void> => {
+    setActionError(null);
+    try {
+      await fn();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleSelectSession = (id: string): void => {
+    setActionError(null);
+    setActiveSessionId(id);
+    writeSessionToHash(id);
+  };
+
+  const handleCreateSession = (): void => {
+    void runAction(async () => {
+      const created = await createSession();
+      await refreshSessions(created.id);
+    });
+  };
+
+  const handleSend = async (prompt: string): Promise<void> => {
+    if (!activeSessionId) return;
+    await runAction(async () => {
+      await runSessionAsync(activeSessionId, prompt);
+      await refreshSessions(activeSessionId);
+    });
+  };
+
+  const handleSteer = async (text: string): Promise<void> => {
+    if (!activeSessionId) return;
+    await runAction(async () => {
+      await steerSession(activeSessionId, text);
+    });
+  };
+
+  const handleFollowUp = async (text: string): Promise<void> => {
+    if (!activeSessionId) return;
+    await runAction(async () => {
+      await followUpSession(activeSessionId, text);
+    });
+  };
+
+  const handleAbort = async (): Promise<void> => {
+    if (!activeSessionId) return;
+    await runAction(async () => {
+      await abortSession(activeSessionId);
+    });
+  };
+
+  const handleApprove = async (approvalId: string, outcome: ApprovalOutcome): Promise<void> => {
+    if (!activeSessionId) return;
+    await runAction(async () => {
+      await approveAction(activeSessionId, approvalId, outcome);
+    });
+  };
+
+  const handleCheckout = (entryId: string): void => {
+    if (!activeSessionId) return;
+    void runAction(async () => {
+      await checkoutSession(activeSessionId, entryId);
+      await refreshSessions(activeSessionId);
+    });
+  };
+
+  const handleCompact = (): void => {
+    if (!activeSessionId) return;
+    void runAction(async () => {
+      await compactSession(activeSessionId);
+      await refreshSessions(activeSessionId);
+    });
+  };
+
+  const bannerError = actionError ?? streamError;
+
+  return (
+    <div className="flex h-screen w-screen overflow-hidden bg-slate-50 text-slate-900">
+      <Sidebar
+        sessions={sessions}
+        activeSessionId={activeSessionId}
+        tree={snapshot?.tree ?? []}
+        leafId={snapshot?.leafId ?? null}
+        running={snapshot?.running ?? false}
+        onSelectSession={handleSelectSession}
+        onCreateSession={handleCreateSession}
+        onCheckout={handleCheckout}
+        onCompact={handleCompact}
+      />
+
+      <main className="flex min-w-0 flex-1 flex-col">
+        <TraceDrawer
+          sessionId={activeSessionId}
+          status={status}
+          model={snapshot?.model ?? health?.model ?? "loading..."}
+          provider={snapshot?.provider ?? health?.provider ?? ""}
+          cwd={snapshot?.cwd ?? health?.cwd ?? ""}
+          version={health?.version ?? ""}
+          stats={snapshot?.stats ?? null}
+        />
+
+        {bannerError && (
+          <div className="flex items-center gap-2 border-b border-rose-200 bg-rose-50 px-5 py-2 text-xs text-rose-700">
+            <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">{bannerError}</span>
+            <button
+              type="button"
+              onClick={() => {
+                setActionError(null);
+                clearStreamError();
+              }}
+              className="ml-auto rounded p-0.5 hover:bg-rose-100"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
+
+        <MessageList
+          messages={snapshot?.messages ?? []}
+          liveActivity={snapshot?.liveActivity ?? null}
+          running={snapshot?.running ?? false}
+        />
+
+        <ApprovalCard
+          approvals={snapshot?.pendingApprovals ?? []}
+          onDecision={handleApprove}
+        />
+
+        <Composer
+          running={snapshot?.running ?? false}
+          disabled={!activeSessionId}
+          onSend={handleSend}
+          onSteer={handleSteer}
+          onFollowUp={handleFollowUp}
+          onAbort={handleAbort}
+        />
+      </main>
+    </div>
+  );
+}

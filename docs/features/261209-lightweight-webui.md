@@ -3,7 +3,7 @@
 | 字段 | 内容 |
 | :--- | :--- |
 | **日期** | 2026-12-09 |
-| **状态** | `Planned`（已定案，待实现） |
+| **状态** | `Done`（已完成并验收） |
 | **对应知识层** | L6（全栈 Control Plane + 轻量 WebUI） |
 | **预计增量** | 后端控制面（`@tau/cli`）~250 行 + 前端（`@tau/web`）~600–800 行 |
 | **关联文档** | [roadmap.md](../roadmap.md) · [architecture.md](../architecture.md) · [261209-monorepo-workspace.md](./261209-monorepo-workspace.md) · [261204-control-plane-sandbox.md](./261204-control-plane-sandbox.md) · [261204-paseo-acp-integration.md](./261204-paseo-acp-integration.md) · [261204-observability-evals.md](./261204-observability-evals.md) |
@@ -31,9 +31,9 @@
 从本特性起，Tau 遵循 **“核心自研可控，外围善用聚焦依赖”**：
 - `src/core/`、`src/security/`、`src/session/` 继续保持零框架、纯自研、强类型契约；
 - 控制面网关与轻量前端选用成熟小巧的生态依赖，避免在路由拼接、流式 Markdown 防抖与 Diff 计算上重复造轮子：
-  - **后端控制面**：`hono` + `@hono/node-server`
-  - **前端工程（独立 `web/` 目录）**：`vite` + `react` + `typescript` + `tailwindcss`
-  - **前端聚焦组件库**：`streamdown` + `remark-gfm` + `remark-cjk-friendly`（流式 Markdown 防闪烁与中文标点加粗修复）、`diff`（审批 Diff 计算）、`lucide-react`（图标）
+  - **后端控制面与 Diff**：`hono` + `@hono/node-server`（`@tau/cli`）、`diff`（`@tau/core` 统一生成精简 unified diff，CLI / ACP / WebUI 共享）
+  - **前端工程（独立 `packages/web` 包）**：`vite` + `react` + `typescript` + `tailwindcss`（Light-first 浅色极简风，中文为主、技术术语保留英文）
+  - **前端聚焦组件库**：`streamdown` + `remark-gfm` + `remark-cjk-friendly`（流式 Markdown 防闪烁与中文标点加粗修复）、`lucide-react`（图标）；前端轻量着色渲染后端下发的 unified diff，无需额外引入前端 diff 库
 
 ### 2.2 传输方式决策：方案 A（REST + Snapshot-First 持久 SSE）
 对比「REST + 持久 SSE」与「WebSocket 全双工多路复用」，本特性采用 **方案 A**：
@@ -145,7 +145,7 @@ packages/
         │   ├── MessageList.tsx  # streamdown 流式 Markdown + 可折叠 Working/Worked for 活动条 + Compaction 分界卡
         │   ├── ApprovalCard.tsx # 实时挂起审批卡（内嵌 unified diff 视图 + 允许一次 / 本会话允许 / 拒绝）
         │   ├── Composer.tsx     # 空闲直发；运行中支持 Follow-up / Steering 纠偏与 Abort 中断
-        │   └── TraceDrawer.tsx  # 顶部状态条 + 可折叠观测抽屉（TTFT / Token / Cache 命中率 / /context / 备份回滚）
+        │   └── TraceDrawer.tsx  # 顶部状态条 + 可折叠观测抽屉（TTFT / Token / Cache 命中率 / 工具耗时分布 / 运行元信息）
         └── App.tsx              # 轻量顶层状态组合（无重型状态管理库）
 ```
 
@@ -192,10 +192,13 @@ export type SessionSseEnvelope =
 | `/sessions/:id/checkout` | `POST` | 无损切换分支并广播 `session_updated` | 保留向下兼容 |
 | `/sessions/:id/compact` | `POST` | 触发摘要压缩并广播 `session_updated` | 保留向下兼容 |
 | `/sessions/:id/stats` | `GET` | **新增**：读取当前会话 `SessionTracer` 汇总指标 | 含 TTFT、Token、Cache 命中率与工具分布 |
-| `/*` | `GET` | 静态托管 `web/dist`（SPA fallback）；未构建时回退内置极简页面 | 单端口开箱即用 |
+| `/*` | `GET` | 静态托管 `packages/web/dist`（SPA fallback）；未构建时返回极简引导页（移除旧 330 行内嵌 HTML） | 单端口开箱即用 |
 
-### 4.3 审批 Diff 预览增强
-- 当 `write` / `edit` 触发 L1 审批时，策略层或审批请求在 `details` / 扩展字段中附带变更前后的精简 Diff（或目标路径与新旧片段）；前端用 `diff` 库直接渲染红绿行级差异，避免“盲批”。
+### 4.3 审批 Diff 预览与运行期体验约定
+- **统一后端 Unified Diff**：在 `@tau/core` 的 `ApprovalRequest` 与 `approval_required` 事件中新增可选字段 `diff?: string`。`DefaultSecurityPolicy` 对 `write`（覆写时读取旧文件，单侧上限 64KB）和 `edit` 统一调用 `diff` 库生成精简 unified diff；前端仅需轻量着色渲染（`+`/`-`/`@@`），CLI / ACP 同样可直接复用。
+- **刷新不杀后台 Agent**：异步模式（`POST /sessions/:id/run { async: true }` + `GET /sessions/:id/events`）下，浏览器断开或刷新 SSE **不会** abort 正在运行的 Agent，重连后首帧 `snapshot` 无缝接续进度与挂起审批；仅用户显式调用 `POST /abort` 时中断（旧同步 `POST /run` 保持断连即 abort 兼容）。
+- **WebUI 审批超时**：`pnpm serve` 启动的控制面默认审批超时放宽至 **300 秒（5 分钟）**，审批卡片展示实时倒计时；单测仍支持自定义短超时。
+- **视觉与语言**：采用 **浅色系（Light-first）** 克制极简开发者风格，文案以中文为主、技术术语（`Steering` / `Follow-up` / `TTFT` / `Cache` / `Allow once`）保留英文，不做主题切换与 i18n。
 
 ---
 
@@ -226,10 +229,10 @@ export type SessionSseEnvelope =
 - 实机执行 `pnpm web:build && pnpm serve` 后，在浏览器端完整走通：创建会话 → 流式对话（含 Thinking / Tool 折叠）→ 触发 L1/L2 审批并展示 Diff → 批准恢复 → 运行中 Steering / Abort → 树状分支 Checkout → 查看 Trace 统计 → 刷新页面状态无损恢复。
 
 ### 实现清单
-- [ ] 在根工程安装 `hono`、`@hono/node-server` 与 `diff`（及 `@types/diff`），配置 `pnpm-workspace.yaml` 支持 `web/` 子工程
-- [ ] 新增 `src/surfaces/event-bus.ts`，并在 `SessionManager` 接入 `SessionTracer` 与事件广播
-- [ ] 基于 Hono 重构 `src/surfaces/server.ts`，实现 `GET /sessions/:id/events`（Snapshot-First 持久 SSE）、异步 `POST /run`、`POST /followup`、`GET /stats` 与 `web/dist` 静态托管，保持旧 API 兼容
-- [ ] 在审批流程补充 `write`/`edit` 改动预览信息，便于前端渲染统一 Diff
-- [ ] 搭建轻量 `web/` 工程（Vite + React + TS + Tailwind + `streamdown` + `remark-cjk-friendly` + `diff` + `lucide-react`），实现 Sidebar、MessageList、ApprovalCard、Composer 与 TraceDrawer
-- [ ] 补齐服务端单测（Snapshot 首帧、多订阅者广播、断线重连恢复、异步审批消隐、Follow-up 与 Stats）并完成浏览器实机验收
-- [ ] 同步更新 `docs/roadmap.md` 状态与 `CHANGELOG.md` `[Unreleased]` 区块
+- [x] 在 `@tau/cli` 安装 `hono`、`@hono/node-server`，在 `@tau/core` 安装 `diff`，并在 `packages/web` 初始化 `@tau/web` 子包与根 `web:dev` / `web:build` 脚本
+- [x] 新增 `packages/cli/src/surfaces/event-bus.ts`（含 `LiveActivitySnapshot` 断线接续），并在 `SessionManager` 接入 `SessionTracer` 与运行时元信息
+- [x] 基于 Hono 重构 `packages/cli/src/surfaces/server.ts`，实现 `GET /sessions/:id/events`（Snapshot-First 持久 SSE）、异步 `POST /run`（刷新不杀后台 Agent）、`POST /followup`、`GET /stats` 与 `packages/web/dist` 静态托管（移除旧 330 行内嵌 HTML，保留全部旧 API 兼容）
+- [x] 在 `DefaultSecurityPolicy` 与 `ApprovalCoordinator` 统一生成并透传 `write`/`edit` 精简 Unified Diff 及审批 `expiresAt`（服务端默认 300s 超时）
+- [x] 搭建轻量浅色系 `packages/web` 工程（Vite + React + TS + Tailwind v4 + `streamdown` + `remark-gfm` + `remark-cjk-friendly` + `lucide-react`），实现 Sidebar、MessageList、ApprovalCard、Composer 与 TraceDrawer
+- [x] 补齐服务端与 Diff 单测（Unified Diff 预览、Snapshot 首帧、多订阅者广播、刷新不中断恢复、异步审批消隐、Follow-up、Stats、LLM 错误透传与静态托管回退）并完成浏览器实机验收
+- [x] 同步更新 `docs/roadmap.md`、`CHANGELOG.md` `[Unreleased]` 与 `AGENTS.md`

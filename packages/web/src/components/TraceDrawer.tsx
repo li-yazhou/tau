@@ -1,4 +1,16 @@
-import { Activity, ChevronDown, ChevronUp, Cpu, FolderOpen, Wifi, WifiOff } from "lucide-react";
+import {
+  Activity,
+  ChevronDown,
+  ChevronUp,
+  Cpu,
+  FolderOpen,
+  PanelLeftClose,
+  PanelLeftOpen,
+  ShieldCheck,
+  Wifi,
+  WifiOff,
+  X,
+} from "lucide-react";
 import { useState } from "react";
 import type { ConnectionStatus } from "../api/client";
 import type { SessionStats } from "../api/types";
@@ -11,6 +23,11 @@ interface TraceDrawerProps {
   readonly cwd: string;
   readonly version: string;
   readonly stats: SessionStats | null;
+  readonly grants: readonly string[];
+  readonly sidebarOpen: boolean;
+  readonly onToggleSidebar: () => void;
+  readonly onRevokeGrant: (grantKey: string) => void;
+  readonly onClearGrants: () => void;
 }
 
 function formatTokens(n: number): string {
@@ -27,6 +44,11 @@ export function TraceDrawer({
   cwd,
   version,
   stats,
+  grants,
+  sidebarOpen,
+  onToggleSidebar,
+  onRevokeGrant,
+  onClearGrants,
 }: TraceDrawerProps) {
   const [open, setOpen] = useState(false);
 
@@ -40,8 +62,21 @@ export function TraceDrawer({
 
   return (
     <header className="border-b border-slate-200 bg-white">
-      <div className="flex items-center justify-between gap-3 px-5 py-2.5 text-xs">
-        <div className="flex min-w-0 items-center gap-3">
+      <div className="flex items-center justify-between gap-3 px-4 py-2.5 text-xs">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <button
+            type="button"
+            onClick={onToggleSidebar}
+            className="inline-flex items-center justify-center rounded-md border border-slate-200 bg-white p-1.5 text-slate-600 transition hover:bg-slate-50 hover:text-slate-900"
+            title={sidebarOpen ? "收起侧边栏" : "展开侧边栏"}
+          >
+            {sidebarOpen ? (
+              <PanelLeftClose className="h-3.5 w-3.5" />
+            ) : (
+              <PanelLeftOpen className="h-3.5 w-3.5" />
+            )}
+          </button>
+
           <span
             className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 font-medium ${
               status === "connected"
@@ -71,6 +106,17 @@ export function TraceDrawer({
         </div>
 
         <div className="flex shrink-0 items-center gap-3 text-slate-600">
+          {grants.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setOpen(true)}
+              className="inline-flex items-center gap-1 rounded-full bg-blue-50 px-2 py-0.5 font-medium text-blue-700 transition hover:bg-blue-100"
+              title="查看或撤销当前会话授权"
+            >
+              <ShieldCheck className="h-3 w-3" />
+              授权 {grants.length}
+            </button>
+          )}
           <span className="hidden font-mono md:inline">
             TTFT <strong className="text-slate-900">{avgTtft}</strong>
           </span>
@@ -162,6 +208,48 @@ export function TraceDrawer({
                 </div>
               </div>
             )}
+
+            <div className="rounded-lg border border-slate-200 bg-white p-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-500">
+                  <ShieldCheck className="h-3.5 w-3.5 text-blue-600" />
+                  会话授权（Session Grants · {grants.length}）
+                </span>
+                {grants.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={onClearGrants}
+                    className="rounded border border-rose-200 bg-rose-50 px-2 py-0.5 text-[11px] font-medium text-rose-700 transition hover:bg-rose-100"
+                  >
+                    全部撤销
+                  </button>
+                )}
+              </div>
+              {grants.length === 0 ? (
+                <div className="mt-1.5 text-[11px] text-slate-400">
+                  当前会话暂无免密授权（审批时点击 Allow session 将在此列出并可随时撤销）
+                </div>
+              ) : (
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {grants.map((grantKey) => (
+                    <span
+                      key={grantKey}
+                      className="inline-flex items-center gap-1 rounded-md border border-blue-200 bg-blue-50/70 px-2 py-0.5 font-mono text-[11px] text-blue-900"
+                    >
+                      {grantKey}
+                      <button
+                        type="button"
+                        onClick={() => onRevokeGrant(grantKey)}
+                        className="rounded p-0.5 text-blue-500 transition hover:bg-blue-100 hover:text-rose-700"
+                        title={`撤销 ${grantKey}`}
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
         </div>
       )}

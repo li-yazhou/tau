@@ -27,6 +27,7 @@ import {
   createWebTools,
   discoverSkills,
   editTool,
+  extractSessionTitle,
   globTool,
   grepTool,
   McpManager,
@@ -142,10 +143,15 @@ function parseApprovalDecision(
 }
 
 function summarizeHandle(handle: SessionHandle): SessionSummary {
+  const messages = handle.agent.getMessages();
+  const title = extractSessionTitle(messages);
+  const updatedAt = messages.at(-1)?.timestamp ?? Date.now();
   return {
     id: handle.id,
+    ...(title ? { title } : {}),
+    updatedAt,
     leafId: handle.agent.getLeafId(),
-    messageCount: handle.agent.getMessages().length,
+    messageCount: messages.length,
     pendingApprovals: handle.approvals?.pendingCount ?? 0,
     running: handle.activeRunController !== null,
     loaded: true,
@@ -267,6 +273,7 @@ export function createTauApp(options: TauServerOptions): Hono {
       leafId: session.agent.getLeafId(),
       messages: session.agent.getMessages(),
       tree,
+      grants: [...session.agent.listSessionGrants()],
       stats: session.tracer.getStats(),
     };
   };
@@ -283,6 +290,7 @@ export function createTauApp(options: TauServerOptions): Hono {
       messages: update.messages,
       tree: update.tree,
       pendingApprovals: session.approvals?.listPending() ?? [],
+      grants: update.grants,
       stats: update.stats,
       liveActivity: eventBus.getLiveActivity(session.id),
     };
@@ -305,6 +313,12 @@ export function createTauApp(options: TauServerOptions): Hono {
     const unsubscribeApprovals = session.approvals?.subscribe((approvalEvent) => {
       onDirectEvent?.(approvalEvent);
       eventBus.publish(session.id, { type: "agent_event", event: approvalEvent });
+      if (approvalEvent.type === "approval_resolved" && approvalEvent.outcome === "allow_session") {
+        // Defer one microtask so TauAgent records the grant before broadcasting snapshot update
+        queueMicrotask(() => {
+          void broadcastSessionUpdated(session);
+        });
+      }
     });
 
     const completion = (async () => {
@@ -450,6 +464,22 @@ export function createTauApp(options: TauServerOptions): Hono {
         provider: session.provider,
         stats: session.tracer.getStats(),
         turns: session.tracer.getTurns(),
+      });
+    }
+
+    if (method === "GET" && action === "grants") {
+      return c.json({
+        sessionId: session.id,
+        grants: [...session.agent.listSessionGrants()],
+      });
+    }
+
+    if (method === "DELETE" && action === "grants") {
+      session.agent.clearSessionGrants();
+      await broadcastSessionUpdated(session);
+      return c.json({
+        sessionId: session.id,
+        grants: [],
       });
     }
 
@@ -676,6 +706,7 @@ export function createTauApp(options: TauServerOptions): Hono {
     "messages",
     "tree",
     "stats",
+    "grants",
     "checkout",
     "compact",
     "run",
@@ -684,6 +715,30 @@ export function createTauApp(options: TauServerOptions): Hono {
     "followup",
     "abort",
   ]);
+
+  app.delete("/sessions/:id/grants/:key", async (c) => {
+    const rawId = c.req.param("id");
+    const session = await resolveSessionById(rawId);
+    if (!session) {
+      return c.json({ error: `Session "${rawId}" not found` }, 404);
+    }
+    let grantKey: string;
+    try {
+      grantKey = decodeURIComponent(c.req.param("key"));
+    } catch {
+      return c.json({ error: "Invalid grant key encoding" }, 400);
+    }
+    const revoked = session.agent.revokeSessionGrant(grantKey);
+    if (revoked) {
+      await broadcastSessionUpdated(session);
+    }
+    return c.json({
+      sessionId: session.id,
+      key: grantKey,
+      revoked,
+      grants: [...session.agent.listSessionGrants()],
+    });
+  });
 
   app.all("/sessions/:id/:action", async (c) => {
     const rawId = c.req.param("id");

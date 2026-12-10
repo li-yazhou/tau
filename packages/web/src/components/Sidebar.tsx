@@ -1,5 +1,5 @@
-import { GitBranch, Minimize2, Plus, ShieldAlert, Sparkles } from "lucide-react";
-import { useMemo } from "react";
+import { Eye, EyeOff, GitBranch, Minimize2, Plus, ShieldAlert, Sparkles } from "lucide-react";
+import { useMemo, useState } from "react";
 import type { SessionEntry, SessionSummary } from "../api/types";
 
 interface SidebarProps {
@@ -20,18 +20,62 @@ interface TreeDisplayNode {
   readonly onActivePath: boolean;
 }
 
+function isPureToolResultEntry(entry: SessionEntry): boolean {
+  if (entry.type !== "message" || entry.message.role !== "user") {
+    return false;
+  }
+  const hasText = entry.message.content.some(
+    (b) => b.type === "text" && b.text.trim().length > 0
+  );
+  const hasToolResult = entry.message.content.some((b) => b.type === "tool_result");
+  return !hasText && hasToolResult;
+}
+
+function formatRelativeTime(ts?: number): string {
+  if (!ts) return "";
+  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  if (diffSec < 60) return "刚刚";
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}m`;
+  const diffHour = Math.floor(diffMin / 60);
+  if (diffHour < 24) return `${diffHour}h`;
+  const diffDay = Math.floor(diffHour / 24);
+  return `${diffDay}d`;
+}
+
 function buildTreeNodes(
   entries: readonly SessionEntry[],
-  leafId: string | null
-): TreeDisplayNode[] {
+  leafId: string | null,
+  showInternal: boolean
+): { nodes: TreeDisplayNode[]; hiddenCount: number } {
   const byId = new Map<string, SessionEntry>();
-  const childrenMap = new Map<string | null, SessionEntry[]>();
-
   for (const entry of entries) {
     byId.set(entry.id, entry);
   }
+
+  const hiddenIds = new Set<string>();
+  if (!showInternal) {
+    for (const entry of entries) {
+      if (isPureToolResultEntry(entry) && entry.id !== leafId) {
+        hiddenIds.add(entry.id);
+      }
+    }
+  }
+
+  const findVisibleParent = (entry: SessionEntry): string | null => {
+    let cursor = entry.parentId;
+    while (cursor) {
+      if (!byId.has(cursor)) return null;
+      if (!hiddenIds.has(cursor)) return cursor;
+      cursor = byId.get(cursor)?.parentId ?? null;
+    }
+    return null;
+  };
+
+  const childrenMap = new Map<string | null, SessionEntry[]>();
   for (const entry of entries) {
-    const parent = entry.parentId && byId.has(entry.parentId) ? entry.parentId : null;
+    if (hiddenIds.has(entry.id)) continue;
+    const parent = findVisibleParent(entry);
     const list = childrenMap.get(parent) ?? [];
     list.push(entry);
     childrenMap.set(parent, list);
@@ -63,7 +107,7 @@ function buildTreeNodes(
   };
 
   walk(null, 0);
-  return ordered;
+  return { nodes: ordered, hiddenCount: hiddenIds.size };
 }
 
 function summarizeEntry(entry: SessionEntry): { badge: string; preview: string; tone: string } {
@@ -130,7 +174,11 @@ export function Sidebar({
   onCheckout,
   onCompact,
 }: SidebarProps) {
-  const treeNodes = useMemo(() => buildTreeNodes(tree, leafId), [tree, leafId]);
+  const [showInternal, setShowInternal] = useState(false);
+  const { nodes: treeNodes, hiddenCount } = useMemo(
+    () => buildTreeNodes(tree, leafId, showInternal),
+    [tree, leafId, showInternal]
+  );
 
   return (
     <aside className="flex h-full w-72 shrink-0 flex-col border-r border-slate-200 bg-white">
@@ -178,43 +226,58 @@ export function Sidebar({
             会话 ({sessions.length})
           </span>
         </div>
-        <div className="max-h-40 space-y-1 overflow-y-auto pr-0.5">
+        <div className="max-h-44 space-y-1 overflow-y-auto pr-0.5">
           {sessions.map((s) => {
             const isActive = s.id === activeSessionId;
+            const relTime = formatRelativeTime(s.updatedAt);
             return (
               <button
                 key={s.id}
                 type="button"
                 onClick={() => onSelectSession(s.id)}
-                className={`flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left text-xs transition ${
+                className={`flex w-full flex-col gap-0.5 rounded-md px-2.5 py-1.5 text-left text-xs transition ${
                   isActive
-                    ? "bg-slate-900 font-medium text-white"
+                    ? "bg-slate-900 text-white"
                     : "text-slate-700 hover:bg-slate-100"
                 }`}
               >
-                <span className="flex min-w-0 items-center gap-1.5">
-                  {s.running && (
-                    <span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-blue-400" />
-                  )}
-                  <span className="truncate font-mono">{s.id}</span>
-                </span>
-                <span className="flex shrink-0 items-center gap-1.5">
-                  {s.pendingApprovals > 0 && (
-                    <span
-                      className={`inline-flex items-center gap-0.5 rounded px-1 py-0.5 text-[10px] font-medium ${
-                        isActive
-                          ? "bg-amber-400/20 text-amber-200"
-                          : "bg-amber-100 text-amber-700"
-                      }`}
-                    >
-                      <ShieldAlert className="h-2.5 w-2.5" />
-                      {s.pendingApprovals}
+                <div className="flex w-full items-center justify-between gap-1.5">
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    {s.running && (
+                      <span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-blue-400" />
+                    )}
+                    <span className={`truncate ${s.title ? "font-medium" : "font-mono"}`}>
+                      {s.title ?? s.id}
                     </span>
-                  )}
-                  <span className={isActive ? "text-slate-300" : "text-slate-400"}>
-                    {s.loaded ? `${s.messageCount}` : "磁盘"}
                   </span>
-                </span>
+                  <span className="flex shrink-0 items-center gap-1">
+                    {s.pendingApprovals > 0 && (
+                      <span
+                        className={`inline-flex items-center gap-0.5 rounded px-1 py-0.5 text-[10px] font-medium ${
+                          isActive
+                            ? "bg-amber-400/20 text-amber-200"
+                            : "bg-amber-100 text-amber-700"
+                        }`}
+                      >
+                        <ShieldAlert className="h-2.5 w-2.5" />
+                        {s.pendingApprovals}
+                      </span>
+                    )}
+                    {relTime && (
+                      <span className={`text-[10px] ${isActive ? "text-slate-300" : "text-slate-400"}`}>
+                        {relTime}
+                      </span>
+                    )}
+                  </span>
+                </div>
+                <div
+                  className={`flex items-center justify-between text-[10px] ${
+                    isActive ? "text-slate-300" : "text-slate-400"
+                  }`}
+                >
+                  <span className="truncate font-mono">{s.id}</span>
+                  <span>{s.loaded ? `${s.messageCount} 条` : "磁盘"}</span>
+                </div>
               </button>
             );
           })}
@@ -223,21 +286,38 @@ export function Sidebar({
 
       {/* 树状会话分支 */}
       <div className="flex min-h-0 flex-1 flex-col px-3 py-2.5">
-        <div className="mb-2 flex items-center justify-between px-1">
+        <div className="mb-2 flex items-center justify-between gap-1 px-1">
           <span className="inline-flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
             <GitBranch className="h-3 w-3" />
-            Session Tree ({tree.length})
+            Tree ({treeNodes.length})
           </span>
-          <button
-            type="button"
-            disabled={running || tree.length < 2}
-            onClick={onCompact}
-            className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[11px] text-slate-600 transition hover:bg-slate-50 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-40"
-            title="压缩当前分支历史为摘要节点 (Compact)"
-          >
-            <Minimize2 className="h-3 w-3" />
-            Compact
-          </button>
+          <div className="flex items-center gap-1">
+            {(hiddenCount > 0 || showInternal) && (
+              <button
+                type="button"
+                onClick={() => setShowInternal((v) => !v)}
+                className={`inline-flex items-center gap-0.5 rounded border px-1.5 py-0.5 text-[10px] transition ${
+                  showInternal
+                    ? "border-slate-300 bg-slate-100 text-slate-800"
+                    : "border-slate-200 bg-white text-slate-500 hover:bg-slate-50 hover:text-slate-700"
+                }`}
+                title={showInternal ? "隐藏内部 ToolRes 节点" : `显示 ${hiddenCount} 个内部 ToolRes 节点`}
+              >
+                {showInternal ? <EyeOff className="h-2.5 w-2.5" /> : <Eye className="h-2.5 w-2.5" />}
+                {showInternal ? "精简" : `+${hiddenCount}`}
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={running || tree.length < 2}
+              onClick={onCompact}
+              className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[11px] text-slate-600 transition hover:bg-slate-50 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-40"
+              title="压缩当前分支历史为摘要节点 (Compact)"
+            >
+              <Minimize2 className="h-3 w-3" />
+              Compact
+            </button>
+          </div>
         </div>
 
         <div className="min-h-0 flex-1 space-y-1 overflow-y-auto pr-0.5">

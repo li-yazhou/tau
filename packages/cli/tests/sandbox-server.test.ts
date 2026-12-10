@@ -16,7 +16,12 @@ import {
   SessionManager,
   writeTool,
 } from "@tau/agent";
-import { createTauApp, createTauRequestHandler, type SessionSseEnvelope } from "@tau/cli";
+import {
+  createTauApp,
+  createTauRequestHandler,
+  SessionEventBus,
+  type SessionSseEnvelope,
+} from "@tau/cli";
 
 const tempDirs: string[] = [];
 
@@ -779,11 +784,11 @@ describe("Unified Diff approval preview & Snapshot-First Hono Control Plane", ()
         expect(snap3.data.pendingApprovals[0]?.diff).toContain("+new line");
       }
 
-      // Approve -> both sub2 and sub3 receive approval_resolved & final session_updated (after followup too)
+      // Approve with allow_session -> both sub2 and sub3 receive approval_resolved, grants update, and final session_updated
       const approveRes = await app.request("/sessions/sess_live/approve", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ approvalId, outcome: "allow_once" }),
+        body: JSON.stringify({ approvalId, outcome: "allow_session" }),
       });
       expect(approveRes.status).toBe(200);
 
@@ -792,6 +797,7 @@ describe("Unified Diff approval preview & Snapshot-First Hono Control Plane", ()
         (e) => e.type === "session_updated" && e.data.running === false
       );
       if (finalUpdate.type === "session_updated") {
+        expect(finalUpdate.data.grants).toContain("workspace:write");
         const allText = finalUpdate.data.messages
           .flatMap((m) => m.content)
           .filter((b): b is Extract<typeof b, { type: "text" }> => b.type === "text")
@@ -800,6 +806,51 @@ describe("Unified Diff approval preview & Snapshot-First Hono Control Plane", ()
         expect(allText).toContain("Updated note.txt successfully.");
         expect(allText).toContain("Handled: FOLLOWUP_CHECK");
       }
+
+      // Verify /sessions summary carries title & updatedAt
+      const listRes = await app.request("/sessions");
+      expect(listRes.status).toBe(200);
+      const listJson = (await listRes.json()) as {
+        sessions: Array<{ id: string; title?: string; updatedAt?: number }>;
+      };
+      const liveSummary = listJson.sessions.find((s) => s.id === "sess_live");
+      expect(liveSummary?.title).toContain("UPDATE_NOTE");
+      expect(typeof liveSummary?.updatedAt).toBe("number");
+
+      // Verify /grants read and DELETE revocation
+      const grantsRes = await app.request("/sessions/sess_live/grants");
+      expect(grantsRes.status).toBe(200);
+      expect(await grantsRes.json()).toEqual({
+        sessionId: "sess_live",
+        grants: ["workspace:write"],
+      });
+
+      const revokeRes = await app.request(
+        "/sessions/sess_live/grants/workspace%3Awrite",
+        { method: "DELETE" }
+      );
+      expect(revokeRes.status).toBe(200);
+      expect(await revokeRes.json()).toEqual({
+        sessionId: "sess_live",
+        key: "workspace:write",
+        revoked: true,
+        grants: [],
+      });
+
+      // Verify SessionEventBus resets per-turn tools on subsequent turn_start without resetting run startedAt
+      const bus = new SessionEventBus();
+      bus.trackAgentEvent("s1", { type: "turn_start", turnId: "t1" });
+      const firstStartedAt = bus.getLiveActivity("s1")?.startedAt;
+      bus.trackAgentEvent("s1", {
+        type: "tool_start",
+        toolUseId: "u1",
+        name: "read",
+        input: { path: "a.txt" },
+      });
+      expect(bus.getLiveActivity("s1")?.tools).toHaveLength(1);
+      bus.trackAgentEvent("s1", { type: "turn_start", turnId: "t2" });
+      expect(bus.getLiveActivity("s1")?.startedAt).toBe(firstStartedAt);
+      expect(bus.getLiveActivity("s1")?.tools).toHaveLength(0);
 
       // Verify SessionTracer /stats endpoint
       const statsRes = await app.request("/sessions/sess_live/stats");

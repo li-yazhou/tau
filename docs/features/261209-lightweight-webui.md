@@ -192,6 +192,7 @@ export type SessionSseEnvelope =
 | `/sessions/:id/checkout` | `POST` | 无损切换分支并广播 `session_updated` | 保留向下兼容 |
 | `/sessions/:id/compact` | `POST` | 触发摘要压缩并广播 `session_updated` | 保留向下兼容 |
 | `/sessions/:id/stats` | `GET` | **新增**：读取当前会话 `SessionTracer` 汇总指标 | 含 TTFT、Token、Cache 命中率与工具分布 |
+| `/sessions/:id/grants` | `GET` / `DELETE` | **新增**：查看与撤销当前会话 `SessionGrantStore` 授权 | 支持 `DELETE /sessions/:id/grants/:key` 撤销单条授权 |
 | `/*` | `GET` | 静态托管 `packages/web/dist`（SPA fallback）；未构建时返回极简引导页（移除旧 330 行内嵌 HTML） | 单端口开箱即用 |
 
 ### 4.3 审批 Diff 预览与运行期体验约定

@@ -4,11 +4,13 @@ import {
   abortSession,
   approveAction,
   checkoutSession,
+  clearSessionGrants,
   compactSession,
   createSession,
   fetchHealth,
   followUpSession,
   listSessions,
+  revokeSessionGrant,
   runSessionAsync,
   steerSession,
   useSessionStream,
@@ -38,6 +40,7 @@ export function App() {
   const [activeSessionId, setActiveSessionId] = useState<string | null>(() =>
     readSessionFromHash()
   );
+  const [sidebarOpen, setSidebarOpen] = useState(() => window.innerWidth >= 900);
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -69,6 +72,12 @@ export function App() {
     void fetchHealth()
       .then(setHealth)
       .catch(() => {});
+
+    const onFocus = (): void => {
+      void refreshSessions();
+    };
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
   }, [refreshSessions]);
 
   const handleSessionsDirty = useCallback(() => {
@@ -154,21 +163,37 @@ export function App() {
     });
   };
 
+  const handleRevokeGrant = (grantKey: string): void => {
+    if (!activeSessionId) return;
+    void runAction(async () => {
+      await revokeSessionGrant(activeSessionId, grantKey);
+    });
+  };
+
+  const handleClearGrants = (): void => {
+    if (!activeSessionId) return;
+    void runAction(async () => {
+      await clearSessionGrants(activeSessionId);
+    });
+  };
+
   const bannerError = actionError ?? streamError;
 
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-slate-50 text-slate-900">
-      <Sidebar
-        sessions={sessions}
-        activeSessionId={activeSessionId}
-        tree={snapshot?.tree ?? []}
-        leafId={snapshot?.leafId ?? null}
-        running={snapshot?.running ?? false}
-        onSelectSession={handleSelectSession}
-        onCreateSession={handleCreateSession}
-        onCheckout={handleCheckout}
-        onCompact={handleCompact}
-      />
+      {sidebarOpen && (
+        <Sidebar
+          sessions={sessions}
+          activeSessionId={activeSessionId}
+          tree={snapshot?.tree ?? []}
+          leafId={snapshot?.leafId ?? null}
+          running={snapshot?.running ?? false}
+          onSelectSession={handleSelectSession}
+          onCreateSession={handleCreateSession}
+          onCheckout={handleCheckout}
+          onCompact={handleCompact}
+        />
+      )}
 
       <main className="flex min-w-0 flex-1 flex-col">
         <TraceDrawer
@@ -179,6 +204,11 @@ export function App() {
           cwd={snapshot?.cwd ?? health?.cwd ?? ""}
           version={health?.version ?? ""}
           stats={snapshot?.stats ?? null}
+          grants={snapshot?.grants ?? []}
+          sidebarOpen={sidebarOpen}
+          onToggleSidebar={() => setSidebarOpen((v) => !v)}
+          onRevokeGrant={handleRevokeGrant}
+          onClearGrants={handleClearGrants}
         />
 
         {bannerError && (
@@ -202,6 +232,7 @@ export function App() {
           messages={snapshot?.messages ?? []}
           liveActivity={snapshot?.liveActivity ?? null}
           running={snapshot?.running ?? false}
+          onQuickPrompt={(prompt) => void handleSend(prompt)}
         />
 
         <ApprovalCard

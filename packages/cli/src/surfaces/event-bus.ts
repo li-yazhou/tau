@@ -31,6 +31,7 @@ export interface SessionSnapshot {
   readonly messages: readonly Message[];
   readonly tree: readonly SessionEntry[];
   readonly pendingApprovals: readonly PendingApprovalSnapshot[];
+  readonly grants: readonly string[];
   readonly stats: SessionStats;
   readonly liveActivity: LiveActivitySnapshot | null;
 }
@@ -40,6 +41,7 @@ export interface SessionUpdatePayload {
   readonly leafId: string | null;
   readonly messages: readonly Message[];
   readonly tree: readonly SessionEntry[];
+  readonly grants: readonly string[];
   readonly stats: SessionStats;
 }
 
@@ -128,6 +130,7 @@ export class SessionEventBus {
           existing.turnId = event.turnId;
           existing.streamingText = "";
           existing.streamingThinking = "";
+          existing.tools.length = 0;
         } else {
           this.activities.set(sessionId, {
             turnId: event.turnId,

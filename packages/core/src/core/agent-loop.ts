@@ -199,6 +199,18 @@ export class TauAgent implements AgentRuntime {
     this.activeAbortController?.abort();
   }
 
+  listSessionGrants(): readonly string[] {
+    return this.sessionGrants.list();
+  }
+
+  revokeSessionGrant(key: string): boolean {
+    return this.sessionGrants.revoke(key);
+  }
+
+  clearSessionGrants(): void {
+    this.sessionGrants.clear();
+  }
+
   private getActiveToolMap(): Map<string, AgentTool> {
     const map = new Map<string, AgentTool>();
     for (const tool of this.baseTools) {

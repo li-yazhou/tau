@@ -101,7 +101,7 @@ export type {
   ApprovalStreamEvent,
   PendingApprovalSnapshot,
 } from "./approval-coordinator.js";
-export { isValidSessionId, SessionManager } from "./session-manager.js";
+export { extractSessionTitle, isValidSessionId, SessionManager } from "./session-manager.js";
 export type {
   ManagedSession,
   SessionFactoryParams,

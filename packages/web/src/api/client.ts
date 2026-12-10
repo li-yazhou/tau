@@ -97,6 +97,19 @@ export async function compactSession(
   });
 }
 
+export async function revokeSessionGrant(sessionId: string, grantKey: string): Promise<void> {
+  await requestJson(
+    `/sessions/${encodeURIComponent(sessionId)}/grants/${encodeURIComponent(grantKey)}`,
+    { method: "DELETE" }
+  );
+}
+
+export async function clearSessionGrants(sessionId: string): Promise<void> {
+  await requestJson(`/sessions/${encodeURIComponent(sessionId)}/grants`, {
+    method: "DELETE",
+  });
+}
+
 export type ConnectionStatus = "connecting" | "connected" | "reconnecting";
 
 function applyAgentEvent(prev: SessionSnapshot, event: AgentEvent): SessionSnapshot {
@@ -109,6 +122,7 @@ function applyAgentEvent(prev: SessionSnapshot, event: AgentEvent): SessionSnaps
             turnId: event.turnId,
             streamingText: "",
             streamingThinking: "",
+            tools: [],
           }
         : {
             turnId: event.turnId,
@@ -343,6 +357,7 @@ export function useSessionStream(
                   leafId: envelope.data.leafId,
                   messages: envelope.data.messages,
                   tree: envelope.data.tree,
+                  grants: envelope.data.grants,
                   stats: envelope.data.stats,
                   ...(envelope.data.running ? {} : { liveActivity: null }),
                 }

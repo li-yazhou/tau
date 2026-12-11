@@ -2,6 +2,23 @@ export type ImageMimeType = "image/png" | "image/jpeg" | "image/webp" | "image/g
 export type ReasoningEffort = "low" | "medium" | "high";
 export type ExecutionMode = "code" | "plan";
 
+export type TodoStatus = "pending" | "in_progress" | "done";
+
+export interface TodoItem {
+  readonly id: string;
+  readonly content: string;
+  readonly status: TodoStatus;
+}
+
+export interface PendingAskSnapshot {
+  readonly askId: string;
+  readonly createdAt: number;
+  readonly expiresAt: number;
+  readonly question: string;
+  readonly options?: readonly string[];
+  readonly allowFreeText: boolean;
+}
+
 export interface BackupSummary {
   readonly id: string;
   readonly targetPath: string;
@@ -182,6 +199,8 @@ export interface SessionSnapshot {
   readonly messages: readonly Message[];
   readonly tree: readonly SessionEntry[];
   readonly pendingApprovals: readonly PendingApprovalSnapshot[];
+  readonly pendingQuestions: readonly PendingAskSnapshot[];
+  readonly todos: readonly TodoItem[];
   readonly grants: readonly string[];
   readonly stats: SessionStats;
   readonly liveActivity: LiveActivitySnapshot | null;
@@ -199,6 +218,7 @@ export interface SessionUpdatePayload {
   readonly messages: readonly Message[];
   readonly tree: readonly SessionEntry[];
   readonly grants: readonly string[];
+  readonly todos: readonly TodoItem[];
   readonly stats: SessionStats;
 }
 
@@ -251,6 +271,20 @@ export type AgentEvent =
       readonly approvalId: string;
       readonly approved: boolean;
       readonly outcome: "allow_once" | "allow_session" | "deny";
+    }
+  | {
+      readonly type: "ask_user_required";
+      readonly askId: string;
+      readonly question: string;
+      readonly options?: readonly string[];
+      readonly allowFreeText: boolean;
+      readonly expiresAt?: number;
+    }
+  | {
+      readonly type: "ask_user_resolved";
+      readonly askId: string;
+      readonly answer?: string;
+      readonly cancelled: boolean;
     }
   | { readonly type: "steered"; readonly skippedToolIds: readonly string[]; readonly message: string }
   | {

@@ -36,6 +36,20 @@ export type AgentEvent =
       approved: boolean;
       outcome: "allow_once" | "allow_session" | "deny";
     }
+  | {
+      type: "ask_user_required";
+      askId: string;
+      question: string;
+      options?: readonly string[];
+      allowFreeText: boolean;
+      expiresAt?: number;
+    }
+  | {
+      type: "ask_user_resolved";
+      askId: string;
+      answer?: string;
+      cancelled: boolean;
+    }
   | { type: "steered"; skippedToolIds: string[]; message: string }
   | { type: "turn_end"; reason: "completed" | "aborted" | "max_turns" | "error" | "doom_loop" };
 

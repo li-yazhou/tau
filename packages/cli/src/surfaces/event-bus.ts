@@ -1,6 +1,11 @@
 import type { Message, ReasoningEffort } from "@tau/ai";
 import type { AgentEvent, ExecutionMode, SessionEntry, SessionStats } from "@tau/core";
-import type { ModelProfileInfo, PendingApprovalSnapshot } from "@tau/agent";
+import type {
+  ModelProfileInfo,
+  PendingApprovalSnapshot,
+  PendingAskSnapshot,
+  TodoItem,
+} from "@tau/agent";
 
 export interface LiveToolActivity {
   readonly toolUseId: string;
@@ -36,6 +41,8 @@ export interface SessionSnapshot {
   readonly messages: readonly Message[];
   readonly tree: readonly SessionEntry[];
   readonly pendingApprovals: readonly PendingApprovalSnapshot[];
+  readonly pendingQuestions: readonly PendingAskSnapshot[];
+  readonly todos: readonly TodoItem[];
   readonly grants: readonly string[];
   readonly stats: SessionStats;
   readonly liveActivity: LiveActivitySnapshot | null;
@@ -53,6 +60,7 @@ export interface SessionUpdatePayload {
   readonly messages: readonly Message[];
   readonly tree: readonly SessionEntry[];
   readonly grants: readonly string[];
+  readonly todos: readonly TodoItem[];
   readonly stats: SessionStats;
 }
 

@@ -14,6 +14,12 @@ import {
   type ApprovalCoordinatorOptions,
 } from "./approval-coordinator.js";
 import type { ModelRegistry } from "./config/models.js";
+import {
+  AskUserCoordinator,
+  type AskUserCoordinatorOptions,
+  type AskUserHandler,
+} from "./tools/ask-user.js";
+import { TodoStore } from "./tools/todo.js";
 
 const SESSION_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 const DEFAULT_SESSION_ID = "default";
@@ -116,6 +122,8 @@ export interface ManagedSession {
   readonly sessionPath: string;
   readonly sessionStore: JsonlSessionStore;
   readonly approvals: ApprovalCoordinator;
+  readonly askUser: AskUserCoordinator;
+  readonly todos: TodoStore;
   readonly tracer: SessionTracer;
   /** Current model id (kept in sync on `switchSessionModel`) */
   model: string;
@@ -131,6 +139,9 @@ export interface SessionFactoryParams {
   readonly sessionStore: JsonlSessionStore;
   readonly approvals: ApprovalCoordinator;
   readonly onApproval: ApprovalHandler;
+  readonly askUser: AskUserCoordinator;
+  readonly onAskUser: AskUserHandler;
+  readonly todos: TodoStore;
 }
 
 export interface SessionManagerOptions {
@@ -142,6 +153,7 @@ export interface SessionManagerOptions {
   /** Optional JSONL trace output path for per-turn observability (e.g. `.tau/traces.jsonl`) */
   readonly traceFilePath?: string;
   readonly approvalOptions?: ApprovalCoordinatorOptions;
+  readonly askUserOptions?: AskUserCoordinatorOptions;
   /** Named model profiles enabling runtime `/model` switching and session model restore */
   readonly models?: ModelRegistry;
   /** Content-addressed image store; enables attachment-backed image persistence in session JSONL */
@@ -164,6 +176,7 @@ export class SessionManager {
   private readonly provider: string;
   private readonly traceFilePath?: string;
   private readonly approvalOptions: ApprovalCoordinatorOptions;
+  private readonly askUserOptions: AskUserCoordinatorOptions;
   private readonly models?: ModelRegistry;
   private readonly attachments?: AttachmentStore;
   private readonly createAgent: SessionManagerOptions["createAgent"];
@@ -181,6 +194,7 @@ export class SessionManager {
       this.traceFilePath = resolve(cwd, options.traceFilePath);
     }
     this.approvalOptions = options.approvalOptions ?? {};
+    this.askUserOptions = options.askUserOptions ?? {};
     if (options.models) {
       this.models = options.models;
     }
@@ -332,6 +346,7 @@ export class SessionManager {
       session.activeRunController?.abort();
       session.agent.abort();
       session.approvals.cancelAll();
+      session.askUser.cancelAll();
     }
   }
 
@@ -343,6 +358,9 @@ export class SessionManager {
     );
     const approvals = new ApprovalCoordinator(this.approvalOptions);
     const onApproval = approvals.createApprovalHandler();
+    const askUser = new AskUserCoordinator(this.askUserOptions);
+    const onAskUser = askUser.createHandler();
+    const todos = new TodoStore();
 
     const agent = await this.createAgent({
       sessionId,
@@ -350,6 +368,9 @@ export class SessionManager {
       sessionStore,
       approvals,
       onApproval,
+      askUser,
+      onAskUser,
+      todos,
     });
     await agent.loadSession();
 
@@ -378,6 +399,8 @@ export class SessionManager {
       sessionPath,
       sessionStore,
       approvals,
+      askUser,
+      todos,
       tracer,
       model: modelState.model,
       provider: modelState.provider,

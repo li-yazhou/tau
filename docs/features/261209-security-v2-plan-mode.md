@@ -2,10 +2,10 @@
 
 | 字段 | 内容 |
 | :--- | :--- |
-| **日期** | 2026-12-09 |
-| **状态** | `Planned`（`v0.3.0` 核心能力 B） |
+| **日期** | 2026-12-09（2026-12-12 完成） |
+| **状态** | `Done`（`v0.3.0` 核心能力 B） |
 | **对应知识层** | L3（安全策略与工具）+ L5（审批体验与规划态控制） |
-| **涉及包** | `@tau/core`、`@tau/agent`、`@tau/cli` |
+| **涉及包** | `@tau/core`、`@tau/agent`、`@tau/cli`、`@tau/web` |
 | **关联文档** | [roadmap.md](../roadmap.md) · [261204-safety-guardrails.md](./261204-safety-guardrails.md) · [261204-approval-ux-session-grants.md](./261204-approval-ux-session-grants.md) |
 
 ---
@@ -48,8 +48,8 @@
 
 ## 3. 实现清单
 
-- [ ] 引入 `web-tree-sitter`、`tree-sitter-bash` 与 `diff`，实现 `bash-ast.ts` 并集成进 `DefaultSecurityPolicy`（保留全套既有安全单测全绿并新增 AST 绕过对抗用例）
-- [ ] 为 `write`/`edit` 的 `ApprovalRequest` 增加 unified diff 预览字段，在 `backup.ts` 补齐 `listBackups` 与可逆 `restoreBackup`
-- [ ] 在策略层与 `TauAgent` 接入 `ExecutionMode`（`code` / `plan`），新增 `/plan`、`/code`、`/backups`、`/undo` 命令
-- [ ] 实现轻量 `todo_write` 与 `ask_user` 工具及单测
-- [ ] 更新安全文档与回归测试套件
+- [x] 引入纯 WASM 的 `web-tree-sitter`、`tree-sitter-bash`（`allowBuilds.tree-sitter-bash: false`）与 `diff`，实现 `packages/core/src/security/bash-ast.ts` 并升级 `SecurityPolicy.evaluate()` 为 `PolicyDecision | Promise<PolicyDecision>`（单飞懒加载 + 入口预热，保留全套既有安全单测全绿并新增 AST 绕过对抗与解析器故障 Fail-Closed 用例）
+- [x] 复用并补齐 `write`/`edit` 审批的 unified diff 预览（CLI 新增 ANSI 彩色 diff 渲染 `formatCliUnifiedDiff`），在 `packages/core/src/security/backup.ts` 补齐 `listBackups` 与可逆 `restoreBackup`（恢复前自动留存保护快照）
+- [x] 在策略层与 `TauAgent` 接入 `ExecutionMode`（`code` / `plan`），新增 CLI `/plan`、`/code`、`/mode`、`/backups`、`/undo`、`/todos` 命令与 Server `/sessions/:id/mode`、`/backups`、`/backups/undo` 端点及 WebUI `Code/Plan` 切换与 Backups 恢复抽屉
+- [x] 实现轻量 `todo_write`（`TodoStore`）与 `ask_user`（`AskUserCoordinator` + CLI 交互提问 + Server `/todos` `/ask` + WebUI `AskUserCard` 与任务进度展示）及完整单测
+- [x] 更新路线图、CHANGELOG 与回归测试套件（19 文件 107 测试全绿）

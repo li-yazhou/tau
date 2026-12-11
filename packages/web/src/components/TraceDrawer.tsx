@@ -1,12 +1,16 @@
 import {
   Activity,
+  CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Circle,
   Code2,
   Compass,
   Cpu,
   FolderOpen,
   History,
+  ListTodo,
+  Loader2,
   PanelLeftClose,
   PanelLeftOpen,
   RefreshCw,
@@ -24,6 +28,7 @@ import type {
   ModelProfileInfo,
   ReasoningEffort,
   SessionStats,
+  TodoItem,
 } from "../api/types";
 
 interface TraceDrawerProps {
@@ -40,6 +45,7 @@ interface TraceDrawerProps {
   readonly version: string;
   readonly stats: SessionStats | null;
   readonly grants: readonly string[];
+  readonly todos: readonly TodoItem[];
   readonly sidebarOpen: boolean;
   readonly onToggleSidebar: () => void;
   readonly onSwitchMode: (mode: ExecutionMode) => void;
@@ -68,6 +74,7 @@ export function TraceDrawer({
   version,
   stats,
   grants,
+  todos,
   sidebarOpen,
   onToggleSidebar,
   onSwitchMode,
@@ -122,6 +129,7 @@ export function TraceDrawer({
   const toolEntries = stats
     ? Object.entries(stats.toolBreakdown).sort((a, b) => b[1].totalMs - a[1].totalMs)
     : [];
+  const doneTodoCount = todos.filter((t) => t.status === "done").length;
 
   return (
     <header className="border-b border-slate-200 bg-white">
@@ -239,6 +247,17 @@ export function TraceDrawer({
         </div>
 
         <div className="flex shrink-0 items-center gap-3 text-slate-600">
+          {todos.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setOpen(true)}
+              className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 font-medium text-emerald-700 transition hover:bg-emerald-100"
+              title="查看会话任务清单进度"
+            >
+              <ListTodo className="h-3 w-3" />
+              Tasks {doneTodoCount}/{todos.length}
+            </button>
+          )}
           {grants.length > 0 && (
             <button
               type="button"
@@ -337,6 +356,45 @@ export function TraceDrawer({
                         <span className="text-rose-600">({info.errors} err)</span>
                       )}
                     </span>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {todos.length > 0 && (
+              <div className="rounded-lg border border-slate-200 bg-white p-2.5">
+                <div className="mb-1.5 flex items-center justify-between text-[11px] font-semibold text-slate-500">
+                  <span className="inline-flex items-center gap-1.5">
+                    <ListTodo className="h-3.5 w-3.5 text-emerald-600" />
+                    任务清单（Todos · {doneTodoCount}/{todos.length}）
+                  </span>
+                </div>
+                <div className="space-y-1">
+                  {todos.map((item) => (
+                    <div
+                      key={item.id}
+                      className="flex items-center gap-2 rounded border border-slate-100 bg-slate-50/70 px-2 py-1 text-[11px]"
+                    >
+                      {item.status === "done" ? (
+                        <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                      ) : item.status === "in_progress" ? (
+                        <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-blue-600" />
+                      ) : (
+                        <Circle className="h-3.5 w-3.5 shrink-0 text-slate-300" />
+                      )}
+                      <span
+                        className={
+                          item.status === "done"
+                            ? "text-slate-400 line-through"
+                            : "text-slate-800"
+                        }
+                      >
+                        {item.content}
+                      </span>
+                      <span className="ml-auto font-mono text-[10px] text-slate-400">
+                        {item.id}
+                      </span>
+                    </div>
                   ))}
                 </div>
               </div>

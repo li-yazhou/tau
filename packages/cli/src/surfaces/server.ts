@@ -28,10 +28,12 @@ import {
   type JsonlSessionStore,
 } from "@tau/core";
 import {
+  createAskUserTool,
   createBashTool,
   createDefaultCommandExecutor,
   createLoadSkillTool,
   createSubagentTool,
+  createTodoWriteTool,
   createWebSearchProvider,
   createWebTools,
   discoverSkills,
@@ -46,9 +48,11 @@ import {
   SessionManager,
   writeTool,
   type ApprovalCoordinator,
+  type AskUserCoordinator,
   type ManagedSession,
   type ModelRegistry,
   type SessionSummary,
+  type TodoStore,
 } from "@tau/agent";
 import {
   SessionEventBus,
@@ -67,11 +71,15 @@ export type TauServerOptions = (
       readonly agent?: never;
       readonly sessionStore?: never;
       readonly approvals?: never;
+      readonly askUser?: never;
+      readonly todos?: never;
     }
   | {
       readonly agent: TauAgent;
       readonly sessionStore?: JsonlSessionStore;
       readonly approvals?: ApprovalCoordinator;
+      readonly askUser?: AskUserCoordinator;
+      readonly todos?: TodoStore;
       readonly sessionManager?: never;
     }
 ) & {
@@ -94,6 +102,8 @@ interface SessionHandle {
   readonly agent: TauAgent;
   readonly sessionStore?: JsonlSessionStore;
   readonly approvals?: ApprovalCoordinator;
+  readonly askUser?: AskUserCoordinator;
+  readonly todos?: TodoStore;
   readonly tracer: SessionTracer;
   model: string;
   provider: string;
@@ -253,6 +263,8 @@ export function createTauApp(options: TauServerOptions): Hono {
           agent: options.agent,
           ...(options.sessionStore ? { sessionStore: options.sessionStore } : {}),
           ...(options.approvals ? { approvals: options.approvals } : {}),
+          ...(options.askUser ? { askUser: options.askUser } : {}),
+          ...(options.todos ? { todos: options.todos } : {}),
           tracer: new SessionTracer({ sessionId: "default", model: runtimeMeta.model }),
           model: runtimeMeta.model,
           provider: runtimeMeta.provider,
@@ -307,6 +319,7 @@ export function createTauApp(options: TauServerOptions): Hono {
       messages: stripImageDataFromMessages(session.agent.getMessages()),
       tree,
       grants: [...session.agent.listSessionGrants()],
+      todos: [...(session.todos?.getItems() ?? [])],
       stats: session.tracer.getStats(),
     };
   };
@@ -328,6 +341,8 @@ export function createTauApp(options: TauServerOptions): Hono {
       messages: update.messages,
       tree: update.tree,
       pendingApprovals: session.approvals?.listPending() ?? [],
+      pendingQuestions: session.askUser?.listPending() ?? [],
+      todos: update.todos,
       grants: update.grants,
       stats: update.stats,
       liveActivity: eventBus.getLiveActivity(session.id),
@@ -359,6 +374,15 @@ export function createTauApp(options: TauServerOptions): Hono {
       }
     });
 
+    const unsubscribeAskUser = session.askUser?.subscribe((askEvent) => {
+      onDirectEvent?.(askEvent);
+      eventBus.publish(session.id, { type: "agent_event", event: askEvent });
+    });
+
+    const unsubscribeTodos = session.todos?.subscribe(() => {
+      void broadcastSessionUpdated(session);
+    });
+
     const completion = (async () => {
       try {
         for await (const event of session.agent.run(prompt, controller.signal)) {
@@ -383,6 +407,8 @@ export function createTauApp(options: TauServerOptions): Hono {
         eventBus.publish(session.id, { type: "error", message });
       } finally {
         unsubscribeApprovals?.();
+        unsubscribeAskUser?.();
+        unsubscribeTodos?.();
         eventBus.clearLiveActivity(session.id);
         if (session.activeRunController === controller) {
           session.activeRunController = null;
@@ -635,10 +661,44 @@ export function createTauApp(options: TauServerOptions): Hono {
       return c.json({ status: "queued", sessionId: session.id });
     }
 
+    if (method === "GET" && action === "todos") {
+      return c.json({
+        sessionId: session.id,
+        todos: [...(session.todos?.getItems() ?? [])],
+      });
+    }
+
+    if (method === "POST" && action === "ask") {
+      if (!session.askUser) {
+        return c.json({ error: "Interactive ask_user is not enabled on this session" }, 400);
+      }
+      const body = await readJsonBodySafe(c);
+      const askId = typeof body["askId"] === "string" ? body["askId"].trim() : "";
+      if (!askId) {
+        return c.json({ error: "Field 'askId' is required" }, 400);
+      }
+      const cancelled = body["cancelled"] === true;
+      const answer = typeof body["answer"] === "string" ? body["answer"] : "";
+      const resolved = cancelled
+        ? session.askUser.cancel(askId)
+        : answer.trim().length > 0
+          ? session.askUser.resolve(askId, answer)
+          : session.askUser.cancel(askId);
+      if (!resolved) {
+        return c.json({ error: `Pending question "${askId}" not found or already resolved` }, 404);
+      }
+      return c.json({
+        sessionId: session.id,
+        askId,
+        cancelled: cancelled || answer.trim().length === 0,
+      });
+    }
+
     if (method === "POST" && action === "abort") {
       session.activeRunController?.abort();
       session.agent.abort();
       session.approvals?.cancelAll();
+      session.askUser?.cancelAll();
       return c.json({ status: "aborting", sessionId: session.id });
     }
 
@@ -932,6 +992,8 @@ export function createTauApp(options: TauServerOptions): Hono {
     "tree",
     "stats",
     "grants",
+    "todos",
+    "ask",
     "mode",
     "model",
     "checkout",
@@ -1266,11 +1328,16 @@ if (isDirectExecution) {
       attachments: runtime.attachments,
       traceFilePath: ".tau/traces.jsonl",
       approvalOptions: { timeoutMs: WEBUI_APPROVAL_TIMEOUT_MS },
-      createAgent: ({ sessionStore, onApproval }) =>
+      askUserOptions: { timeoutMs: WEBUI_APPROVAL_TIMEOUT_MS },
+      createAgent: ({ sessionStore, onApproval, onAskUser, todos }) =>
         new TauAgent({
           ...runtime.defaultModel,
           cwd,
-          tools: serverTools,
+          tools: [
+            ...serverTools,
+            createTodoWriteTool({ store: todos }),
+            createAskUserTool({ onAsk: onAskUser }),
+          ],
           sessionStore,
           compactor: new SessionCompactor({
             provider: runtime.compactModel.provider,

@@ -8,14 +8,18 @@ import type { LLMProvider, LLMStreamEvent, LLMStreamParams } from "@tau/ai";
 import { AttachmentStore, DefaultSecurityPolicy, SessionCompactor, TauAgent } from "@tau/core";
 import {
   ApprovalCoordinator,
+  AskUserCoordinator,
   buildDockerRunArgs,
+  createAskUserTool,
   createDefaultCommandExecutor,
+  createTodoWriteTool,
   DockerExecutor,
   isValidSessionId,
   loadTauConfig,
   ModelRegistry,
   readTool,
   SessionManager,
+  TodoStore,
   writeTool,
 } from "@tau/agent";
 import {
@@ -1115,5 +1119,122 @@ describe("Unified Diff approval preview & Snapshot-First Hono Control Plane", ()
     expect(undoJson.targetPath).toBe("demo.txt");
     expect(undoJson.safetyBackupId).toBeTruthy();
     expect(readFileSync(join(cwd, "demo.txt"), "utf8")).toBe("initial\n");
+  });
+
+  it("coordinates async ask_user and live todo_write updates over HTTP/SSE control plane", async () => {
+    const cwd = makeTempDir("tau-server-todo-ask-");
+    const todos = new TodoStore();
+    const askUser = new AskUserCoordinator({ timeoutMs: 5_000 });
+
+    let turn = 0;
+    let receivedAnswerText = "";
+    const provider: LLMProvider = {
+      name: "mock-collab-server",
+      async *stream(params) {
+        turn++;
+        if (turn === 1) {
+          yield {
+            type: "message_done",
+            message: {
+              role: "assistant",
+              model: "m",
+              timestamp: 1,
+              content: [
+                {
+                  type: "tool_use",
+                  id: "todo_1",
+                  name: "todo_write",
+                  input: {
+                    todos: [
+                      { id: "p1", content: "Confirm target format", status: "in_progress" },
+                      { id: "p2", content: "Generate summary", status: "pending" },
+                    ],
+                  },
+                },
+                {
+                  type: "tool_use",
+                  id: "ask_1",
+                  name: "ask_user",
+                  input: {
+                    question: "Choose output format",
+                    options: ["Markdown", "JSON"],
+                    allowFreeText: true,
+                  },
+                },
+              ],
+            },
+          };
+          return;
+        }
+        const last = params.messages[params.messages.length - 1];
+        const askResult = last?.content.find(
+          (b): b is Extract<typeof b, { type: "tool_result" }> =>
+            b.type === "tool_result" && b.toolUseId === "ask_1"
+        );
+        receivedAnswerText = askResult?.content ?? "";
+        yield {
+          type: "message_done",
+          message: {
+            role: "assistant",
+            model: "m",
+            timestamp: 2,
+            content: [{ type: "text", text: `Format chosen: ${receivedAnswerText}` }],
+          },
+        };
+      },
+    };
+
+    const agent = new TauAgent({
+      provider,
+      model: "m",
+      systemPrompt: "sys",
+      cwd,
+      tools: [
+        createTodoWriteTool({ store: todos }),
+        createAskUserTool({ onAsk: askUser.createHandler() }),
+      ],
+    });
+
+    const app = createTauApp({ agent, cwd, model: "m", provider: "mock", todos, askUser });
+
+    const runRes = await app.request("/sessions/default/run", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ prompt: "Start planning", async: true }),
+    });
+    expect(runRes.status).toBe(202);
+
+    // Wait for ask_user to suspend with a pending question
+    const deadline = Date.now() + 2_000;
+    while (askUser.pendingCount === 0 && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 15));
+    }
+    expect(askUser.pendingCount).toBe(1);
+
+    // GET /sessions/default/todos reflects the todo_write call
+    const todosRes = await app.request("/sessions/default/todos");
+    expect(todosRes.status).toBe(200);
+    const todosJson = (await todosRes.json()) as {
+      todos: Array<{ id: string; content: string; status: string }>;
+    };
+    expect(todosJson.todos).toHaveLength(2);
+    expect(todosJson.todos[0]?.id).toBe("p1");
+
+    // Answer the pending question via POST /sessions/default/ask
+    const [pendingQ] = askUser.listPending();
+    const askRes = await app.request("/sessions/default/ask", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ askId: pendingQ!.askId, answer: "Markdown" }),
+    });
+    expect(askRes.status).toBe(200);
+
+    // Wait for run completion
+    const finishDeadline = Date.now() + 2_000;
+    while (agent.isRunning() && Date.now() < finishDeadline) {
+      await new Promise((r) => setTimeout(r, 15));
+    }
+    expect(receivedAnswerText).toBe("User answer: Markdown");
+    expect(askUser.pendingCount).toBe(0);
   });
 });

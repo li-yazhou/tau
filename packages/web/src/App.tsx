@@ -2,6 +2,7 @@ import { AlertCircle, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import {
   abortSession,
+  answerAskUser,
   approveAction,
   checkoutSession,
   clearSessionGrants,
@@ -25,6 +26,7 @@ import type {
   SessionSummary,
 } from "./api/types";
 import { ApprovalCard } from "./components/ApprovalCard";
+import { AskUserCard } from "./components/AskUserCard";
 import { Composer } from "./components/Composer";
 import { MessageList } from "./components/MessageList";
 import { Sidebar } from "./components/Sidebar";
@@ -172,6 +174,20 @@ export function App() {
     });
   };
 
+  const handleAnswerAsk = async (askId: string, answer: string): Promise<void> => {
+    if (!activeSessionId) return;
+    await runAction(async () => {
+      await answerAskUser(activeSessionId, askId, { answer });
+    });
+  };
+
+  const handleCancelAsk = async (askId: string): Promise<void> => {
+    if (!activeSessionId) return;
+    await runAction(async () => {
+      await answerAskUser(activeSessionId, askId, { cancelled: true });
+    });
+  };
+
   const handleCheckout = (entryId: string): void => {
     if (!activeSessionId) return;
     void runAction(async () => {
@@ -235,6 +251,7 @@ export function App() {
           version={health?.version ?? ""}
           stats={snapshot?.stats ?? null}
           grants={snapshot?.grants ?? []}
+          todos={snapshot?.todos ?? []}
           sidebarOpen={sidebarOpen}
           onToggleSidebar={() => setSidebarOpen((v) => !v)}
           onSwitchMode={handleSwitchMode}
@@ -270,6 +287,12 @@ export function App() {
         <ApprovalCard
           approvals={snapshot?.pendingApprovals ?? []}
           onDecision={handleApprove}
+        />
+
+        <AskUserCard
+          questions={snapshot?.pendingQuestions ?? []}
+          onAnswer={handleAnswerAsk}
+          onCancel={handleCancelAsk}
         />
 
         <Composer

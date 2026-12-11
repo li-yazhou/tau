@@ -6,6 +6,17 @@ import { grepTool } from "./grep.js";
 import { readTool } from "./read.js";
 import { writeTool } from "./write.js";
 
+export {
+  AskUserCoordinator,
+  createAskUserTool,
+  type AskUserCoordinatorOptions,
+  type AskUserHandler,
+  type AskUserRequest,
+  type AskUserResponse,
+  type AskUserStreamEvent,
+  type AskUserToolOptions,
+  type PendingAskSnapshot,
+} from "./ask-user.js";
 export { bashTool, createBashTool, type BashToolOptions } from "./bash.js";
 export { editTool } from "./edit.js";
 export { compileGlobRegExp, globTool } from "./glob.js";
@@ -43,6 +54,14 @@ export {
 export { readTool } from "./read.js";
 export { createLoadSkillTool } from "./skill.js";
 export { createSubagentTool, type SubagentToolOptions } from "./subagent.js";
+export {
+  createTodoWriteTool,
+  formatTodoChecklist,
+  TodoStore,
+  type TodoItem,
+  type TodoStatus,
+  type TodoWriteToolOptions,
+} from "./todo.js";
 export { createWebTools, wrapUntrustedWebContent } from "./web-search.js";
 export {
   createWebSearchProvider,

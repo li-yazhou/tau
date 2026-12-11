@@ -22,20 +22,26 @@ import {
 } from "@tau/core";
 import {
   buildPromptWithImageMentions,
+  createAskUserTool,
   createBashTool,
   createDefaultCommandExecutor,
   createLoadSkillTool,
   createSubagentTool,
+  createTodoWriteTool,
   createWebSearchProvider,
   createWebTools,
   discoverSkills,
   editTool,
+  formatTodoChecklist,
   globTool,
   grepTool,
   McpManager,
   readTool,
   resolveRuntimeConfig,
+  TodoStore,
   writeTool,
+  type AskUserRequest,
+  type AskUserResponse,
 } from "@tau/agent";
 import { formatCliUnifiedDiff, renderStartupBanner, supportsColor } from "./banner.js";
 
@@ -179,6 +185,50 @@ async function main(): Promise<void> {
       output.write(`${YELLOW}${msg}${RESET}\n`);
     },
   });
+  const todoStore = new TodoStore();
+
+  const requestCliAskUser = async (req: AskUserRequest): Promise<AskUserResponse> => {
+    suspendRawMode();
+    try {
+      if (!rl) {
+        return { cancelled: true };
+      }
+      output.write(`\n${CYAN}[QUESTION]${RESET} ${req.question}\n`);
+      if (req.options && req.options.length > 0) {
+        for (let idx = 0; idx < req.options.length; idx++) {
+          output.write(`  ${YELLOW}${idx + 1}.${RESET} ${req.options[idx]}\n`);
+        }
+      }
+      const hint =
+        req.options && req.options.length > 0
+          ? req.allowFreeText
+            ? `  Choose [1-${req.options.length}] or type an answer (empty to cancel): `
+            : `  Choose [1-${req.options.length}] (empty to cancel): `
+          : `  Your answer (empty to cancel): `;
+      const raw = await rl.question(hint);
+      const trimmedAnswer = raw.trim();
+      if (!trimmedAnswer) {
+        return { cancelled: true };
+      }
+      if (req.options && req.options.length > 0 && /^\d+$/.test(trimmedAnswer)) {
+        const chosenIndex = Number.parseInt(trimmedAnswer, 10) - 1;
+        const chosen = req.options[chosenIndex];
+        if (chosen !== undefined) {
+          return { answer: chosen, cancelled: false };
+        }
+        if (!req.allowFreeText) {
+          return { cancelled: true };
+        }
+      }
+      if (!req.allowFreeText && req.options && !req.options.includes(trimmedAnswer)) {
+        return { cancelled: true };
+      }
+      return { answer: trimmedAnswer, cancelled: false };
+    } finally {
+      restoreRawMode();
+    }
+  };
+
   const cliTools = [
     readTool,
     globTool,
@@ -186,6 +236,8 @@ async function main(): Promise<void> {
     writeTool,
     editTool,
     createBashTool({ executor }),
+    createTodoWriteTool({ store: todoStore }),
+    createAskUserTool({ onAsk: requestCliAskUser }),
     createSubagentTool({
       provider: runtime.exploreModel.provider,
       model: runtime.exploreModel.model,
@@ -371,6 +423,15 @@ async function main(): Promise<void> {
           );
         } else {
           output.write(`${RED}Unknown mode "${arg}". Expected "code" or "plan".${RESET}\n`);
+        }
+        continue;
+      }
+      if (trimmed === "/todos") {
+        const items = todoStore.getItems();
+        if (items.length === 0) {
+          output.write(`${DIM}(no todo items yet; agent updates this via todo_write)${RESET}\n`);
+        } else {
+          output.write(`${GREEN}${formatTodoChecklist(items)}${RESET}\n`);
         }
         continue;
       }
@@ -735,6 +796,12 @@ async function main(): Promise<void> {
               output.write(
                 `${DIM}[tool:${event.name} done in ${event.durationMs}ms${event.result.isError ? " (error)" : ""}]${RESET}\n`
               );
+              if (event.name === "todo_write" && !event.result.isError) {
+                const items = todoStore.getItems();
+                if (items.length > 0) {
+                  output.write(`${CYAN}${formatTodoChecklist(items)}${RESET}\n`);
+                }
+              }
               break;
             case "steered":
               output.write(`\n${YELLOW}[steered] skipped ${event.skippedToolIds.length} tool(s)${RESET}\n`);

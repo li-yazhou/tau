@@ -8,6 +8,7 @@ import type {
   ImageUploadPayload,
   LiveActivitySnapshot,
   PendingApprovalSnapshot,
+  PendingAskSnapshot,
   RestoreBackupResponse,
   SessionSnapshot,
   SessionSseEnvelope,
@@ -119,6 +120,17 @@ export async function approveAction(
   await requestJson(`/sessions/${encodeURIComponent(sessionId)}/approve`, {
     method: "POST",
     body: JSON.stringify({ approvalId, outcome }),
+  });
+}
+
+export async function answerAskUser(
+  sessionId: string,
+  askId: string,
+  payload: { answer?: string; cancelled?: boolean }
+): Promise<void> {
+  await requestJson(`/sessions/${encodeURIComponent(sessionId)}/ask`, {
+    method: "POST",
+    body: JSON.stringify({ askId, ...payload }),
   });
 }
 
@@ -301,6 +313,31 @@ function applyAgentEvent(prev: SessionSnapshot, event: AgentEvent): SessionSnaps
       };
     }
 
+    case "ask_user_required": {
+      if (prev.pendingQuestions.some((q) => q.askId === event.askId)) {
+        return prev;
+      }
+      const next: PendingAskSnapshot = {
+        askId: event.askId,
+        createdAt: Date.now(),
+        expiresAt: event.expiresAt ?? Date.now() + 300_000,
+        question: event.question,
+        ...(event.options ? { options: event.options } : {}),
+        allowFreeText: event.allowFreeText,
+      };
+      return {
+        ...prev,
+        pendingQuestions: [...prev.pendingQuestions, next],
+      };
+    }
+
+    case "ask_user_resolved": {
+      return {
+        ...prev,
+        pendingQuestions: prev.pendingQuestions.filter((q) => q.askId !== event.askId),
+      };
+    }
+
     case "turn_end": {
       return {
         ...prev,
@@ -404,6 +441,7 @@ export function useSessionStream(
                   messages: envelope.data.messages,
                   tree: envelope.data.tree,
                   grants: envelope.data.grants,
+                  todos: envelope.data.todos,
                   stats: envelope.data.stats,
                   ...(envelope.data.running ? {} : { liveActivity: null }),
                 }

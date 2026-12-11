@@ -1,5 +1,5 @@
 import type { Message, ReasoningEffort } from "@tau/ai";
-import type { AgentEvent, SessionEntry, SessionStats } from "@tau/core";
+import type { AgentEvent, ExecutionMode, SessionEntry, SessionStats } from "@tau/core";
 import type { ModelProfileInfo, PendingApprovalSnapshot } from "@tau/agent";
 
 export interface LiveToolActivity {
@@ -24,6 +24,7 @@ export interface LiveActivitySnapshot {
 export interface SessionSnapshot {
   readonly sessionId: string;
   readonly running: boolean;
+  readonly mode: ExecutionMode;
   readonly leafId: string | null;
   readonly model: string;
   readonly provider: string;
@@ -42,6 +43,7 @@ export interface SessionSnapshot {
 
 export interface SessionUpdatePayload {
   readonly running: boolean;
+  readonly mode: ExecutionMode;
   readonly leafId: string | null;
   readonly model: string;
   readonly provider: string;

@@ -7,11 +7,14 @@ import {
   DynamicExtensionManager,
   ExtensionRegistry,
   JsonlSessionStore,
+  listBackups,
   loadProjectContext,
+  restoreBackup,
   SessionCompactor,
   SessionTracer,
   TAU_VERSION,
   TauAgent,
+  warmupBashAstParser,
   type AgentPrompt,
   type AgentTool,
   type ApprovalOutcome,
@@ -34,7 +37,7 @@ import {
   resolveRuntimeConfig,
   writeTool,
 } from "@tau/agent";
-import { renderStartupBanner, supportsColor } from "./banner.js";
+import { formatCliUnifiedDiff, renderStartupBanner, supportsColor } from "./banner.js";
 
 const DIM = "\x1b[2m";
 const CYAN = "\x1b[36m";
@@ -44,6 +47,8 @@ const GREEN = "\x1b[32m";
 const RESET = "\x1b[0m";
 
 async function main(): Promise<void> {
+  // Warm up Bash WASM grammar in background so the first bash evaluation has near-zero latency
+  void warmupBashAstParser().catch(() => {});
   const cwd = process.cwd();
   let runtime: ReturnType<typeof resolveRuntimeConfig>;
   try {
@@ -192,14 +197,18 @@ async function main(): Promise<void> {
     ...(searchProvider ? createWebTools(searchProvider) : []),
   ];
 
+  const useColor = supportsColor(output.isTTY);
+
   const requestCliApproval = async (req: ApprovalRequest): Promise<ApprovalOutcome> => {
     suspendRawMode();
     try {
       const tag = req.riskLevel === "write" ? "WRITE APPROVAL" : "EXEC APPROVAL";
-      const indentedDetails = req.details
-        .split("\n")
-        .map((detailLine) => `    ${detailLine}`)
-        .join("\n");
+      const bodyPreview = req.diff
+        ? formatCliUnifiedDiff(req.diff, { color: useColor, indent: "    " })
+        : `${DIM}${req.details
+            .split("\n")
+            .map((detailLine) => `    ${detailLine}`)
+            .join("\n")}${RESET}`;
       const promptLine = req.grantKey
         ? `  Allow? [y] once / [s] session (${CYAN}${req.grantKey}${RESET}) / [N] deny: `
         : `  Allow this action once? [y/N] `;
@@ -209,7 +218,7 @@ async function main(): Promise<void> {
       const answer = await rl.question(
         `\n${RED}[${tag}]${RESET} ${YELLOW}${req.summary}${RESET}\n` +
           `  Reason: ${DIM}${req.reason}${RESET}\n` +
-          `${DIM}${indentedDetails}${RESET}\n` +
+          `${bodyPreview}\n` +
           promptLine
       );
       const normalized = answer.trim().toLowerCase();
@@ -316,7 +325,11 @@ async function main(): Promise<void> {
           if (rlCloseController.signal.aborted) {
             break;
           }
-          line = await rl.question(`${CYAN}you> ${RESET}`, {
+          const promptPrefix =
+            agent.getMode() === "plan"
+              ? `${YELLOW}you[plan]> ${RESET}`
+              : `${CYAN}you> ${RESET}`;
+          line = await rl.question(promptPrefix, {
             signal: rlCloseController.signal,
           });
         }
@@ -330,6 +343,75 @@ async function main(): Promise<void> {
       }
       if (trimmed === "/exit" || trimmed === "/quit") {
         break;
+      }
+      if (trimmed === "/plan") {
+        agent.setMode("plan");
+        output.write(
+          `${YELLOW}Switched to PLAN mode (read-only).${RESET} ${DIM}Writes, edits, non-readonly bash, and outbound web tools are blocked. Use /code to resume editing.${RESET}\n`
+        );
+        continue;
+      }
+      if (trimmed === "/code") {
+        agent.setMode("code");
+        output.write(
+          `${GREEN}Switched to CODE mode.${RESET} ${DIM}Normal L1/L2 approval workflow restored.${RESET}\n`
+        );
+        continue;
+      }
+      if (trimmed === "/mode" || trimmed.startsWith("/mode ")) {
+        const arg = trimmed.slice("/mode".length).trim().toLowerCase();
+        if (!arg) {
+          const cur = agent.getMode();
+          const badge = cur === "plan" ? `${YELLOW}plan (read-only)${RESET}` : `${GREEN}code${RESET}`;
+          output.write(`Current mode: ${badge} ${DIM}(use /plan or /code to switch)${RESET}\n`);
+        } else if (arg === "plan" || arg === "code") {
+          agent.setMode(arg);
+          output.write(
+            `${arg === "plan" ? YELLOW : GREEN}Switched to ${arg.toUpperCase()} mode.${RESET}\n`
+          );
+        } else {
+          output.write(`${RED}Unknown mode "${arg}". Expected "code" or "plan".${RESET}\n`);
+        }
+        continue;
+      }
+      if (trimmed === "/backups" || trimmed.startsWith("/backups ")) {
+        const rawLimit = trimmed.slice("/backups".length).trim();
+        const limit = rawLimit ? Number.parseInt(rawLimit, 10) : 20;
+        if (rawLimit && (!Number.isFinite(limit) || limit <= 0)) {
+          output.write(`${RED}Usage: /backups [limit]${RESET}\n`);
+          continue;
+        }
+        const backups = await listBackups(cwd, limit);
+        if (backups.length === 0) {
+          output.write(`${DIM}(no backups found in .tau/backups/)${RESET}\n`);
+        } else {
+          output.write(`${GREEN}Pre-write backups (${backups.length}, newest first):${RESET}\n`);
+          for (const b of backups) {
+            const ts = new Date(b.createdAt).toLocaleString();
+            output.write(
+              `  - ${CYAN}${b.id}${RESET}  ${b.targetPath} ${DIM}(${b.sizeBytes} B · ${ts})${RESET}\n`
+            );
+          }
+          output.write(`${DIM}Use "/undo" to restore the latest backup or "/undo <id>" for a specific snapshot.${RESET}\n`);
+        }
+        continue;
+      }
+      if (trimmed === "/undo" || trimmed.startsWith("/undo ")) {
+        const requestedId = trimmed.slice("/undo".length).trim() || undefined;
+        try {
+          const res = await restoreBackup(cwd, requestedId);
+          const safetyHint = res.safetyBackup
+            ? ` ${DIM}(safety backup saved: ${res.safetyBackup.id})${RESET}`
+            : "";
+          output.write(
+            `${GREEN}Restored ${res.targetPath}${RESET} from ${CYAN}${res.restoredId}${RESET}${safetyHint}\n`
+          );
+        } catch (err) {
+          output.write(
+            `${RED}Undo failed:${RESET} ${err instanceof Error ? err.message : String(err)}\n`
+          );
+        }
+        continue;
       }
       if (trimmed === "/history") {
         output.write(

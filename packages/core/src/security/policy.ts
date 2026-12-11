@@ -1,9 +1,15 @@
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, relative, resolve } from "node:path";
 import { createTwoFilesPatch } from "diff";
+import {
+  analyzeBashAst,
+  type BashAstParserAdapter,
+  type ParsedBashCommand,
+} from "./bash-ast.js";
 import { resolveSafePath } from "./path-guard.js";
 import { validatePublicHttpUrl } from "./url-guard.js";
 import type {
+  ExecutionMode,
   PolicyDecision,
   PolicyEvaluationContext,
   SecurityPolicy,
@@ -598,16 +604,7 @@ function isSafeTscCommand(args: readonly string[]): boolean {
   return true;
 }
 
-function isStrictReadOnlySingleSegment(segment: string): boolean {
-  const tokens = tokenizeSimpleCommand(segment);
-  if (!tokens || tokens.length === 0) {
-    return false;
-  }
-
-  const bin = tokens[0];
-  if (!bin) return false;
-  const args = tokens.slice(1);
-
+function isStrictReadOnlyTokens(bin: string, args: readonly string[]): boolean {
   if (SAFE_NO_ARG_PATH_COMMANDS.has(bin)) {
     return true;
   }
@@ -648,6 +645,68 @@ function isStrictReadOnlySingleSegment(segment: string): boolean {
   }
 
   return false;
+}
+
+function isStrictReadOnlySingleSegment(segment: string): boolean {
+  const tokens = tokenizeSimpleCommand(segment);
+  if (!tokens || tokens.length === 0) {
+    return false;
+  }
+
+  const bin = tokens[0];
+  if (!bin) return false;
+  return isStrictReadOnlyTokens(bin, tokens.slice(1));
+}
+
+function isStrictReadOnlyParsedCommand(cmd: ParsedBashCommand): boolean {
+  if (cmd.hasDynamicName || cmd.hasDynamicArgs || cmd.hasVariableAssignments || !cmd.name) {
+    return false;
+  }
+  const staticArgs: string[] = [];
+  for (const arg of cmd.args) {
+    if (arg === null) return false;
+    staticArgs.push(arg);
+  }
+  return isStrictReadOnlyTokens(cmd.name, staticArgs);
+}
+
+function isSameCwdNoOpParsedCd(cmd: ParsedBashCommand, cwd: string | undefined): boolean {
+  if (!cwd || cmd.hasDynamicName || cmd.hasDynamicArgs || cmd.hasVariableAssignments) {
+    return false;
+  }
+  if (cmd.name !== "cd" || cmd.args.length !== 1) {
+    return false;
+  }
+  const target = cmd.args[0];
+  if (!target) return false;
+  return canonicalizeDir(resolve(cwd, target)) === canonicalizeDir(cwd);
+}
+
+function deriveGrantKeyFromParsedCommand(cmd: ParsedBashCommand): string | undefined {
+  if (cmd.hasDynamicName || cmd.hasDynamicArgs || cmd.hasVariableAssignments || !cmd.name) {
+    return undefined;
+  }
+  const bin = cmd.name;
+  const baseBin = basename(bin).toLowerCase();
+  if (NON_GRANTABLE_SESSION_BINARIES.has(baseBin)) {
+    return undefined;
+  }
+  const staticArgs: string[] = [];
+  for (const arg of cmd.args) {
+    if (arg === null) return undefined;
+    staticArgs.push(arg);
+  }
+  if (
+    INLINE_EVAL_RUNNERS.has(baseBin) &&
+    staticArgs.some((arg) => INLINE_EVAL_FLAGS.has(arg) || arg.startsWith("--eval="))
+  ) {
+    return undefined;
+  }
+  const second = staticArgs[0];
+  if (SUBCOMMAND_RUNNERS.has(bin) && second && !second.startsWith("-")) {
+    return `bash:${bin} ${second}`;
+  }
+  return `bash:${bin}`;
 }
 
 /**
@@ -808,21 +867,51 @@ function previewText(text: string, maxChars: number = 240): string {
   return `${normalized.slice(0, maxChars)}\n... (+${normalized.length - maxChars} chars)`;
 }
 
+export interface DefaultSecurityPolicyOptions {
+  readonly forbiddenBashRules?: readonly ForbiddenCommandRule[];
+  /** Optional custom Bash AST parser adapter (mainly for deterministic fault-injection tests). */
+  readonly bashAstParser?: BashAstParserAdapter;
+}
+
+function applyPlanModeGuard(
+  mode: ExecutionMode | undefined,
+  toolName: string,
+  decision: PolicyDecision
+): PolicyDecision {
+  if (mode !== "plan" || decision.action !== "ask") {
+    return decision;
+  }
+  return {
+    action: "deny",
+    reason: `Plan Mode is active (read-only). Tool "${toolName}" is blocked; inspect the codebase with read-only tools, present a clear implementation plan, and wait for the user to switch to /code mode.`,
+  };
+}
+
 /**
  * Default Fail-Closed 4-level security policy engine:
- * - L0 (read): read tool (safe workspace paths) & strict read-only bash / read-only pipelines
+ * - L0 (read): read tool (safe workspace paths) & AST-verified strict read-only bash / read-only pipelines
  * - L1 (write): write / edit inside workspace (requires approval or `workspace:write` session grant + auto-backup)
  * - L2 (exec): non-readonly bash & non-readonly custom tools (requires approval or scoped session grant)
  * - L3 (forbidden): physical deletion, destructive git, path escape, sensitive secrets (permanent hard deny)
+ * - Plan Mode: blocks all L1/L2 actions while preserving L0 read-only exploration and L3 red lines
  */
 export class DefaultSecurityPolicy implements SecurityPolicy {
   private readonly forbiddenBashRules: readonly ForbiddenCommandRule[];
+  private readonly bashAstParser?: BashAstParserAdapter;
 
-  constructor(options?: { forbiddenBashRules?: readonly ForbiddenCommandRule[] }) {
+  constructor(options?: DefaultSecurityPolicyOptions) {
     this.forbiddenBashRules = options?.forbiddenBashRules ?? FORBIDDEN_BASH_RULES;
+    if (options?.bashAstParser) {
+      this.bashAstParser = options.bashAstParser;
+    }
   }
 
-  evaluate(ctx: PolicyEvaluationContext): PolicyDecision {
+  async evaluate(ctx: PolicyEvaluationContext): Promise<PolicyDecision> {
+    const decision = await this.evaluateBase(ctx);
+    return applyPlanModeGuard(ctx.mode, ctx.toolName, decision);
+  }
+
+  private async evaluateBase(ctx: PolicyEvaluationContext): Promise<PolicyDecision> {
     const { toolName, input, cwd, toolReadOnly } = ctx;
 
     if (toolName === "read" || toolName === "glob" || toolName === "grep") {
@@ -929,6 +1018,15 @@ export class DefaultSecurityPolicy implements SecurityPolicy {
     if (toolName === "bash") {
       const command = typeof input["command"] === "string" ? input["command"] : "";
 
+      const ast = await analyzeBashAst(command, this.bashAstParser);
+
+      // Defense in depth: L3 hard-deny via both AST semantics and regex baseline
+      if (ast.forbiddenReason) {
+        return {
+          action: "deny",
+          reason: ast.forbiddenReason,
+        };
+      }
       const forbidden = matchForbiddenBashCommand(command, this.forbiddenBashRules);
       if (forbidden) {
         return {
@@ -937,11 +1035,64 @@ export class DefaultSecurityPolicy implements SecurityPolicy {
         };
       }
 
-      if (isStrictReadOnlyBashCommand(command, cwd)) {
+      // Fail-Closed when WASM AST parser is unavailable or command has syntax errors
+      if (!ast.available) {
+        return {
+          action: "ask",
+          request: {
+            toolName: "bash",
+            riskLevel: "exec",
+            summary: `bash: ${command.replace(/\s+/g, " ").slice(0, 80)}`,
+            reason: `Bash AST parser unavailable (${ast.unavailableReason ?? "unknown error"}); Fail-Closed single-use approval required`,
+            details: command,
+            command,
+          },
+        };
+      }
+
+      if (ast.hasSyntaxError) {
+        return {
+          action: "ask",
+          request: {
+            toolName: "bash",
+            riskLevel: "exec",
+            summary: `bash: ${command.replace(/\s+/g, " ").slice(0, 80)}`,
+            reason: "Shell command contains syntax errors or unparseable fragments; Fail-Closed single-use approval required",
+            details: command,
+            command,
+          },
+        };
+      }
+
+      if (
+        ast.readOnlySafeStructure &&
+        ast.readOnlyStatements.length > 0 &&
+        ast.readOnlyStatements.every((pipeline) => {
+          if (pipeline.length === 1 && pipeline[0] && isSameCwdNoOpParsedCd(pipeline[0], cwd)) {
+            return true;
+          }
+          return pipeline.every((cmd) => isStrictReadOnlyParsedCommand(cmd));
+        })
+      ) {
         return { action: "allow", riskLevel: "read" };
       }
 
-      const grantKey = deriveBashGrantKey(command, cwd);
+      let grantKey: string | undefined;
+      if (
+        !ast.hasUnsupportedConstruct &&
+        !ast.hasUnsafeRedirect &&
+        ast.singleSimpleCommand
+      ) {
+        const { leadingCdTarget, command: simpleCmd } = ast.singleSimpleCommand;
+        const cdOk =
+          leadingCdTarget === undefined ||
+          (cwd !== undefined &&
+            canonicalizeDir(resolve(cwd, leadingCdTarget)) === canonicalizeDir(cwd));
+        if (cdOk) {
+          grantKey = deriveGrantKeyFromParsedCommand(simpleCmd);
+        }
+      }
+
       return {
         action: "ask",
         request: {

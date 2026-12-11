@@ -10,6 +10,7 @@ export default defineConfig({
     proxy: {
       "/health": "http://127.0.0.1:3030",
       "/models": "http://127.0.0.1:3030",
+      "/backups": "http://127.0.0.1:3030",
       "/attachments": "http://127.0.0.1:3030",
       "/sessions": {
         target: "http://127.0.0.1:3030",

@@ -6,7 +6,7 @@ import {
   type ClipboardEvent,
   type KeyboardEvent,
 } from "react";
-import type { ImageUploadPayload } from "../api/types";
+import type { ExecutionMode, ImageUploadPayload } from "../api/types";
 
 const MAX_IMAGES = 4;
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
@@ -22,6 +22,7 @@ interface PendingImage {
 interface ComposerProps {
   readonly running: boolean;
   readonly disabled: boolean;
+  readonly mode?: ExecutionMode;
   readonly supportsImages?: boolean;
   readonly onSend: (prompt: string, images?: readonly ImageUploadPayload[]) => Promise<void>;
   readonly onSteer: (text: string) => Promise<void>;
@@ -41,6 +42,7 @@ function readFileAsDataUrl(file: File): Promise<string> {
 export function Composer({
   running,
   disabled,
+  mode = "code",
   supportsImages,
   onSend,
   onSteer,
@@ -171,6 +173,14 @@ export function Composer({
   return (
     <div className="border-t border-slate-200 bg-white px-6 py-3.5">
       <div className="mx-auto max-w-3xl">
+        {mode === "plan" && (
+          <div className="mb-2 flex items-center justify-between rounded-lg border border-amber-200 bg-amber-50/80 px-3 py-1.5 text-xs text-amber-800">
+            <span>
+              <strong>Plan Mode（只读规划）</strong>：当前已阻止文件写入与非只读命令，仅允许代码检索与方案制定。
+            </span>
+          </div>
+        )}
+
         {running && (
           <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs">
             <div className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5">

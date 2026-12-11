@@ -2,10 +2,13 @@ import { useEffect, useRef, useState } from "react";
 import type {
   AgentEvent,
   ApprovalOutcome,
+  BackupSummary,
+  ExecutionMode,
   HealthResponse,
   ImageUploadPayload,
   LiveActivitySnapshot,
   PendingApprovalSnapshot,
+  RestoreBackupResponse,
   SessionSnapshot,
   SessionSseEnvelope,
   SessionSummary,
@@ -64,6 +67,27 @@ export async function switchSessionModel(sessionId: string, profile: string): Pr
   await requestJson(`/sessions/${encodeURIComponent(sessionId)}/model`, {
     method: "POST",
     body: JSON.stringify({ profile }),
+  });
+}
+
+export async function switchSessionMode(sessionId: string, mode: ExecutionMode): Promise<void> {
+  await requestJson(`/sessions/${encodeURIComponent(sessionId)}/mode`, {
+    method: "POST",
+    body: JSON.stringify({ mode }),
+  });
+}
+
+export async function listBackups(limit = 12): Promise<BackupSummary[]> {
+  const data = await requestJson<{ backups: BackupSummary[] }>(
+    `/backups?limit=${encodeURIComponent(String(limit))}`
+  );
+  return data.backups ?? [];
+}
+
+export async function undoBackup(id?: string): Promise<RestoreBackupResponse> {
+  return requestJson<RestoreBackupResponse>("/backups/undo", {
+    method: "POST",
+    body: JSON.stringify(id ? { id } : {}),
   });
 }
 
@@ -370,6 +394,7 @@ export function useSessionStream(
               ? {
                   ...prev,
                   running: envelope.data.running,
+                  mode: envelope.data.mode,
                   leafId: envelope.data.leafId,
                   model: envelope.data.model,
                   provider: envelope.data.provider,

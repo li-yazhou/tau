@@ -329,7 +329,7 @@ describe("Web Search & Fetch Tools (DeepSeek / Ollama)", () => {
 
     it("enforces L2 approval with session grants in TauAgent and hard-denies SSRF URLs before prompting", async () => {
       const policy = new DefaultSecurityPolicy();
-      const ssrfDecision = policy.evaluate({
+      const ssrfDecision = await policy.evaluate({
         toolName: "web_fetch",
         input: { url: "http://127.0.0.1:6767/api/health" },
         cwd: process.cwd(),

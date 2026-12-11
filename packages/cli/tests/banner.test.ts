@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { renderStartupBanner, supportsColor } from "@tau/cli";
+import { formatCliUnifiedDiff, renderStartupBanner, supportsColor } from "@tau/cli";
 
 describe("startup banner", () => {
   it("renders zero-gap plain banner with loaded resource summary when color is disabled", () => {
@@ -62,5 +62,18 @@ describe("startup banner", () => {
     expect(supportsColor(true, { NO_COLOR: "1" })).toBe(false);
     expect(supportsColor(false, { FORCE_COLOR: "1" })).toBe(true);
     expect(supportsColor(true, { FORCE_COLOR: "0" })).toBe(false);
+  });
+
+  it("formats unified diffs with ANSI colors when enabled and plain text when disabled", () => {
+    const sample = "--- a/foo.ts\n+++ b/foo.ts\n@@ -1,2 +1,2 @@\n-const a = 1;\n+const a = 2;\n export {};";
+    const colored = formatCliUnifiedDiff(sample, { color: true, indent: "  " });
+    expect(colored).toContain("\x1b[31m-const a = 1;\x1b[0m");
+    expect(colored).toContain("\x1b[32m+const a = 2;\x1b[0m");
+    expect(colored).toContain("\x1b[36m@@ -1,2 +1,2 @@\x1b[0m");
+
+    const plain = formatCliUnifiedDiff(sample, { color: false, indent: "  " });
+    expect(plain).not.toContain("\x1b[");
+    expect(plain).toContain("  -const a = 1;");
+    expect(plain).toContain("  +const a = 2;");
   });
 });

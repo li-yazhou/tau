@@ -6,6 +6,7 @@ import { DefaultSecurityPolicy } from "../security/policy.js";
 import {
   normalizeApprovalOutcome,
   type ApprovalHandler,
+  type ExecutionMode,
   type SecurityGuardConfig,
   type SecurityPolicy,
   type SessionGrantReaderWriter,
@@ -43,9 +44,20 @@ export interface AgentLoopConfig {
   extensions?: ExtensionRegistry;
   /** Kernel-level Fail-Closed security guard (defaults to DefaultSecurityPolicy) */
   security?: SecurityGuardConfig;
+  /** Initial execution mode (`"code"` default or `"plan"` read-only planning mode) */
+  mode?: ExecutionMode;
   /** Doom-loop circuit breaker config (enabled by default; set false to disable) */
   doomLoop?: DoomLoopConfig | false;
 }
+
+const PLAN_MODE_SYSTEM_ADDENDUM = [
+  "",
+  "## Active Execution Mode: PLAN (Read-Only)",
+  "You are currently in **Plan Mode**. All file writes, edits, non-readonly shell commands, and external network tools are blocked by the security policy.",
+  "- Use read-only tools (`read`, `glob`, `grep`, `load_skill`, `delegate_explore`, read-only `bash`) to inspect the codebase thoroughly.",
+  "- Produce a concise, concrete, step-by-step implementation plan covering affected files, tradeoffs, and verification commands.",
+  "- Do NOT attempt to write files or bypass the read-only guard. Wait for the user to review and switch back to `/code` mode.",
+].join("\n");
 
 export interface AgentModelState {
   readonly model: string;
@@ -92,6 +104,7 @@ export class TauAgent implements AgentRuntime {
   private readonly approvalHandler?: ApprovalHandler;
   private readonly sessionGrants: SessionGrantReaderWriter;
   private readonly doomLoopConfig: DoomLoopConfig | false;
+  private mode: ExecutionMode;
   private leafId: string | null = null;
   private activeAbortController: AbortController | null = null;
 
@@ -119,9 +132,21 @@ export class TauAgent implements AgentRuntime {
     this.securityPolicy = config.security?.policy ?? new DefaultSecurityPolicy();
     this.sessionGrants = config.security?.grants ?? new SessionGrantStore();
     this.doomLoopConfig = config.doomLoop === undefined ? {} : config.doomLoop;
+    this.mode = config.mode ?? "code";
     if (config.security?.onApproval) {
       this.approvalHandler = config.security.onApproval;
     }
+  }
+
+  getMode(): ExecutionMode {
+    return this.mode;
+  }
+
+  setMode(mode: ExecutionMode): void {
+    if (this.isRunning()) {
+      throw new Error("Cannot change execution mode while a run is in progress");
+    }
+    this.mode = mode;
   }
 
   getSessionGrants(): SessionGrantReaderWriter {
@@ -397,7 +422,10 @@ export class TauAgent implements AgentRuntime {
         const turnId = randomUUID();
         yield { type: "turn_start", turnId };
 
-        let callSystemPrompt = this.systemPrompt;
+        let callSystemPrompt =
+          this.mode === "plan"
+            ? `${this.systemPrompt}\n${PLAN_MODE_SYSTEM_ADDENDUM}`
+            : this.systemPrompt;
         let callMessages = this.messages;
         if (this.extensions) {
           const hooked = await this.extensions.runBeforeLlmCall({
@@ -463,18 +491,19 @@ export class TauAgent implements AgentRuntime {
         let doomWarningMessage: string | undefined;
         let doomHaltMessage: string | undefined;
 
-        const isConcurrentReadOnlyEligible = (
+        const isConcurrentReadOnlyEligible = async (
           tu: Extract<ContentBlock, { type: "tool_use" }>
-        ): boolean => {
+        ): Promise<boolean> => {
           const t = toolMap.get(tu.name);
           if (!t || t.readOnly !== true) {
             return false;
           }
-          const decision = this.securityPolicy.evaluate({
+          const decision = await this.securityPolicy.evaluate({
             toolName: tu.name,
             input: tu.input,
             cwd: this.cwd,
             toolReadOnly: true,
+            mode: this.mode,
           });
           return decision.action === "allow";
         };
@@ -544,7 +573,7 @@ export class TauAgent implements AgentRuntime {
           let batchEnd = i;
           while (batchEnd < toolUses.length) {
             const candidate = toolUses[batchEnd];
-            if (!candidate || !isConcurrentReadOnlyEligible(candidate)) {
+            if (!candidate || !(await isConcurrentReadOnlyEligible(candidate))) {
               break;
             }
             batchEnd++;
@@ -600,10 +629,11 @@ export class TauAgent implements AgentRuntime {
           let result: ToolResult;
 
           const tool = toolMap.get(toolUse.name);
-          const policyDecision = this.securityPolicy.evaluate({
+          const policyDecision = await this.securityPolicy.evaluate({
             toolName: toolUse.name,
             input: toolUse.input,
             cwd: this.cwd,
+            mode: this.mode,
             ...(tool?.readOnly !== undefined ? { toolReadOnly: tool.readOnly } : {}),
           });
 

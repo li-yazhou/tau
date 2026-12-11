@@ -10,17 +10,21 @@ import {
   DynamicExtensionManager,
   ExtensionRegistry,
   isValidAttachmentId,
+  listBackups,
   loadProjectContext,
   mimeTypeFromAttachmentId,
+  restoreBackup,
   SessionCompactor,
   SessionTracer,
   stripImageDataFromMessages,
   TAU_VERSION,
   TauAgent,
+  warmupBashAstParser,
   type AgentEvent,
   type AgentPrompt,
   type ApprovalOutcome,
   type AttachmentStore,
+  type ExecutionMode,
   type JsonlSessionStore,
 } from "@tau/core";
 import {
@@ -228,6 +232,7 @@ function resolveStaticAsset(webDistDir: string, pathname: string): string | null
  * `/followup`, `/steer`, `/stats`, and static hosting of `packages/web/dist`.
  */
 export function createTauApp(options: TauServerOptions): Hono {
+  void warmupBashAstParser().catch(() => {});
   const sessionManager = "sessionManager" in options ? options.sessionManager : undefined;
   const models = options.models ?? sessionManager?.getModels();
   const attachments = options.attachments ?? sessionManager?.getAttachments();
@@ -288,6 +293,7 @@ export function createTauApp(options: TauServerOptions): Hono {
       session.provider && session.provider !== "unknown" ? session.provider : modelState.provider;
     return {
       running: session.activeRunController !== null,
+      mode: session.agent.getMode(),
       leafId: session.agent.getLeafId(),
       model,
       provider,
@@ -310,6 +316,7 @@ export function createTauApp(options: TauServerOptions): Hono {
     return {
       sessionId: session.id,
       running: update.running,
+      mode: update.mode,
       leafId: update.leafId,
       model: update.model,
       provider: update.provider,
@@ -498,6 +505,34 @@ export function createTauApp(options: TauServerOptions): Hono {
         ...(modelState.profile !== undefined ? { profile: modelState.profile } : {}),
         stats: session.tracer.getStats(),
         turns: session.tracer.getTurns(),
+      });
+    }
+
+    if (method === "GET" && action === "mode") {
+      return c.json({
+        sessionId: session.id,
+        mode: session.agent.getMode(),
+      });
+    }
+
+    if (method === "POST" && action === "mode") {
+      if (session.activeRunController !== null || session.agent.isRunning()) {
+        return c.json(
+          { error: `Session "${session.id}" has an active run; switch mode between turns` },
+          409
+        );
+      }
+      const body = await readJsonBodySafe(c);
+      const rawMode = typeof body["mode"] === "string" ? body["mode"].trim().toLowerCase() : "";
+      if (rawMode !== "code" && rawMode !== "plan") {
+        return c.json({ error: 'Field "mode" must be "code" or "plan"' }, 400);
+      }
+      const nextMode: ExecutionMode = rawMode;
+      session.agent.setMode(nextMode);
+      await broadcastSessionUpdated(session);
+      return c.json({
+        sessionId: session.id,
+        mode: nextMode,
       });
     }
 
@@ -817,6 +852,34 @@ export function createTauApp(options: TauServerOptions): Hono {
     });
   });
 
+  app.get("/backups", async (c) => {
+    const rawLimit = c.req.query("limit");
+    const parsedLimit = rawLimit ? Number.parseInt(rawLimit, 10) : 20;
+    const limit = Number.isFinite(parsedLimit) && parsedLimit > 0 ? parsedLimit : 20;
+    const backups = await listBackups(runtimeMeta.cwd, limit);
+    return c.json({ backups });
+  });
+
+  app.post("/backups/undo", async (c) => {
+    const body = await readJsonBodySafe(c);
+    const id = typeof body["id"] === "string" && body["id"].trim().length > 0
+      ? body["id"].trim()
+      : undefined;
+    try {
+      const result = await restoreBackup(runtimeMeta.cwd, id);
+      return c.json({
+        restoredId: result.restoredId,
+        targetPath: result.targetPath,
+        restoredFrom: result.restoredFrom,
+        ...(result.safetyBackup ? { safetyBackupId: result.safetyBackup.id } : {}),
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      const status = msg.includes("No backups found") || msg.includes("not found") ? 404 : 400;
+      return c.json({ error: msg }, status);
+    }
+  });
+
   app.get("/attachments/:id", (c) => {
     if (!attachments) {
       return c.json({ error: "Attachments store is not enabled" }, 404);
@@ -869,6 +932,7 @@ export function createTauApp(options: TauServerOptions): Hono {
     "tree",
     "stats",
     "grants",
+    "mode",
     "model",
     "checkout",
     "compact",

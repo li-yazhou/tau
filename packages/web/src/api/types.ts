@@ -1,5 +1,21 @@
 export type ImageMimeType = "image/png" | "image/jpeg" | "image/webp" | "image/gif";
 export type ReasoningEffort = "low" | "medium" | "high";
+export type ExecutionMode = "code" | "plan";
+
+export interface BackupSummary {
+  readonly id: string;
+  readonly targetPath: string;
+  readonly relativeBackupPath: string;
+  readonly sizeBytes: number;
+  readonly createdAt: number;
+}
+
+export interface RestoreBackupResponse {
+  readonly restoredId: string;
+  readonly targetPath: string;
+  readonly restoredFrom: string;
+  readonly safetyBackupId?: string;
+}
 
 export interface ImageBlock {
   readonly type: "image";
@@ -154,6 +170,7 @@ export interface LiveActivitySnapshot {
 export interface SessionSnapshot {
   readonly sessionId: string;
   readonly running: boolean;
+  readonly mode: ExecutionMode;
   readonly leafId: string | null;
   readonly model: string;
   readonly provider: string;
@@ -172,6 +189,7 @@ export interface SessionSnapshot {
 
 export interface SessionUpdatePayload {
   readonly running: boolean;
+  readonly mode: ExecutionMode;
   readonly leafId: string | null;
   readonly model: string;
   readonly provider: string;

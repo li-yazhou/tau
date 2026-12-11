@@ -13,11 +13,13 @@ import {
   revokeSessionGrant,
   runSessionAsync,
   steerSession,
+  switchSessionMode,
   switchSessionModel,
   useSessionStream,
 } from "./api/client";
 import type {
   ApprovalOutcome,
+  ExecutionMode,
   HealthResponse,
   ImageUploadPayload,
   SessionSummary,
@@ -128,6 +130,13 @@ export function App() {
     });
   };
 
+  const handleSwitchMode = (mode: ExecutionMode): void => {
+    if (!activeSessionId) return;
+    void runAction(async () => {
+      await switchSessionMode(activeSessionId, mode);
+    });
+  };
+
   const handleSwitchModel = (profile: string): void => {
     if (!activeSessionId) return;
     void runAction(async () => {
@@ -216,6 +225,7 @@ export function App() {
           sessionId={activeSessionId}
           status={status}
           running={snapshot?.running ?? false}
+          mode={snapshot?.mode ?? "code"}
           model={snapshot?.model ?? health?.model ?? "loading..."}
           provider={snapshot?.provider ?? health?.provider ?? ""}
           profile={snapshot?.profile}
@@ -227,6 +237,7 @@ export function App() {
           grants={snapshot?.grants ?? []}
           sidebarOpen={sidebarOpen}
           onToggleSidebar={() => setSidebarOpen((v) => !v)}
+          onSwitchMode={handleSwitchMode}
           onSwitchModel={handleSwitchModel}
           onRevokeGrant={handleRevokeGrant}
           onClearGrants={handleClearGrants}
@@ -264,6 +275,7 @@ export function App() {
         <Composer
           running={snapshot?.running ?? false}
           disabled={!activeSessionId}
+          mode={snapshot?.mode ?? "code"}
           supportsImages={snapshot?.supportsImages}
           onSend={handleSend}
           onSteer={handleSteer}

@@ -1,15 +1,37 @@
 import { existsSync, realpathSync } from "node:fs";
-import { copyFile, mkdir, readdir, rm } from "node:fs/promises";
-import { dirname, join, relative, resolve } from "node:path";
+import { copyFile, mkdir, readdir, rm, stat } from "node:fs/promises";
+import { dirname, join, relative, resolve, sep } from "node:path";
+import { resolveSafePath } from "./path-guard.js";
 
 const BACKUP_ROOT_REL = ".tau/backups";
 const DEFAULT_MAX_BACKUPS = 50;
+const DEFAULT_LIST_LIMIT = 20;
+const SNAPSHOT_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 
 let backupSequence = 0;
 
 export interface BackupRecord {
+  readonly id: string;
   readonly backupPath: string;
   readonly relativeBackupPath: string;
+}
+
+export interface BackupSummary {
+  readonly id: string;
+  /** Workspace-relative path of the original file (POSIX-normalized slashes) */
+  readonly targetPath: string;
+  readonly backupPath: string;
+  readonly relativeBackupPath: string;
+  readonly sizeBytes: number;
+  readonly createdAt: number;
+}
+
+export interface RestoreBackupResult {
+  readonly restoredId: string;
+  readonly targetPath: string;
+  readonly restoredFrom: string;
+  /** Protective snapshot of the pre-restore file (when it existed), making `/undo` itself reversible. */
+  readonly safetyBackup?: BackupRecord;
 }
 
 function formatTimestamp(now: Date): string {
@@ -68,8 +90,144 @@ export async function backupBeforeWrite(
   await pruneOldBackups(backupRoot, maxBackups);
 
   return {
+    id: snapshotId,
     backupPath,
     relativeBackupPath: relative(root, backupPath),
+  };
+}
+
+function toPosixPath(p: string): string {
+  return p.split(sep).join("/");
+}
+
+async function findFirstRegularFile(dir: string): Promise<string | null> {
+  const entries = await readdir(dir, { withFileTypes: true });
+  entries.sort((a, b) => a.name.localeCompare(b.name));
+  for (const entry of entries) {
+    if (entry.isSymbolicLink()) {
+      continue;
+    }
+    const full = join(dir, entry.name);
+    if (entry.isFile()) {
+      return full;
+    }
+    if (entry.isDirectory()) {
+      const nested = await findFirstRegularFile(full);
+      if (nested) return nested;
+    }
+  }
+  return null;
+}
+
+/**
+ * Lists available pre-write backup snapshots in `.tau/backups/`, newest first.
+ */
+export async function listBackups(
+  cwd: string,
+  limit: number = DEFAULT_LIST_LIMIT
+): Promise<BackupSummary[]> {
+  const root = canonicalizeRoot(cwd);
+  const backupRoot = join(root, BACKUP_ROOT_REL);
+  if (!existsSync(backupRoot)) {
+    return [];
+  }
+
+  const maxItems = Math.max(1, Math.min(limit, 200));
+  const entries = await readdir(backupRoot, { withFileTypes: true });
+  const snapshotDirs = entries
+    .filter((e) => e.isDirectory() && !e.isSymbolicLink() && SNAPSHOT_ID_PATTERN.test(e.name))
+    .map((e) => e.name)
+    .sort((a, b) => b.localeCompare(a));
+
+  const summaries: BackupSummary[] = [];
+  for (const id of snapshotDirs) {
+    if (summaries.length >= maxItems) {
+      break;
+    }
+    const snapDir = join(backupRoot, id);
+    const file = await findFirstRegularFile(snapDir);
+    if (!file) continue;
+
+    let realSnapDir: string;
+    let realFile: string;
+    try {
+      realSnapDir = realpathSync(snapDir);
+      realFile = realpathSync(file);
+    } catch {
+      continue;
+    }
+
+    const relFromSnap = relative(realSnapDir, realFile);
+    if (!relFromSnap || relFromSnap.startsWith("..") || relFromSnap === "..") {
+      continue;
+    }
+
+    try {
+      const st = await stat(realFile);
+      summaries.push({
+        id,
+        targetPath: toPosixPath(relFromSnap),
+        backupPath: realFile,
+        relativeBackupPath: toPosixPath(relative(root, realFile)),
+        sizeBytes: st.size,
+        createdAt: Math.round(st.mtimeMs),
+      });
+    } catch {
+      // Skip disappeared entries
+    }
+  }
+
+  return summaries;
+}
+
+/**
+ * Restores a backed-up workspace file from `.tau/backups/<id>/...`.
+ * - Defaults to the most recent backup when `backupId` is omitted.
+ * - Validates the destination path through `resolveSafePath(..., { mode: "write" })`.
+ * - Creates a protective backup of the current target file before overwriting so `/undo` itself is reversible.
+ */
+export async function restoreBackup(
+  cwd: string,
+  backupId?: string
+): Promise<RestoreBackupResult> {
+  const normalizedId = backupId?.trim();
+  if (normalizedId !== undefined && normalizedId.length > 0 && !SNAPSHOT_ID_PATTERN.test(normalizedId)) {
+    throw new Error(`Invalid backup id "${normalizedId}"`);
+  }
+
+  const backups = await listBackups(cwd, 200);
+  if (backups.length === 0) {
+    throw new Error("No backups found in .tau/backups/");
+  }
+
+  const chosen =
+    normalizedId && normalizedId.length > 0
+      ? backups.find((b) => b.id === normalizedId)
+      : backups[0];
+
+  if (!chosen) {
+    throw new Error(`Backup "${normalizedId}" not found in .tau/backups/`);
+  }
+
+  // Re-validate destination through PathGuard so tampered backup trees cannot write outside workspace or into protected paths
+  const absTargetPath = resolveSafePath(cwd, chosen.targetPath, { mode: "write" });
+
+  let safetyBackup: BackupRecord | undefined;
+  if (existsSync(absTargetPath)) {
+    const rec = await backupBeforeWrite(cwd, absTargetPath);
+    if (rec) {
+      safetyBackup = rec;
+    }
+  }
+
+  await mkdir(dirname(absTargetPath), { recursive: true });
+  await copyFile(chosen.backupPath, absTargetPath);
+
+  return {
+    restoredId: chosen.id,
+    targetPath: chosen.targetPath,
+    restoredFrom: chosen.relativeBackupPath,
+    ...(safetyBackup ? { safetyBackup } : {}),
   };
 }
 

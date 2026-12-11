@@ -517,12 +517,12 @@ describe("Multi-session Headless Control Plane & SSE Async HITL Approval", () =>
 });
 
 describe("Unified Diff approval preview & Snapshot-First Hono Control Plane", () => {
-  it("generates concise unified diffs for write (create/overwrite) and edit approvals", () => {
+  it("generates concise unified diffs for write (create/overwrite) and edit approvals", async () => {
     const cwd = makeTempDir("tau-policy-diff-");
     const policy = new DefaultSecurityPolicy();
 
     // 1. New file write
-    const createDecision = policy.evaluate({
+    const createDecision = await policy.evaluate({
       toolName: "write",
       input: { path: "hello.ts", content: "export const x = 1;\n" },
       cwd,
@@ -536,7 +536,7 @@ describe("Unified Diff approval preview & Snapshot-First Hono Control Plane", ()
 
     // 2. Overwrite existing file
     writeFileSync(join(cwd, "hello.ts"), "export const x = 1;\nexport const y = 2;\n", "utf8");
-    const overwriteDecision = policy.evaluate({
+    const overwriteDecision = await policy.evaluate({
       toolName: "write",
       input: { path: "hello.ts", content: "export const x = 42;\nexport const y = 2;\n" },
       cwd,
@@ -548,7 +548,7 @@ describe("Unified Diff approval preview & Snapshot-First Hono Control Plane", ()
     }
 
     // 3. Edit existing file with surrounding context
-    const editDecision = policy.evaluate({
+    const editDecision = await policy.evaluate({
       toolName: "edit",
       input: { path: "hello.ts", oldText: "x = 1", newText: "x = 99" },
       cwd,
@@ -1034,5 +1034,86 @@ describe("Unified Diff approval preview & Snapshot-First Hono Control Plane", ()
     } finally {
       sessionManager.disposeAll();
     }
+  });
+
+  it("exposes /sessions/:id/mode toggle and /backups + /backups/undo endpoints", async () => {
+    const cwd = makeTempDir("tau-server-mode-undo-");
+    writeFileSync(join(cwd, "demo.txt"), "initial\n", "utf8");
+
+    const provider: LLMProvider = {
+      name: "mock-mode",
+      async *stream() {
+        yield {
+          type: "message_done",
+          message: {
+            role: "assistant",
+            model: "m",
+            timestamp: 1,
+            content: [{ type: "text", text: "ok" }],
+          },
+        };
+      },
+    };
+
+    const agent = new TauAgent({
+      provider,
+      model: "m",
+      systemPrompt: "sys",
+      cwd,
+      tools: [readTool, writeTool],
+    });
+    const app = createTauApp({ agent, cwd, model: "m", provider: "mock" });
+
+    // 1. Default mode is code; toggle to plan and back
+    const getModeRes = await app.request("/sessions/default/mode");
+    expect(getModeRes.status).toBe(200);
+    expect(await getModeRes.json()).toEqual({ sessionId: "default", mode: "code" });
+
+    const setPlanRes = await app.request("/sessions/default/mode", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mode: "plan" }),
+    });
+    expect(setPlanRes.status).toBe(200);
+    expect(await setPlanRes.json()).toEqual({ sessionId: "default", mode: "plan" });
+    expect(agent.getMode()).toBe("plan");
+
+    const badModeRes = await app.request("/sessions/default/mode", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mode: "yolo" }),
+    });
+    expect(badModeRes.status).toBe(400);
+
+    // 2. Create a backup via writeTool overwrite, list via GET /backups, restore via POST /backups/undo
+    await writeTool.execute(
+      { path: "demo.txt", content: "overwritten\n" },
+      { cwd, signal: new AbortController().signal }
+    );
+    expect(readFileSync(join(cwd, "demo.txt"), "utf8")).toBe("overwritten\n");
+
+    const backupsRes = await app.request("/backups");
+    expect(backupsRes.status).toBe(200);
+    const backupsJson = (await backupsRes.json()) as {
+      backups: Array<{ id: string; targetPath: string }>;
+    };
+    expect(backupsJson.backups).toHaveLength(1);
+    expect(backupsJson.backups[0]?.targetPath).toBe("demo.txt");
+
+    const undoRes = await app.request("/backups/undo", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    expect(undoRes.status).toBe(200);
+    const undoJson = (await undoRes.json()) as {
+      restoredId: string;
+      targetPath: string;
+      safetyBackupId?: string;
+    };
+    expect(undoJson.restoredId).toBe(backupsJson.backups[0]?.id);
+    expect(undoJson.targetPath).toBe("demo.txt");
+    expect(undoJson.safetyBackupId).toBeTruthy();
+    expect(readFileSync(join(cwd, "demo.txt"), "utf8")).toBe("initial\n");
   });
 });

@@ -1,6 +1,6 @@
 export { AcpStdioServer, createAcpServer } from "./surfaces/acp.js";
 export type { AcpServerOptions, AcpSessionFactoryParams } from "./surfaces/acp.js";
-export { renderStartupBanner, supportsColor } from "./surfaces/banner.js";
+export { formatCliUnifiedDiff, renderStartupBanner, supportsColor } from "./surfaces/banner.js";
 export type { StartupBannerOptions } from "./surfaces/banner.js";
 export { SessionEventBus } from "./surfaces/event-bus.js";
 export type {

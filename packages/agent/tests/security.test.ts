@@ -5,14 +5,18 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ContentBlock, LLMProvider, Message } from "@tau/ai";
 import {
+  analyzeBashAst,
   backupBeforeWrite,
   DefaultSecurityPolicy,
   deriveBashGrantKey,
   executeToolSafely,
   isStrictReadOnlyBashCommand,
+  listBackups,
   resolveSafePath,
+  restoreBackup,
   SessionGrantStore,
   TauAgent,
+  type BashAstParserAdapter,
 } from "@tau/core";
 import {
   bashTool,
@@ -89,17 +93,17 @@ describe("Safety Guardrails (P0 Security Baseline)", () => {
   describe("DefaultSecurityPolicy (L0 / L1 / L2 / L3)", () => {
     const policy = new DefaultSecurityPolicy();
 
-    it("allows L0 read tool on normal workspace files and .env.example, but denies secrets", () => {
+    it("allows L0 read tool on normal workspace files and .env.example, but denies secrets", async () => {
       expect(
-        policy.evaluate({ toolName: "read", input: { path: "README.md" }, cwd: workDir })
+        await policy.evaluate({ toolName: "read", input: { path: "README.md" }, cwd: workDir })
       ).toEqual({ action: "allow", riskLevel: "read" });
 
       expect(
-        policy.evaluate({ toolName: "read", input: { path: ".env.example" }, cwd: workDir })
+        await policy.evaluate({ toolName: "read", input: { path: ".env.example" }, cwd: workDir })
       ).toEqual({ action: "allow", riskLevel: "read" });
 
       for (const secretPath of [".env", ".env.local", "config/.env.production", "keys/id_rsa", "cert.pem", "app.key"]) {
-        const decision = policy.evaluate({
+        const decision = await policy.evaluate({
           toolName: "read",
           input: { path: secretPath },
           cwd: workDir,
@@ -111,7 +115,7 @@ describe("Safety Guardrails (P0 Security Baseline)", () => {
     it("requires L1 approval for write/edit and hard-denies protected workspace internals", async () => {
       await writeFile(join(workDir, "notes.md"), "precious data", "utf8");
 
-      const writeExisting = policy.evaluate({
+      const writeExisting = await policy.evaluate({
         toolName: "write",
         input: { path: "notes.md", content: "new content" },
         cwd: workDir,
@@ -122,7 +126,7 @@ describe("Safety Guardrails (P0 Security Baseline)", () => {
         expect(writeExisting.request.summary).toContain("overwrite");
       }
 
-      const writeNew = policy.evaluate({
+      const writeNew = await policy.evaluate({
         toolName: "write",
         input: { path: "fresh.md", content: "hello" },
         cwd: workDir,
@@ -132,7 +136,7 @@ describe("Safety Guardrails (P0 Security Baseline)", () => {
         expect(writeNew.request.summary).toContain("create");
       }
 
-      const editDecision = policy.evaluate({
+      const editDecision = await policy.evaluate({
         toolName: "edit",
         input: { path: "notes.md", oldText: "precious", newText: "updated" },
         cwd: workDir,
@@ -151,7 +155,7 @@ describe("Safety Guardrails (P0 Security Baseline)", () => {
         ".tau/session.jsonl",
         "../outside.txt",
       ]) {
-        const res = policy.evaluate({
+        const res = await policy.evaluate({
           toolName: "write",
           input: { path: forbiddenWrite, content: "x" },
           cwd: workDir,
@@ -160,7 +164,7 @@ describe("Safety Guardrails (P0 Security Baseline)", () => {
       }
     });
 
-    it("hard-denies L3 physical deletions and destructive commands without approval option", () => {
+    it("hard-denies L3 physical deletions and destructive commands without approval option", async () => {
       const forbiddenCommands = [
         "rm file.txt",
         "rm -f notes.md",
@@ -195,7 +199,7 @@ describe("Safety Guardrails (P0 Security Baseline)", () => {
       ];
 
       for (const command of forbiddenCommands) {
-        const decision = policy.evaluate({
+        const decision = await policy.evaluate({
           toolName: "bash",
           input: { command },
           cwd: workDir,
@@ -204,7 +208,7 @@ describe("Safety Guardrails (P0 Security Baseline)", () => {
       }
     });
 
-    it("allows L0 strict read-only bash commands and pure read-only pipelines, and requires L2 approval for everything else", () => {
+    it("allows L0 strict read-only bash commands and pure read-only pipelines, and requires L2 approval for everything else", async () => {
       const readOnlyCommands = [
         "pwd",
         "ls -la",
@@ -233,7 +237,7 @@ describe("Safety Guardrails (P0 Security Baseline)", () => {
       for (const command of readOnlyCommands) {
         expect(isStrictReadOnlyBashCommand(command, workDir), `Expected L0 allow: ${command}`).toBe(true);
         expect(
-          policy.evaluate({ toolName: "bash", input: { command }, cwd: workDir })
+          await policy.evaluate({ toolName: "bash", input: { command }, cwd: workDir })
         ).toEqual({ action: "allow", riskLevel: "read" });
       }
 
@@ -268,7 +272,7 @@ describe("Safety Guardrails (P0 Security Baseline)", () => {
       ];
       for (const command of approvalCommands) {
         expect(isStrictReadOnlyBashCommand(command, workDir), `Expected NOT L0: ${command}`).toBe(false);
-        const decision = policy.evaluate({
+        const decision = await policy.evaluate({
           toolName: "bash",
           input: { command },
           cwd: workDir,
@@ -278,11 +282,13 @@ describe("Safety Guardrails (P0 Security Baseline)", () => {
 
       // L3 red line still hard-denies even with no-op cd <cwd> &&
       expect(
-        policy.evaluate({
-          toolName: "bash",
-          input: { command: `cd ${workDir} && rm notes.md` },
-          cwd: workDir,
-        }).action
+        (
+          await policy.evaluate({
+            toolName: "bash",
+            input: { command: `cd ${workDir} && rm notes.md` },
+            cwd: workDir,
+          })
+        ).action
       ).toBe("deny");
     });
 
@@ -312,6 +318,207 @@ describe("Safety Guardrails (P0 Security Baseline)", () => {
       expect(deriveBashGrantKey("python3 script.py")).toBeUndefined();
       expect(deriveBashGrantKey("node -e 'console.log(1)'")).toBeUndefined();
       expect(deriveBashGrantKey("tsx --eval '1+1'")).toBeUndefined();
+    });
+    it("defeats obfuscated Bash AST bypasses and fails closed on syntax errors or parser failure", async () => {
+      // AST semantic L3 red-line catches obfuscations that bypass naive regexes
+      const astBypassAttempts = [
+        'r"m" -f notes.md',
+        "''rm notes.md",
+        "r\\m notes.md",
+        "env FOO=1 rm notes.md",
+        "git -C . clean -fd",
+        "git -C . reset --hard HEAD~1",
+        "(rm notes.md)",
+        'echo "hello $(r\'m\' notes.md)"',
+        "diff <(rm notes.md) <(ls)",
+        'sh -lc "r\'m\' notes.md"',
+        "echo x > .env",
+      ];
+      for (const command of astBypassAttempts) {
+        const ast = await analyzeBashAst(command);
+        expect(ast.available).toBe(true);
+        expect(ast.forbiddenReason, `Expected AST forbiddenReason for: ${command}`).toBeTruthy();
+
+        const decision = await policy.evaluate({
+          toolName: "bash",
+          input: { command },
+          cwd: workDir,
+        });
+        expect(decision.action, `Expected L3 deny for: ${command}`).toBe("deny");
+      }
+
+      // Expansions, heredocs, process substitutions, subshells, and syntax errors must never get L0 or session grantKey
+      const nonGrantableAstCommands = [
+        "echo $HOME",
+        "echo ${USER}",
+        "diff <(ls) <(ls -a)",
+        "cat <<EOF\nhello\nEOF",
+        "(ls -la)",
+        "if true; then",
+        "ls -la &",
+      ];
+      for (const command of nonGrantableAstCommands) {
+        const decision = await policy.evaluate({
+          toolName: "bash",
+          input: { command },
+          cwd: workDir,
+        });
+        expect(decision.action, `Expected L2 ask for: ${command}`).toBe("ask");
+        if (decision.action === "ask") {
+          expect(decision.request.grantKey, `Expected no grantKey for: ${command}`).toBeUndefined();
+        }
+      }
+
+      // Fault injection: broken AST parser must Fail-Closed (no L0 auto-allow, no grantKey, L3 still denied)
+      const brokenParser: BashAstParserAdapter = {
+        parse: () => null,
+      };
+      const failClosedPolicy = new DefaultSecurityPolicy({ bashAstParser: brokenParser });
+      const readOnlyFallback = await failClosedPolicy.evaluate({
+        toolName: "bash",
+        input: { command: "ls -la" },
+        cwd: workDir,
+      });
+      expect(readOnlyFallback.action).toBe("ask");
+      if (readOnlyFallback.action === "ask") {
+        expect(readOnlyFallback.request.grantKey).toBeUndefined();
+        expect(readOnlyFallback.request.reason).toContain("Fail-Closed");
+      }
+      const l3UnderBrokenParser = await failClosedPolicy.evaluate({
+        toolName: "bash",
+        input: { command: "rm notes.md" },
+        cwd: workDir,
+      });
+      expect(l3UnderBrokenParser.action).toBe("deny");
+    });
+
+    it("enforces Plan Mode read-only guardrails at the policy and TauAgent layers", async () => {
+      await writeFile(join(workDir, "readme.txt"), "hello plan", "utf8");
+
+      // Policy layer in plan mode: L0 read-only tools allowed, L1/L2 blocked, L3 stays hard-denied
+      expect(
+        await policy.evaluate({ toolName: "read", input: { path: "readme.txt" }, cwd: workDir, mode: "plan" })
+      ).toEqual({ action: "allow", riskLevel: "read" });
+      expect(
+        await policy.evaluate({ toolName: "bash", input: { command: "git status" }, cwd: workDir, mode: "plan" })
+      ).toEqual({ action: "allow", riskLevel: "read" });
+
+      for (const blocked of [
+        { toolName: "write", input: { path: "out.txt", content: "x" } },
+        { toolName: "edit", input: { path: "readme.txt", oldText: "hello", newText: "hi" } },
+        { toolName: "bash", input: { command: "pnpm test" } },
+        { toolName: "web_search", input: { query: "tau" } },
+        { toolName: "web_fetch", input: { url: "https://example.com" } },
+      ]) {
+        const res = await policy.evaluate({ ...blocked, cwd: workDir, mode: "plan" });
+        expect(res.action, `Expected plan mode deny for ${blocked.toolName}`).toBe("deny");
+        if (res.action === "deny") {
+          expect(res.reason).toContain("Plan Mode");
+        }
+      }
+
+      // TauAgent integration: Plan Mode blocks writes even when onApproval returns true, and injects plan guidance
+      let capturedSystemPrompt = "";
+      let turn = 0;
+      let capturedToolResults: Extract<ContentBlock, { type: "tool_result" }>[] = [];
+      const provider: LLMProvider = {
+        name: "mock-plan",
+        async *stream(params) {
+          turn++;
+          if (turn === 1) {
+            capturedSystemPrompt = params.systemPrompt ?? "";
+            yield {
+              type: "message_done",
+              message: {
+                role: "assistant",
+                model: "test",
+                timestamp: 1,
+                content: [
+                  { type: "tool_use", id: "r1", name: "read", input: { path: "readme.txt" } },
+                  { type: "tool_use", id: "w1", name: "write", input: { path: "readme.txt", content: "mutated" } },
+                ],
+              },
+            };
+            return;
+          }
+          const last = params.messages[params.messages.length - 1];
+          capturedToolResults = (last?.content ?? []).filter(
+            (b): b is Extract<ContentBlock, { type: "tool_result" }> => b.type === "tool_result"
+          );
+          yield {
+            type: "message_done",
+            message: {
+              role: "assistant",
+              model: "test",
+              timestamp: 2,
+              content: [{ type: "text", text: "Plan ready." }],
+            },
+          };
+        },
+      };
+
+      const onApproval = vi.fn(async () => true);
+      const agent = new TauAgent({
+        provider,
+        model: "test",
+        systemPrompt: "base-sys",
+        cwd: workDir,
+        mode: "plan",
+        tools: [readTool, writeTool],
+        security: { onApproval },
+      });
+
+      expect(agent.getMode()).toBe("plan");
+      for await (const _ev of agent.run("inspect and plan")) {
+        // consume
+      }
+
+      expect(capturedSystemPrompt).toContain("Active Execution Mode: PLAN");
+      expect(onApproval).not.toHaveBeenCalled();
+      expect(capturedToolResults[0]).toMatchObject({ toolUseId: "r1", isError: false });
+      expect(capturedToolResults[1]).toMatchObject({ toolUseId: "w1", isError: true });
+      expect(capturedToolResults[1]?.content).toContain("Plan Mode");
+      expect(await readFile(join(workDir, "readme.txt"), "utf8")).toBe("hello plan");
+
+      agent.setMode("code");
+      expect(agent.getMode()).toBe("code");
+    });
+
+    it("lists pre-write backups newest-first and restores reversibly via restoreBackup", async () => {
+      const target = join(workDir, "src", "app.ts");
+      const signal = new AbortController().signal;
+
+      await executeToolSafely(writeTool, { path: "src/app.ts", content: "v1" }, { cwd: workDir, signal });
+      await executeToolSafely(writeTool, { path: "src/app.ts", content: "v2" }, { cwd: workDir, signal });
+      await executeToolSafely(writeTool, { path: "src/app.ts", content: "v3" }, { cwd: workDir, signal });
+
+      const listed = await listBackups(workDir);
+      expect(listed).toHaveLength(2);
+      expect(listed[0]?.targetPath).toBe("src/app.ts");
+      expect(listed[1]?.targetPath).toBe("src/app.ts");
+      // Newest backup holds v2, older backup holds v1
+      expect(await readFile(listed[0]!.backupPath, "utf8")).toBe("v2");
+      expect(await readFile(listed[1]!.backupPath, "utf8")).toBe("v1");
+
+      // Default restore rolls back latest (v3 -> v2) and saves v3 as a safety backup
+      const undo1 = await restoreBackup(workDir);
+      expect(undo1.restoredId).toBe(listed[0]!.id);
+      expect(undo1.targetPath).toBe("src/app.ts");
+      expect(undo1.safetyBackup).toBeDefined();
+      expect(await readFile(target, "utf8")).toBe("v2");
+
+      // Undo is itself reversible: restoring the safetyBackup brings v3 back
+      const redo = await restoreBackup(workDir, undo1.safetyBackup!.id);
+      expect(redo.targetPath).toBe("src/app.ts");
+      expect(await readFile(target, "utf8")).toBe("v3");
+
+      // Restoring an explicit older id brings v1 back
+      await restoreBackup(workDir, listed[1]!.id);
+      expect(await readFile(target, "utf8")).toBe("v1");
+
+      // Invalid backup id is rejected
+      await expect(restoreBackup(workDir, "../escape")).rejects.toThrow(/Invalid backup id/);
+      await expect(restoreBackup(workDir, "nonexistent_id")).rejects.toThrow(/not found/);
     });
   });
 

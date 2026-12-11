@@ -11,6 +11,7 @@ import {
   SessionCompactor,
   TAU_VERSION,
   TauAgent,
+  warmupBashAstParser,
   type ApprovalHandler,
   type ApprovalOutcome,
   type ApprovalRequest,
@@ -233,6 +234,7 @@ export class AcpStdioServer {
   }
 
   start(): void {
+    void warmupBashAstParser().catch(() => {});
     this.input.setEncoding("utf8");
     this.input.on("data", this.onData);
     this.input.on("end", this.onEnd);

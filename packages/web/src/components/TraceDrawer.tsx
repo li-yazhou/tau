@@ -2,23 +2,35 @@ import {
   Activity,
   ChevronDown,
   ChevronUp,
+  Code2,
+  Compass,
   Cpu,
   FolderOpen,
+  History,
   PanelLeftClose,
   PanelLeftOpen,
+  RefreshCw,
+  RotateCcw,
   ShieldCheck,
   Wifi,
   WifiOff,
   X,
 } from "lucide-react";
-import { useState } from "react";
-import type { ConnectionStatus } from "../api/client";
-import type { ModelProfileInfo, ReasoningEffort, SessionStats } from "../api/types";
+import { useCallback, useEffect, useState } from "react";
+import { listBackups, undoBackup, type ConnectionStatus } from "../api/client";
+import type {
+  BackupSummary,
+  ExecutionMode,
+  ModelProfileInfo,
+  ReasoningEffort,
+  SessionStats,
+} from "../api/types";
 
 interface TraceDrawerProps {
   readonly sessionId: string | null;
   readonly status: ConnectionStatus;
   readonly running: boolean;
+  readonly mode: ExecutionMode;
   readonly model: string;
   readonly provider: string;
   readonly profile?: string;
@@ -30,6 +42,7 @@ interface TraceDrawerProps {
   readonly grants: readonly string[];
   readonly sidebarOpen: boolean;
   readonly onToggleSidebar: () => void;
+  readonly onSwitchMode: (mode: ExecutionMode) => void;
   readonly onSwitchModel: (profile: string) => void;
   readonly onRevokeGrant: (grantKey: string) => void;
   readonly onClearGrants: () => void;
@@ -45,6 +58,7 @@ export function TraceDrawer({
   sessionId,
   status,
   running,
+  mode,
   model,
   provider,
   profile,
@@ -56,11 +70,50 @@ export function TraceDrawer({
   grants,
   sidebarOpen,
   onToggleSidebar,
+  onSwitchMode,
   onSwitchModel,
   onRevokeGrant,
   onClearGrants,
 }: TraceDrawerProps) {
   const [open, setOpen] = useState(false);
+  const [backups, setBackups] = useState<BackupSummary[]>([]);
+  const [backupsLoading, setBackupsLoading] = useState(false);
+  const [backupFeedback, setBackupFeedback] = useState<string | null>(null);
+
+  const refreshBackups = useCallback(async (): Promise<void> => {
+    setBackupsLoading(true);
+    try {
+      const list = await listBackups(10);
+      setBackups(list);
+    } catch (err) {
+      setBackupFeedback(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBackupsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (open) {
+      void refreshBackups();
+    }
+  }, [open, refreshBackups]);
+
+  const handleRestore = async (id?: string): Promise<void> => {
+    setBackupFeedback(null);
+    setBackupsLoading(true);
+    try {
+      const res = await undoBackup(id);
+      setBackupFeedback(
+        `已恢复 ${res.targetPath}（快照 ${res.restoredId}${res.safetyBackupId ? `，原文件已保护备份为 ${res.safetyBackupId}` : ""}）`
+      );
+      const list = await listBackups(10);
+      setBackups(list);
+    } catch (err) {
+      setBackupFeedback(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBackupsLoading(false);
+    }
+  };
 
   const totalTokens = (stats?.inputTokens ?? 0) + (stats?.outputTokens ?? 0);
   const cachePct = stats ? `${(stats.cacheHitRate * 100).toFixed(1)}%` : "0.0%";
@@ -105,6 +158,42 @@ export function TraceDrawer({
                 ? "重连中..."
                 : "连接中..."}
           </span>
+
+          <div
+            className="inline-flex items-center rounded-md border border-slate-200 bg-slate-50 p-0.5"
+            title={running ? "运行期间暂不可切换执行模式" : "切换 Code（读写执行）/ Plan（只读规划）模式"}
+          >
+            <button
+              type="button"
+              disabled={running}
+              onClick={() => {
+                if (mode !== "code") onSwitchMode("code");
+              }}
+              className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-medium transition disabled:cursor-not-allowed disabled:opacity-60 ${
+                mode === "code"
+                  ? "bg-white text-slate-900 shadow-2xs"
+                  : "text-slate-500 hover:text-slate-800"
+              }`}
+            >
+              <Code2 className="h-3 w-3 text-blue-600" />
+              Code
+            </button>
+            <button
+              type="button"
+              disabled={running}
+              onClick={() => {
+                if (mode !== "plan") onSwitchMode("plan");
+              }}
+              className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-medium transition disabled:cursor-not-allowed disabled:opacity-60 ${
+                mode === "plan"
+                  ? "bg-amber-100 text-amber-900 shadow-2xs"
+                  : "text-slate-500 hover:text-slate-800"
+              }`}
+            >
+              <Compass className="h-3 w-3 text-amber-600" />
+              Plan
+            </button>
+          </div>
 
           {profiles && profiles.length > 1 ? (
             <label className="hidden items-center gap-1.5 text-slate-600 sm:inline-flex">
@@ -290,6 +379,71 @@ export function TraceDrawer({
                         <X className="h-3 w-3" />
                       </button>
                     </span>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="rounded-lg border border-slate-200 bg-white p-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-500">
+                  <History className="h-3.5 w-3.5 text-slate-600" />
+                  写前快照（Backups · {backups.length}）
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={backupsLoading}
+                    onClick={() => void refreshBackups()}
+                    className="inline-flex items-center gap-1 rounded border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] text-slate-600 transition hover:bg-slate-100 disabled:opacity-50"
+                  >
+                    <RefreshCw className={`h-3 w-3 ${backupsLoading ? "animate-spin" : ""}`} />
+                    刷新
+                  </button>
+                  {backups.length > 0 && (
+                    <button
+                      type="button"
+                      disabled={backupsLoading}
+                      onClick={() => void handleRestore()}
+                      className="inline-flex items-center gap-1 rounded border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-800 transition hover:bg-amber-100 disabled:opacity-50"
+                    >
+                      <RotateCcw className="h-3 w-3" />
+                      撤销最近一次
+                    </button>
+                  )}
+                </div>
+              </div>
+              {backupFeedback && (
+                <div className="mt-1.5 rounded border border-emerald-200 bg-emerald-50 px-2 py-1 text-[11px] text-emerald-800">
+                  {backupFeedback}
+                </div>
+              )}
+              {backups.length === 0 ? (
+                <div className="mt-1.5 text-[11px] text-slate-400">
+                  暂无写前快照（每次 write/edit 覆写前都会自动留存到 .tau/backups/）
+                </div>
+              ) : (
+                <div className="mt-2 max-h-36 space-y-1 overflow-y-auto">
+                  {backups.map((b) => (
+                    <div
+                      key={b.id}
+                      className="flex items-center justify-between gap-2 rounded border border-slate-100 bg-slate-50/70 px-2 py-1 text-[11px]"
+                    >
+                      <div className="min-w-0 truncate">
+                        <span className="font-mono text-slate-500">{b.id}</span>
+                        <span className="mx-1.5 text-slate-300">·</span>
+                        <span className="font-mono font-medium text-slate-800">{b.targetPath}</span>
+                        <span className="ml-1.5 text-slate-400">({b.sizeBytes} B)</span>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={backupsLoading}
+                        onClick={() => void handleRestore(b.id)}
+                        className="shrink-0 rounded border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700 transition hover:border-amber-300 hover:bg-amber-50 hover:text-amber-900 disabled:opacity-50"
+                      >
+                        恢复
+                      </button>
+                    </div>
                   ))}
                 </div>
               )}

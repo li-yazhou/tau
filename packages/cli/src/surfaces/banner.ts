@@ -19,9 +19,44 @@ const ANSI = {
   bold: "\x1b[1m",
   dim: "\x1b[2m",
   badge: "\x1b[1;7m",
+  red: "\x1b[31m",
   green: "\x1b[32m",
   yellow: "\x1b[33m",
+  cyan: "\x1b[36m",
 } as const;
+
+/**
+ * Renders a unified diff with ANSI colors for CLI approval prompts.
+ */
+export function formatCliUnifiedDiff(
+  diff: string,
+  options?: { readonly color?: boolean; readonly indent?: string }
+): string {
+  const useColor = options?.color ?? true;
+  const indent = options?.indent ?? "    ";
+  const paint = (code: string, text: string): string =>
+    useColor ? `${code}${text}${ANSI.reset}` : text;
+
+  return diff
+    .replace(/\r\n/g, "\n")
+    .split("\n")
+    .map((line) => {
+      if (line.startsWith("+++") || line.startsWith("---")) {
+        return `${indent}${paint(ANSI.bold, line)}`;
+      }
+      if (line.startsWith("@@")) {
+        return `${indent}${paint(ANSI.cyan, line)}`;
+      }
+      if (line.startsWith("+")) {
+        return `${indent}${paint(ANSI.green, line)}`;
+      }
+      if (line.startsWith("-")) {
+        return `${indent}${paint(ANSI.red, line)}`;
+      }
+      return `${indent}${paint(ANSI.dim, line)}`;
+    })
+    .join("\n");
+}
 
 export function supportsColor(
   isTTY: boolean | undefined,
@@ -89,7 +124,7 @@ export function renderStartupBanner(options: StartupBannerOptions): string {
     `  ${dim("model  ")} ${modelValue}`,
     `  ${dim("tools  ")} ${toolsValue}`,
     `  ${dim("loaded ")} ${loadedLine}`,
-    `  ${dim("help   ")} /model /stats /tools /skills /extensions /mcp /reload /remember /grants /tree /compact /exit ${dim("· @img · Ctrl+C abort")}`,
+    `  ${dim("help   ")} /model /stats /tools /skills /plan /code /backups /undo /grants /tree /compact /exit ${dim("· @img · Ctrl+C abort")}`,
     "",
   ];
 

@@ -1,6 +1,13 @@
 export type RiskLevel = "read" | "write" | "exec" | "forbidden";
 
 /**
+ * Execution mode enforced at the kernel security policy layer:
+ * - `code`: normal read/write/exec with Fail-Closed L1/L2 approvals
+ * - `plan`: read-only planning mode; L1/L2 mutations & outbound tools are blocked
+ */
+export type ExecutionMode = "code" | "plan";
+
+/**
  * Structured approval outcome aligned with ACP `session/request_permission` semantics:
  * - `allow_once`: approve only this single tool call
  * - `allow_session`: approve and remember `request.grantKey` in-memory for the current session
@@ -42,10 +49,12 @@ export interface PolicyEvaluationContext {
   readonly input: Record<string, unknown>;
   readonly cwd: string;
   readonly toolReadOnly?: boolean;
+  /** Execution mode (defaults to `"code"` when omitted). */
+  readonly mode?: ExecutionMode;
 }
 
 export interface SecurityPolicy {
-  evaluate(ctx: PolicyEvaluationContext): PolicyDecision;
+  evaluate(ctx: PolicyEvaluationContext): PolicyDecision | Promise<PolicyDecision>;
 }
 
 export interface SessionGrantReaderWriter {

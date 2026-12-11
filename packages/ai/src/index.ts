@@ -15,5 +15,11 @@ export { isDefaultRetryableError, RetryingProvider } from "./retry.js";
 export type { RetryAttemptInfo, RetryPolicy } from "./retry.js";
 export { OpenAIProvider, toOpenAIMessages } from "./adapters/openai.js";
 export type { OpenAIAdapterOptions } from "./adapters/openai.js";
+export {
+  fromPiAssistantMessage,
+  PiAiProvider,
+  toPiContext,
+} from "./adapters/pi-ai.js";
+export type { PiAiAdapterOptions, PiAiStreamSimpleFn } from "./adapters/pi-ai.js";
 export { parseSSEStream } from "./adapters/sse.js";
 export type { SSEEvent } from "./adapters/sse.js";

@@ -3,7 +3,7 @@
 | 字段 | 内容 |
 | :--- | :--- |
 | **日期** | 2026-12-09 |
-| **状态** | `In Progress`（`v0.3.0` 核心能力 A · Step 1 已完成，待补 Step 2 `PiAiProvider` 适配） |
+| **状态** | `Done`（`v0.3.0` 核心能力 A · Step 1 + Step 2 已完成） |
 | **对应知识层** | L2（多厂商 AI 适配与多模态）+ L6（配置与运行时路由） |
 | **涉及包** | `@tau/ai`、`@tau/core`、`@tau/agent`、`@tau/cli`、`@tau/web` |
 | **关联文档** | [roadmap.md](../roadmap.md) · [261209-monorepo-workspace.md](./261209-monorepo-workspace.md) |
@@ -65,7 +65,7 @@
 ## 3. 实现清单
 
 - [x] 在 `@tau/ai` 扩展 `ImageBlock` 与 `reasoningEffort` 类型，更新 `OpenAIProvider` 支持 `image_url`（base64 data URI）与推理强度参数
-- [ ] （Step 2）在 `@tau/ai` 接入 `pi-ai` 适配器 `PiAiProvider` 并补齐事件映射与单元测试
+- [x] （Step 2）在 `@tau/ai` 接入 `@earendil-works/pi-ai` 适配器 `PiAiProvider`（含 `toPiContext` / `fromPiAssistantMessage`、多厂商目录查找与自定义 OpenAI-compatible 端点合成），并在配置体系新增 `adapter: "pi-ai"` 与常用厂商预设（`google` / `groq` / `xai` / `mistral`），补齐单测与 Ollama Cloud 实机流式验证
 - [x] 新增 Zod 校验的分层配置加载器（`~/.tau/config.json` + `.tau/config.json` + `.env` 兼容）、`ModelRegistry`、`resolveRuntimeConfig` 与 `routing` 分级路由（拒绝明文密钥，统一替换 CLI / Server / ACP / Evals 四处重复构造逻辑）
 - [x] 在 `TauAgent`、`SessionCompactor`、`delegate_explore` 与 `SessionManager` 接入轻重模型路由、运行时模型切换（持久化 `model_change` 节点、重载恢复、`vision: false` 拦截）与图片占位替换
 - [x] 在 CLI 新增 `/model` 命令与 `@image` 本地图片挂载校验（`PathGuard` + 魔数 + 5MB 上限 + `.tau/attachments/<sha256>.<ext>` 内容寻址存储），在 `JsonlSessionStore` 落盘剥离 base64 并在读回时自动水合

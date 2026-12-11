@@ -5,6 +5,7 @@ import type { ReasoningEffort } from "@tau/ai";
 import {
   MODEL_ROLES,
   tauConfigSchema,
+  type ModelAdapter,
   type ModelProfileConfig,
   type ModelRole,
   type TauConfigFile,
@@ -51,14 +52,35 @@ export const PROVIDER_PRESETS: Readonly<Record<string, ProviderPreset>> = {
     apiKeyEnvs: ["OPENROUTER_API_KEY"],
     defaultModel: "openai/gpt-4o-mini",
   },
+  google: {
+    baseUrl: "https://generativelanguage.googleapis.com",
+    apiKeyEnvs: ["GEMINI_API_KEY", "GOOGLE_API_KEY"],
+    defaultModel: "gemini-2.5-flash",
+  },
+  groq: {
+    baseUrl: "https://api.groq.com/openai/v1",
+    apiKeyEnvs: ["GROQ_API_KEY"],
+    defaultModel: "llama-3.3-70b-versatile",
+  },
+  xai: {
+    baseUrl: "https://api.x.ai/v1",
+    apiKeyEnvs: ["XAI_API_KEY"],
+    defaultModel: "grok-3-mini",
+  },
+  mistral: {
+    baseUrl: "https://api.mistral.ai/v1",
+    apiKeyEnvs: ["MISTRAL_API_KEY"],
+    defaultModel: "mistral-large-latest",
+  },
 };
 
 export interface ResolvedModelProfile {
   readonly name: string;
-  readonly adapter: "openai";
+  readonly adapter: ModelAdapter;
   readonly provider: string;
   readonly model: string;
-  readonly baseUrl: string;
+  readonly baseUrl?: string;
+  readonly api?: string;
   /** Candidate env var names for the API key, checked in order */
   readonly apiKeyEnvs: readonly string[];
   readonly keyOptional: boolean;
@@ -148,10 +170,19 @@ export function readTauConfigFile(filePath: string): TauConfigFile | null {
 }
 
 function resolveProfile(name: string, cfg: ModelProfileConfig): ResolvedModelProfile {
+  const adapter: ModelAdapter = cfg.adapter ?? "openai";
   const providerKey = cfg.provider.trim().toLowerCase();
   const preset = PROVIDER_PRESETS[providerKey];
-  const baseUrl = cfg.baseUrl ?? preset?.baseUrl;
-  if (!baseUrl) {
+  // For `pi-ai` with built-in catalog providers (e.g. google, deepseek, fireworks),
+  // omit preset baseUrl unless explicitly configured so pi-ai uses its authoritative catalog URL.
+  const baseUrl =
+    cfg.baseUrl ??
+    (adapter === "openai"
+      ? preset?.baseUrl
+      : providerKey === "ollama-cloud" || providerKey === "ollama" || providerKey === "ollama-local"
+        ? preset?.baseUrl
+        : undefined);
+  if (adapter === "openai" && !baseUrl) {
     throw new TauConfigError(
       `Profile "${name}": unknown provider "${cfg.provider}" requires an explicit "baseUrl"` +
         ` (known presets: ${Object.keys(PROVIDER_PRESETS).join(", ")})`
@@ -160,10 +191,11 @@ function resolveProfile(name: string, cfg: ModelProfileConfig): ResolvedModelPro
   const apiKeyEnvs = cfg.apiKeyEnv ? [cfg.apiKeyEnv] : [...(preset?.apiKeyEnvs ?? [])];
   return {
     name,
-    adapter: cfg.adapter ?? "openai",
+    adapter,
     provider: providerKey,
     model: cfg.model,
-    baseUrl: baseUrl.replace(/\/+$/, ""),
+    ...(baseUrl ? { baseUrl: baseUrl.replace(/\/+$/, "") } : {}),
+    ...(cfg.api ? { api: cfg.api } : {}),
     apiKeyEnvs,
     keyOptional: preset?.keyOptional === true && !cfg.apiKeyEnv,
     ...(cfg.reasoningEffort ? { reasoningEffort: cfg.reasoningEffort } : {}),

@@ -277,4 +277,46 @@ describe("Layered tau.config.json & ModelRegistry", () => {
     expect(reloaded?.agent.getModelState().profile).toBe("alt");
     expect(reloaded?.agent.getModelState().reasoningEffort).toBe("high");
   });
+
+  it("supports adapter: pi-ai profiles for built-in vendors (google) and custom endpoints (ollama-cloud)", () => {
+    const home = makeTempDir("tau-home-");
+    const cwd = makeTempDir("tau-piai-cfg-");
+    mkdirSync(join(cwd, ".tau"), { recursive: true });
+    writeFileSync(
+      join(cwd, ".tau", "config.json"),
+      JSON.stringify({
+        defaultProfile: "gemini",
+        profiles: {
+          gemini: {
+            adapter: "pi-ai",
+            provider: "google",
+            model: "gemini-2.5-flash",
+            reasoningEffort: "medium",
+          },
+          ollamaPi: {
+            adapter: "pi-ai",
+            provider: "ollama-cloud",
+            model: "deepseek-v4.1-flash:1017",
+          },
+        },
+      }),
+      "utf8"
+    );
+
+    const cfg = loadTauConfig({ cwd, homeDir: home, env: {} });
+    expect(cfg.profiles["gemini"]?.adapter).toBe("pi-ai");
+    expect(cfg.profiles["gemini"]?.baseUrl).toBeUndefined();
+    expect(cfg.profiles["gemini"]?.apiKeyEnvs).toEqual(["GEMINI_API_KEY", "GOOGLE_API_KEY"]);
+    expect(cfg.profiles["ollamaPi"]?.baseUrl).toBe("https://ollama.com/v1");
+
+    const registry = new ModelRegistry(cfg, {
+      env: { GEMINI_API_KEY: "gem-key", OLLAMA_API_KEY: "ol-key" },
+    });
+    const resolvedGemini = registry.resolve("gemini");
+    expect(resolvedGemini.provider.name).toBe("retrying(pi-ai:google)");
+    expect(resolvedGemini.reasoningEffort).toBe("medium");
+
+    const resolvedOllama = registry.resolve("ollamaPi");
+    expect(resolvedOllama.provider.name).toBe("retrying(pi-ai:ollama-cloud)");
+  });
 });

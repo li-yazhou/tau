@@ -348,6 +348,7 @@ async function main(): Promise<void> {
               current.profile ? p.name === current.profile : p.model === current.model;
             const marker = isActive ? `${GREEN}*${RESET}` : " ";
             const tags: string[] = [];
+            if (p.adapter === "pi-ai") tags.push("pi-ai");
             if (p.isDefault) tags.push("default");
             for (const role of p.roles) tags.push(`role:${role}`);
             if (p.reasoningEffort) tags.push(`effort:${p.reasoningEffort}`);

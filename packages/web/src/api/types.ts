@@ -16,9 +16,10 @@ export interface ImageUploadPayload {
 
 export interface ModelProfileInfo {
   readonly name: string;
+  readonly adapter?: "openai" | "pi-ai";
   readonly provider: string;
   readonly model: string;
-  readonly baseUrl: string;
+  readonly baseUrl?: string;
   readonly reasoningEffort?: ReasoningEffort;
   readonly vision?: boolean;
   readonly description?: string;

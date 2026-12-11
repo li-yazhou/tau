@@ -1,12 +1,13 @@
 import {
   OpenAIProvider,
+  PiAiProvider,
   RetryingProvider,
   type LLMProvider,
   type ReasoningEffort,
   type RetryAttemptInfo,
 } from "@tau/ai";
 import type { ResolvedModelProfile, ResolvedTauConfig } from "./loader.js";
-import type { ModelRole } from "./schema.js";
+import type { ModelAdapter, ModelRole } from "./schema.js";
 
 /** A ready-to-use model binding; spreads directly into `TauAgent` config or `switchModel()`. */
 export interface ResolvedModel {
@@ -21,9 +22,10 @@ export interface ResolvedModel {
 /** Public, secret-free description of a profile (safe for HTTP / UI). */
 export interface ModelProfileInfo {
   readonly name: string;
+  readonly adapter: ModelAdapter;
   readonly provider: string;
   readonly model: string;
-  readonly baseUrl: string;
+  readonly baseUrl?: string;
   readonly reasoningEffort?: ReasoningEffort;
   readonly vision?: boolean;
   readonly description?: string;
@@ -64,7 +66,18 @@ export class ModelRegistry {
     this.providerFactory =
       options.providerFactory ??
       (({ profile, apiKey }) => {
-        const raw = new OpenAIProvider({ apiKey, baseUrl: profile.baseUrl });
+        const raw =
+          profile.adapter === "pi-ai"
+            ? new PiAiProvider({
+                provider: profile.provider,
+                apiKey,
+                ...(profile.baseUrl ? { baseUrl: profile.baseUrl } : {}),
+                ...(profile.api ? { api: profile.api } : {}),
+              })
+            : new OpenAIProvider({
+                apiKey,
+                ...(profile.baseUrl ? { baseUrl: profile.baseUrl } : {}),
+              });
         return new RetryingProvider(raw, {
           onRetry: (info) => this.onRetry?.({ ...info, profile: profile.name }),
         });
@@ -99,9 +112,10 @@ export class ModelRegistry {
         .map(([role]) => role);
       return {
         name: p.name,
+        adapter: p.adapter,
         provider: p.provider,
         model: p.model,
-        baseUrl: p.baseUrl,
+        ...(p.baseUrl ? { baseUrl: p.baseUrl } : {}),
         ...(p.reasoningEffort ? { reasoningEffort: p.reasoningEffort } : {}),
         ...(p.vision !== undefined ? { vision: p.vision } : {}),
         ...(p.description ? { description: p.description } : {}),

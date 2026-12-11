@@ -1,5 +1,5 @@
 export { MODEL_ADAPTERS, MODEL_ROLES, modelProfileSchema, tauConfigSchema } from "./schema.js";
-export type { ModelProfileConfig, ModelRole, TauConfigFile } from "./schema.js";
+export type { ModelAdapter, ModelProfileConfig, ModelRole, TauConfigFile } from "./schema.js";
 export { loadTauConfig, PROVIDER_PRESETS, readTauConfigFile, TauConfigError } from "./loader.js";
 export type { LoadTauConfigOptions, ResolvedModelProfile, ResolvedTauConfig } from "./loader.js";
 export { ModelRegistry } from "./models.js";

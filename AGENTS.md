@@ -45,6 +45,7 @@
 ## 3. 架构硬约束与 Non-Goals
 
 - **单向分层与聚焦依赖策略**：严格遵守 [docs/architecture.md](docs/architecture.md) 中的依赖方向表——核心层（`src/core/`、`src/security/`、`src/session/`）保持自研可控、只依赖抽象接口，不耦合具体厂商、存储、沙箱或 UI；外围层（协议适配、Web 控制面、轻量 WebUI、CLI/工具链）允许按需引入成熟、聚焦的轻量依赖，但禁止引入庞大第三方 Agent 编排框架。
+- **内核生产级质量基线**：核心层（`@tau/core`）按接近生产级工程标准设计而非玩具原型——避免隐式全局初始化导致的时序耦合与静默退化、确保异步挂起与 WASM/子进程资源零泄漏；先做健壮抽象，待代码量显著膨胀时再做取舍。
 - **安全底线红线（不可回归）**：任何文件修改/命令执行默认走 Fail-Closed 审批（未注入审批器即拒绝）、覆写前强制自动备份、物理删除（`rm` / `unlink` / `git clean` 等）永久硬禁、macOS 下默认启用 `SeatbeltExecutor` 锁死工作区写边界（详见 [docs/features/261204-safety-guardrails.md](docs/features/261204-safety-guardrails.md)）。
 - **明确不做（Non-Goals）**：
   1. 不做重型沙箱内核（Firecracker / 自研 seccomp / 容器编排集群），仅做轻量 `CommandExecutor` 包装。
@@ -66,6 +67,10 @@
    - 必须同时解析 `delta.reasoning_content` 与 `delta.reasoning`。
 4. **WebStorm Mermaid 渲染兼容**（`docs/**/*.md`）：
    - 避免嵌套 `subgraph`、子图内 `direction` 指令与节点内联 `:::class` 简写；`sequenceDiagram` 中**禁止使用 `Loop` 作为 participant ID**（与保留关键字 `loop` 冲突）；配色统一使用浅底深字高对比柔和色系。
+5. **Bash Tree-sitter WASM 审查与策略异步契约**（`packages/core/src/security/bash-ast.ts`、`policy.ts`）：
+   - `tree-sitter-bash` 自带预编译 `tree-sitter-bash.wasm`，`pnpm-workspace.yaml` 须保持 `allowBuilds.tree-sitter-bash: false` 以禁用原生 `node-gyp-build`；
+   - `tree-sitter-bash` 解析 `cd ... && cmd 2>/dev/null | head` 时会将 `list` 挂在 `redirected_statement` 下再挂入 `pipeline`，遍历只读 AST 必须递归展开复合节点；
+   - 每次 `parser.parse()` 后必须在 `finally` 中调用 `tree.delete()` 释放 WASM 堆内存；`SecurityPolicy.evaluate()` 采用 `PolicyDecision | Promise<PolicyDecision>` 单飞懒加载（入口可选 `warmupBashAstParser()`），切勿退回漏调即静默降级的隐式全局 `init()`。
 
 ---
 

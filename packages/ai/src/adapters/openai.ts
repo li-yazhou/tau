@@ -9,9 +9,13 @@ export interface OpenAIAdapterOptions {
   fetchFn?: typeof fetch;
 }
 
+type OpenAIUserContentPart =
+  | { type: "text"; text: string }
+  | { type: "image_url"; image_url: { url: string } };
+
 interface OpenAIMessage {
   role: "system" | "user" | "assistant" | "tool";
-  content?: string | null;
+  content?: string | OpenAIUserContentPart[] | null;
   tool_calls?: Array<{
     id: string;
     type: "function";
@@ -68,6 +72,10 @@ export class OpenAIProvider implements LLMProvider {
       stream_options: { include_usage: true },
       messages: toOpenAIMessages(params.systemPrompt, params.messages),
     };
+
+    if (params.reasoningEffort) {
+      body["reasoning_effort"] = params.reasoningEffort;
+    }
 
     if (params.tools.length > 0) {
       body["tools"] = params.tools.map((t) => ({
@@ -239,6 +247,7 @@ export function toOpenAIMessages(systemPrompt: string, messages: Message[]): Ope
   for (const msg of messages) {
     if (msg.role === "user") {
       const textParts: string[] = [];
+      const imageParts: OpenAIUserContentPart[] = [];
       for (const block of msg.content) {
         if (block.type === "tool_result") {
           result.push({
@@ -248,9 +257,25 @@ export function toOpenAIMessages(systemPrompt: string, messages: Message[]): Ope
           });
         } else if (block.type === "text") {
           textParts.push(block.text);
+        } else if (block.type === "image") {
+          if (block.data) {
+            imageParts.push({
+              type: "image_url",
+              image_url: { url: `data:${block.mimeType};base64,${block.data}` },
+            });
+          } else {
+            textParts.push(`[image unavailable: ${block.sourcePath ?? block.attachmentId ?? "unknown"}]`);
+          }
         }
       }
-      if (textParts.length > 0) {
+      if (imageParts.length > 0) {
+        const parts: OpenAIUserContentPart[] = [];
+        if (textParts.length > 0) {
+          parts.push({ type: "text", text: textParts.join("\n") });
+        }
+        parts.push(...imageParts);
+        result.push({ role: "user", content: parts });
+      } else if (textParts.length > 0) {
         result.push({ role: "user", content: textParts.join("\n") });
       }
     } else {

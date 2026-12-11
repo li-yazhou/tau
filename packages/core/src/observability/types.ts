@@ -58,7 +58,7 @@ export interface ReplayTimelineStep {
   readonly entryId: string;
   readonly parentId: string | null;
   readonly timestamp: number;
-  readonly type: "message" | "compaction" | "branch_label";
+  readonly type: "message" | "compaction" | "branch_label" | "model_change";
   readonly role?: "user" | "assistant";
   readonly textPreview: string;
   readonly toolUses?: readonly string[];

@@ -25,7 +25,7 @@ describe("startup banner", () => {
     expect(out).toContain(
       "loaded  1 instruction · 2 skills · 0 extensions · 1 mcp · 3 msgs (/tmp/.tau/session.jsonl)"
     );
-    expect(out).toContain("help    /stats /tools /skills");
+    expect(out).toContain("help    /model /stats /tools /skills");
   });
 
   it("renders inverse monochrome TAU badge and semantic sandbox color when enabled", () => {

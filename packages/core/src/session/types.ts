@@ -1,4 +1,4 @@
-import type { Message } from "@tau/ai";
+import type { Message, ReasoningEffort } from "@tau/ai";
 
 interface BaseEntry {
   readonly id: string;
@@ -9,4 +9,11 @@ interface BaseEntry {
 export type SessionEntry =
   | (BaseEntry & { type: "message"; message: Message })
   | (BaseEntry & { type: "compaction"; summary: string; compactedUpToId: string })
-  | (BaseEntry & { type: "branch_label"; label: string });
+  | (BaseEntry & { type: "branch_label"; label: string })
+  | (BaseEntry & {
+      type: "model_change";
+      model: string;
+      provider: string;
+      profile?: string;
+      reasoningEffort?: ReasoningEffort;
+    });

@@ -6,12 +6,14 @@ import {
   JsonlSessionStore,
   SessionTracer,
   type ApprovalHandler,
+  type AttachmentStore,
   type TauAgent,
 } from "@tau/core";
 import {
   ApprovalCoordinator,
   type ApprovalCoordinatorOptions,
 } from "./approval-coordinator.js";
+import type { ModelRegistry } from "./config/models.js";
 
 const SESSION_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 const DEFAULT_SESSION_ID = "default";
@@ -49,6 +51,12 @@ export function extractSessionTitle(messages: readonly Message[]): string | unde
       .join(" ");
     const title = normalizeTitleSnippet(text);
     if (title) return title;
+    const firstImage = msg.content.find(
+      (b): b is Extract<typeof b, { type: "image" }> => b.type === "image"
+    );
+    if (firstImage) {
+      return normalizeTitleSnippet(`[image] ${firstImage.sourcePath ?? firstImage.attachmentId ?? ""}`);
+    }
   }
   return undefined;
 }
@@ -109,8 +117,10 @@ export interface ManagedSession {
   readonly sessionStore: JsonlSessionStore;
   readonly approvals: ApprovalCoordinator;
   readonly tracer: SessionTracer;
-  readonly model: string;
-  readonly provider: string;
+  /** Current model id (kept in sync on `switchSessionModel`) */
+  model: string;
+  /** Current provider label (kept in sync on `switchSessionModel`) */
+  provider: string;
   readonly agent: TauAgent;
   activeRunController: AbortController | null;
 }
@@ -132,6 +142,10 @@ export interface SessionManagerOptions {
   /** Optional JSONL trace output path for per-turn observability (e.g. `.tau/traces.jsonl`) */
   readonly traceFilePath?: string;
   readonly approvalOptions?: ApprovalCoordinatorOptions;
+  /** Named model profiles enabling runtime `/model` switching and session model restore */
+  readonly models?: ModelRegistry;
+  /** Content-addressed image store; enables attachment-backed image persistence in session JSONL */
+  readonly attachments?: AttachmentStore;
   readonly createAgent: (params: SessionFactoryParams) => TauAgent | Promise<TauAgent>;
 }
 
@@ -150,6 +164,8 @@ export class SessionManager {
   private readonly provider: string;
   private readonly traceFilePath?: string;
   private readonly approvalOptions: ApprovalCoordinatorOptions;
+  private readonly models?: ModelRegistry;
+  private readonly attachments?: AttachmentStore;
   private readonly createAgent: SessionManagerOptions["createAgent"];
   private readonly sessions = new Map<string, ManagedSession>();
 
@@ -165,7 +181,39 @@ export class SessionManager {
       this.traceFilePath = resolve(cwd, options.traceFilePath);
     }
     this.approvalOptions = options.approvalOptions ?? {};
+    if (options.models) {
+      this.models = options.models;
+    }
+    if (options.attachments) {
+      this.attachments = options.attachments;
+    }
     this.createAgent = options.createAgent;
+  }
+
+  getModels(): ModelRegistry | undefined {
+    return this.models;
+  }
+
+  getAttachments(): AttachmentStore | undefined {
+    return this.attachments;
+  }
+
+  /**
+   * Switches a session's model to a named profile between turns.
+   * Throws when no ModelRegistry is configured, the profile is unknown/unusable, or a run is active.
+   */
+  async switchSessionModel(session: ManagedSession, profileName: string): Promise<void> {
+    if (!this.models) {
+      throw new Error("Model switching is not enabled (no ModelRegistry configured)");
+    }
+    if (session.activeRunController !== null || session.agent.isRunning()) {
+      throw new Error(`Session "${session.id}" has an active run; switch models between turns`);
+    }
+    const resolved = this.models.resolve(profileName);
+    await session.agent.switchModel(resolved);
+    session.model = resolved.model;
+    session.provider = resolved.providerLabel;
+    session.tracer.setModel(resolved.model);
   }
 
   getCwd(): string {
@@ -289,7 +337,10 @@ export class SessionManager {
 
   private async hydrateSession(sessionId: string): Promise<ManagedSession> {
     const sessionPath = join(this.sessionsDir, `${sessionId}.jsonl`);
-    const sessionStore = new JsonlSessionStore(sessionPath);
+    const sessionStore = new JsonlSessionStore(
+      sessionPath,
+      this.attachments ? { attachments: this.attachments } : {}
+    );
     const approvals = new ApprovalCoordinator(this.approvalOptions);
     const onApproval = approvals.createApprovalHandler();
 
@@ -302,9 +353,22 @@ export class SessionManager {
     });
     await agent.loadSession();
 
+    // Restore the session's last recorded profile (if still defined and usable)
+    if (this.models) {
+      const recorded = await agent.getRecordedModelChange();
+      if (recorded?.profile && this.models.has(recorded.profile)) {
+        try {
+          await agent.switchModel({ ...this.models.resolve(recorded.profile), persist: false });
+        } catch {
+          // Keep the factory default when the recorded profile is no longer usable
+        }
+      }
+    }
+    const modelState = agent.getModelState();
+
     const tracer = new SessionTracer({
       sessionId,
-      model: this.model,
+      model: modelState.model,
       ...(this.traceFilePath ? { traceFilePath: this.traceFilePath } : {}),
     });
 
@@ -315,8 +379,8 @@ export class SessionManager {
       sessionStore,
       approvals,
       tracer,
-      model: this.model,
-      provider: this.provider,
+      model: modelState.model,
+      provider: modelState.provider,
       agent,
       activeRunController: null,
     };

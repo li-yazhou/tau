@@ -13,19 +13,24 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import type { ConnectionStatus } from "../api/client";
-import type { SessionStats } from "../api/types";
+import type { ModelProfileInfo, ReasoningEffort, SessionStats } from "../api/types";
 
 interface TraceDrawerProps {
   readonly sessionId: string | null;
   readonly status: ConnectionStatus;
+  readonly running: boolean;
   readonly model: string;
   readonly provider: string;
+  readonly profile?: string;
+  readonly reasoningEffort?: ReasoningEffort;
+  readonly profiles?: readonly ModelProfileInfo[];
   readonly cwd: string;
   readonly version: string;
   readonly stats: SessionStats | null;
   readonly grants: readonly string[];
   readonly sidebarOpen: boolean;
   readonly onToggleSidebar: () => void;
+  readonly onSwitchModel: (profile: string) => void;
   readonly onRevokeGrant: (grantKey: string) => void;
   readonly onClearGrants: () => void;
 }
@@ -39,14 +44,19 @@ function formatTokens(n: number): string {
 export function TraceDrawer({
   sessionId,
   status,
+  running,
   model,
   provider,
+  profile,
+  reasoningEffort,
+  profiles,
   cwd,
   version,
   stats,
   grants,
   sidebarOpen,
   onToggleSidebar,
+  onSwitchModel,
   onRevokeGrant,
   onClearGrants,
 }: TraceDrawerProps) {
@@ -96,13 +106,47 @@ export function TraceDrawer({
                 : "连接中..."}
           </span>
 
-          <span className="hidden items-center gap-1 truncate text-slate-600 sm:inline-flex">
-            <Cpu className="h-3.5 w-3.5 text-slate-400" />
-            <span className="font-mono font-medium text-slate-800">{model}</span>
-            {provider && provider !== "unknown" && (
-              <span className="text-slate-400">({provider})</span>
-            )}
-          </span>
+          {profiles && profiles.length > 1 ? (
+            <label className="hidden items-center gap-1.5 text-slate-600 sm:inline-flex">
+              <Cpu className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+              <select
+                aria-label="切换模型 Profile"
+                value={profile ?? ""}
+                disabled={running}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  if (next && next !== profile) {
+                    onSwitchModel(next);
+                  }
+                }}
+                className="max-w-[260px] truncate rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-xs font-medium text-slate-800 transition hover:border-slate-300 focus:border-blue-500 focus:bg-white focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
+                title={running ? "运行期间暂不可切换模型" : "切换当前会话模型 Profile"}
+              >
+                {!profile && <option value="">{model}</option>}
+                {profiles.map((p) => (
+                  <option key={p.name} value={p.name} disabled={!p.ready}>
+                    {p.name} · {p.model}
+                    {p.reasoningEffort ? ` [${p.reasoningEffort}]` : ""}
+                    {!p.ready ? " (missing key)" : ""}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : (
+            <span className="hidden items-center gap-1 truncate text-slate-600 sm:inline-flex">
+              <Cpu className="h-3.5 w-3.5 text-slate-400" />
+              <span className="font-mono font-medium text-slate-800">{model}</span>
+              {profile && <span className="text-slate-400">[{profile}]</span>}
+              {provider && provider !== "unknown" && (
+                <span className="text-slate-400">({provider})</span>
+              )}
+              {reasoningEffort && (
+                <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-600">
+                  {reasoningEffort}
+                </span>
+              )}
+            </span>
+          )}
         </div>
 
         <div className="flex shrink-0 items-center gap-3 text-slate-600">

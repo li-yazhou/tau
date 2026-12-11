@@ -1,9 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
-import { OpenAIProvider, RetryingProvider } from "@tau/ai";
 import {
   composeSystemPrompt,
   DynamicExtensionManager,
@@ -31,6 +29,7 @@ import {
   McpManager,
   parseAcpMcpServers,
   readTool,
+  resolveRuntimeConfig,
   writeTool,
   type MCPServerConfig,
 } from "@tau/agent";
@@ -755,28 +754,6 @@ export function createAcpServer(options: AcpServerOptions): AcpStdioServer {
   return new AcpStdioServer(options);
 }
 
-function loadEnvWithFallback(cwd: string): void {
-  if (typeof process.loadEnvFile !== "function") {
-    return;
-  }
-
-  // Try workspace cwd .env first, then tau installation root .env as fallback
-  // (critical when Paseo spawns tau inside another project's worktree).
-  const tauRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");
-  const candidates = [resolve(cwd, ".env"), resolve(tauRoot, ".env")];
-  const seen = new Set<string>();
-
-  for (const envPath of candidates) {
-    if (seen.has(envPath) || !existsSync(envPath)) continue;
-    seen.add(envPath);
-    try {
-      process.loadEnvFile(envPath);
-    } catch {
-      // Ignore malformed optional .env file
-    }
-  }
-}
-
 function createDefaultAcpAgentFactory(stderr: Writable): AcpServerOptions["createAgent"] {
   const executor = createDefaultCommandExecutor({
     onFallbackWarning: (msg) => {
@@ -785,51 +762,36 @@ function createDefaultAcpAgentFactory(stderr: Writable): AcpServerOptions["creat
       }
     },
   });
+  const tauRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");
 
   return async ({ sessionId, cwd, onApproval, mcpServers, registerCleanup }) => {
-    loadEnvWithFallback(cwd);
-
-    const providerName = (
-      process.env["TAU_PROVIDER"] ??
-      process.env["NANO_PI_PROVIDER"] ??
-      "openai"
-    )
-      .trim()
-      .toLowerCase();
-    const isOllamaCloud = providerName === "ollama-cloud" || providerName === "ollama";
-
-    const apiKey = isOllamaCloud
-      ? (process.env["OLLAMA_API_KEY"] ?? process.env["OPENAI_API_KEY"] ?? "")
-      : (process.env["OPENAI_API_KEY"] ?? "");
-    const baseUrl =
-      process.env["OPENAI_BASE_URL"] ||
-      (isOllamaCloud ? "https://ollama.com/v1" : undefined);
-    const model =
-      process.env["TAU_MODEL"] ??
-      process.env["NANO_PI_MODEL"] ??
-      (isOllamaCloud ? "deepseek-v4.1-flash:1017" : "gpt-4o-mini");
-
-    if (!apiKey) {
-      const keyName = isOllamaCloud ? "OLLAMA_API_KEY" : "OPENAI_API_KEY";
-      throw new Error(`Missing ${keyName}. Configure ${keyName} in tau .env or environment.`);
-    }
-
-    const rawProvider = new OpenAIProvider({
-      apiKey,
-      ...(baseUrl ? { baseUrl } : {}),
-    });
-    const provider = new RetryingProvider(rawProvider, {
-      onRetry: ({ attempt, maxRetries, delayMs, error }) => {
+    const runtime = resolveRuntimeConfig({
+      cwd,
+      fallbackEnvDirs: [tauRoot],
+      onRetry: ({ attempt, maxRetries, delayMs, error, profile }) => {
         if (!stderr.writableEnded) {
           stderr.write(
-            `[tau:acp] LLM retry ${attempt}/${maxRetries} in ${delayMs}ms: ${error.message}\n`
+            `[tau:acp] LLM retry (${profile}) ${attempt}/${maxRetries} in ${delayMs}ms: ${error.message}\n`
           );
         }
       },
+      onWarning: (msg) => {
+        if (!stderr.writableEnded) {
+          stderr.write(`[tau:acp] ${msg}\n`);
+        }
+      },
     });
-    const compactor = new SessionCompactor({ provider, model });
+    const compactor = new SessionCompactor({
+      provider: runtime.compactModel.provider,
+      model: runtime.compactModel.model,
+      ...(runtime.compactModel.reasoningEffort
+        ? { reasoningEffort: runtime.compactModel.reasoningEffort }
+        : {}),
+    });
     const sessionPath = join(cwd, ".tau", "acp-sessions", `${sessionId}.jsonl`);
-    const sessionStore = new JsonlSessionStore(sessionPath);
+    const sessionStore = new JsonlSessionStore(sessionPath, {
+      attachments: runtime.attachments,
+    });
     const extensions = new ExtensionRegistry({
       onHookError: (event, err) => {
         if (!stderr.writableEnded) {
@@ -892,8 +854,11 @@ function createDefaultAcpAgentFactory(stderr: Writable): AcpServerOptions["creat
       editTool,
       createBashTool({ executor }),
       createSubagentTool({
-        provider,
-        model,
+        provider: runtime.exploreModel.provider,
+        model: runtime.exploreModel.model,
+        ...(runtime.exploreModel.reasoningEffort
+          ? { reasoningEffort: runtime.exploreModel.reasoningEffort }
+          : {}),
         readonlyTools: [readTool, globTool, grepTool],
       }),
       ...(searchProvider ? createWebTools(searchProvider) : []),
@@ -904,8 +869,7 @@ function createDefaultAcpAgentFactory(stderr: Writable): AcpServerOptions["creat
       "You are tau, a concise and pragmatic personal coding & learning assistant running via ACP. You have access to read, glob, grep, write, edit, bash, and delegate_explore tools in the current workspace. Prefer glob/grep over bash for code search, inspect files before editing, keep changes minimal, and report results accurately. Safety policy: physical file deletion is permanently forbidden—never attempt rm, unlink, rmdir, or git clean; if a file needs to be deleted, instruct the user to delete it manually.";
 
     return new TauAgent({
-      provider,
-      model,
+      ...runtime.defaultModel,
       cwd,
       tools,
       sessionStore,

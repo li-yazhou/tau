@@ -14,7 +14,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import remarkCjkFriendly from "remark-cjk-friendly";
 import remarkGfm from "remark-gfm";
 import { Streamdown } from "streamdown";
-import type { ContentBlock, LiveActivitySnapshot, Message } from "../api/types";
+import type { ContentBlock, ImageBlock, LiveActivitySnapshot, Message } from "../api/types";
 
 const REMARK_PLUGINS = [remarkGfm, remarkCjkFriendly];
 const SHIKI_LIGHT: ["github-light", "github-light"] = ["github-light", "github-light"];
@@ -39,7 +39,12 @@ interface ToolPair {
 }
 
 type RenderItem =
-  | { readonly kind: "user"; readonly key: string; readonly text: string }
+  | {
+      readonly kind: "user";
+      readonly key: string;
+      readonly text: string;
+      readonly images: readonly ImageBlock[];
+    }
   | { readonly kind: "compaction"; readonly key: string; readonly summary: string }
   | {
       readonly kind: "assistant_group";
@@ -107,13 +112,16 @@ function groupMessagesForRender(
         .map((b) => b.text)
         .join("\n")
         .trim();
-      if (!joined) {
+      const images = msg.content.filter(
+        (b): b is ImageBlock => b.type === "image"
+      );
+      if (!joined && images.length === 0) {
         // Pure tool_result carrier belongs inside the active assistant_group
         return;
       }
 
       flushGroup();
-      if (isCompactionText(joined)) {
+      if (images.length === 0 && isCompactionText(joined)) {
         items.push({
           kind: "compaction",
           key: `compact-${idx}`,
@@ -124,6 +132,7 @@ function groupMessagesForRender(
           kind: "user",
           key: `user-${idx}`,
           text: joined,
+          images,
         });
       }
       return;
@@ -480,8 +489,45 @@ export function MessageList({
           if (item.kind === "user") {
             return (
               <div key={item.key} className="flex justify-end">
-                <div className="max-w-[85%] rounded-2xl bg-slate-900 px-4 py-2.5 text-sm leading-relaxed whitespace-pre-wrap text-white shadow-xs">
-                  {item.text}
+                <div className="max-w-[85%] space-y-2 rounded-2xl bg-slate-900 px-4 py-2.5 text-sm leading-relaxed whitespace-pre-wrap text-white shadow-xs">
+                  {item.images.length > 0 && (
+                    <div className="flex flex-wrap gap-2">
+                      {item.images.map((img, i) => {
+                        const src = img.attachmentId
+                          ? `/attachments/${encodeURIComponent(img.attachmentId)}`
+                          : img.data
+                            ? `data:${img.mimeType};base64,${img.data}`
+                            : "";
+                        if (!src) {
+                          return (
+                            <span
+                              key={`img-${i}`}
+                              className="rounded border border-slate-700 bg-slate-800 px-2 py-1 text-xs text-slate-300"
+                            >
+                              [image: {img.sourcePath ?? img.attachmentId ?? img.mimeType}]
+                            </span>
+                          );
+                        }
+                        return (
+                          <a
+                            key={`img-${i}`}
+                            href={src}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="block overflow-hidden rounded-lg border border-slate-700 bg-slate-800"
+                            title={img.sourcePath ?? img.attachmentId ?? "查看原图"}
+                          >
+                            <img
+                              src={src}
+                              alt={img.sourcePath ?? "attached image"}
+                              className="max-h-44 max-w-[220px] object-contain"
+                            />
+                          </a>
+                        );
+                      })}
+                    </div>
+                  )}
+                  {item.text && <div>{item.text}</div>}
                 </div>
               </div>
             );

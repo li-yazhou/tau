@@ -1,8 +1,8 @@
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { OpenAIProvider, RetryingProvider, type LLMProvider } from "@tau/ai";
+import type { LLMProvider } from "@tau/ai";
 import { ReplayProvider, SessionTracer, TauAgent, type AgentEvent } from "@tau/core";
 import {
   createBashTool,
@@ -11,6 +11,7 @@ import {
   grepTool,
   LocalExecutor,
   readTool,
+  resolveRuntimeConfig,
   writeTool,
 } from "@tau/agent";
 import { codingBasicCases } from "./cases/coding-basic.js";
@@ -220,34 +221,14 @@ export function formatEvalReport(
 
 function loadLiveProvider(): { provider: LLMProvider; model: string } {
   const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
-  for (const envPath of [resolve(process.cwd(), ".env"), resolve(repoRoot, ".env")]) {
-    if (existsSync(envPath) && typeof process.loadEnvFile === "function") {
-      try {
-        process.loadEnvFile(envPath);
-      } catch {
-        // Ignore malformed .env
-      }
-    }
-  }
-
-  const providerName = (process.env["TAU_PROVIDER"] ?? "openai").trim().toLowerCase();
-  const isOllamaCloud = providerName === "ollama-cloud" || providerName === "ollama";
-  const apiKey = isOllamaCloud
-    ? (process.env["OLLAMA_API_KEY"] ?? process.env["OPENAI_API_KEY"] ?? "")
-    : (process.env["OPENAI_API_KEY"] ?? "");
-  const baseUrl =
-    process.env["OPENAI_BASE_URL"] || (isOllamaCloud ? "https://ollama.com/v1" : undefined);
-  const model =
-    process.env["TAU_MODEL"] ?? (isOllamaCloud ? "deepseek-v4.1-flash:1017" : "gpt-4o-mini");
-
-  if (!apiKey) {
-    throw new Error(
-      `Missing ${isOllamaCloud ? "OLLAMA_API_KEY" : "OPENAI_API_KEY"} for --live eval mode`
-    );
-  }
-
-  const raw = new OpenAIProvider({ apiKey, ...(baseUrl ? { baseUrl } : {}) });
-  return { provider: new RetryingProvider(raw), model };
+  const runtime = resolveRuntimeConfig({
+    cwd: process.cwd(),
+    fallbackEnvDirs: [repoRoot],
+  });
+  return {
+    provider: runtime.defaultModel.provider,
+    model: runtime.defaultModel.model,
+  };
 }
 
 const isDirectExecution =

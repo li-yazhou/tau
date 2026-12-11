@@ -14,8 +14,8 @@ export type {
   DoomLoopObservation,
 } from "./core/doom-loop.js";
 export { TauAgent } from "./core/agent-loop.js";
-export type { AgentLoopConfig } from "./core/agent-loop.js";
-export type { AgentEvent, AgentRuntime } from "./core/types.js";
+export type { AgentLoopConfig, AgentModelState, SwitchModelOptions } from "./core/agent-loop.js";
+export type { AgentEvent, AgentPrompt, AgentRuntime } from "./core/types.js";
 export {
   backupBeforeWrite,
   DefaultSecurityPolicy,
@@ -45,6 +45,17 @@ export type {
   SessionGrantReaderWriter,
 } from "./security/index.js";
 export { JsonlSessionStore } from "./session/jsonl-store.js";
+export type { JsonlSessionStoreOptions } from "./session/jsonl-store.js";
+export {
+  AttachmentStore,
+  detectImageMimeType,
+  isValidAttachmentId,
+  MAX_IMAGE_BYTES,
+  mimeTypeFromAttachmentId,
+  stripImageData,
+  stripImageDataFromMessages,
+} from "./session/attachments.js";
+export type { AttachmentStoreOptions } from "./session/attachments.js";
 export {
   appendProjectMemory,
   composeSystemPrompt,

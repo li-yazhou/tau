@@ -1,5 +1,35 @@
+export type ImageMimeType = "image/png" | "image/jpeg" | "image/webp" | "image/gif";
+export type ReasoningEffort = "low" | "medium" | "high";
+
+export interface ImageBlock {
+  readonly type: "image";
+  readonly mimeType: ImageMimeType;
+  readonly data: string;
+  readonly attachmentId?: string;
+  readonly sourcePath?: string;
+}
+
+export interface ImageUploadPayload {
+  readonly data: string;
+  readonly name?: string;
+}
+
+export interface ModelProfileInfo {
+  readonly name: string;
+  readonly provider: string;
+  readonly model: string;
+  readonly baseUrl: string;
+  readonly reasoningEffort?: ReasoningEffort;
+  readonly vision?: boolean;
+  readonly description?: string;
+  readonly ready: boolean;
+  readonly isDefault: boolean;
+  readonly roles: readonly ("explore" | "compact")[];
+}
+
 export type ContentBlock =
   | { readonly type: "text"; readonly text: string }
+  | ImageBlock
   | { readonly type: "thinking"; readonly thinking: string }
   | {
       readonly type: "tool_use";
@@ -41,8 +71,18 @@ export type SessionEntry =
       readonly id: string;
       readonly parentId: string | null;
       readonly timestamp: number;
-      readonly type: "label";
+      readonly type: "branch_label";
       readonly label: string;
+    }
+  | {
+      readonly id: string;
+      readonly parentId: string | null;
+      readonly timestamp: number;
+      readonly type: "model_change";
+      readonly model: string;
+      readonly provider: string;
+      readonly profile?: string;
+      readonly reasoningEffort?: ReasoningEffort;
     };
 
 export interface SessionSummary {
@@ -116,6 +156,10 @@ export interface SessionSnapshot {
   readonly leafId: string | null;
   readonly model: string;
   readonly provider: string;
+  readonly profile?: string;
+  readonly reasoningEffort?: ReasoningEffort;
+  readonly supportsImages?: boolean;
+  readonly profiles?: readonly ModelProfileInfo[];
   readonly cwd: string;
   readonly messages: readonly Message[];
   readonly tree: readonly SessionEntry[];
@@ -128,6 +172,11 @@ export interface SessionSnapshot {
 export interface SessionUpdatePayload {
   readonly running: boolean;
   readonly leafId: string | null;
+  readonly model: string;
+  readonly provider: string;
+  readonly profile?: string;
+  readonly reasoningEffort?: ReasoningEffort;
+  readonly supportsImages?: boolean;
   readonly messages: readonly Message[];
   readonly tree: readonly SessionEntry[];
   readonly grants: readonly string[];

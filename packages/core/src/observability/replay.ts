@@ -30,6 +30,17 @@ export function exportSessionTimeline(entries: readonly SessionEntry[]): ReplayT
       };
     }
 
+    if (entry.type === "model_change") {
+      return {
+        index,
+        entryId: entry.id,
+        parentId: entry.parentId,
+        timestamp: entry.timestamp,
+        type: "model_change",
+        textPreview: `model -> ${entry.profile ? `${entry.profile} (${entry.model})` : entry.model}`,
+      };
+    }
+
     const msg = entry.message;
     const textParts: string[] = [];
     const toolUses: string[] = [];
@@ -38,6 +49,8 @@ export function exportSessionTimeline(entries: readonly SessionEntry[]): ReplayT
     for (const block of msg.content) {
       if (block.type === "text") {
         textParts.push(block.text);
+      } else if (block.type === "image") {
+        textParts.push(`[image: ${block.sourcePath ?? block.attachmentId ?? block.mimeType}]`);
       } else if (block.type === "tool_use") {
         toolUses.push(`${block.name}(${JSON.stringify(block.input).slice(0, 60)})`);
       } else if (block.type === "tool_result") {

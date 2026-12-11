@@ -1,8 +1,6 @@
-import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import * as readline from "node:readline/promises";
 import { stdin as input, stdout as output } from "node:process";
-import { OpenAIProvider, RetryingProvider } from "@tau/ai";
 import {
   appendProjectMemory,
   composeSystemPrompt,
@@ -14,11 +12,13 @@ import {
   SessionTracer,
   TAU_VERSION,
   TauAgent,
+  type AgentPrompt,
   type AgentTool,
   type ApprovalOutcome,
   type ApprovalRequest,
 } from "@tau/core";
 import {
+  buildPromptWithImageMentions,
   createBashTool,
   createDefaultCommandExecutor,
   createLoadSkillTool,
@@ -31,6 +31,7 @@ import {
   grepTool,
   McpManager,
   readTool,
+  resolveRuntimeConfig,
   writeTool,
 } from "@tau/agent";
 import { renderStartupBanner, supportsColor } from "./banner.js";
@@ -42,76 +43,49 @@ const RED = "\x1b[31m";
 const GREEN = "\x1b[32m";
 const RESET = "\x1b[0m";
 
-function loadLocalEnv(): void {
-  const envPath = resolve(process.cwd(), ".env");
-  if (existsSync(envPath) && typeof process.loadEnvFile === "function") {
-    try {
-      process.loadEnvFile(envPath);
-    } catch {
-      // Ignore malformed optional .env file
-    }
-  }
-}
-
 async function main(): Promise<void> {
-  loadLocalEnv();
-
-  const providerName = (
-    process.env["TAU_PROVIDER"] ??
-    process.env["NANO_PI_PROVIDER"] ??
-    "openai"
-  )
-    .trim()
-    .toLowerCase();
-  const isOllamaCloud = providerName === "ollama-cloud" || providerName === "ollama";
-
-  const apiKey = isOllamaCloud
-    ? (process.env["OLLAMA_API_KEY"] ?? process.env["OPENAI_API_KEY"] ?? "")
-    : (process.env["OPENAI_API_KEY"] ?? "");
-  const baseUrl =
-    process.env["OPENAI_BASE_URL"] ||
-    (isOllamaCloud ? "https://ollama.com/v1" : undefined);
-  const model =
-    process.env["TAU_MODEL"] ??
-    process.env["NANO_PI_MODEL"] ??
-    (isOllamaCloud ? "deepseek-v4.1-flash:1017" : "gpt-4o-mini");
-
-  if (!apiKey) {
-    const keyName = isOllamaCloud ? "OLLAMA_API_KEY" : "OPENAI_API_KEY";
-    console.error(
-      `${RED}Missing ${keyName}.${RESET} Set ${keyName} in .env before running pnpm dev.`
-    );
+  const cwd = process.cwd();
+  let runtime: ReturnType<typeof resolveRuntimeConfig>;
+  try {
+    runtime = resolveRuntimeConfig({
+      cwd,
+      onRetry: ({ attempt, maxRetries, delayMs, error, profile }) => {
+        output.write(
+          `\n${YELLOW}[LLM retry (${profile}) ${attempt}/${maxRetries} in ${delayMs}ms]${RESET} ${DIM}${error.message}${RESET}\n`
+        );
+      },
+      onWarning: (message) => {
+        output.write(`${YELLOW}${message}${RESET}\n`);
+      },
+    });
+  } catch (err) {
+    console.error(`${RED}${err instanceof Error ? err.message : String(err)}${RESET}`);
     process.exit(1);
   }
 
   const sessionPath = resolve(
-    process.cwd(),
+    cwd,
     process.env["TAU_SESSION_FILE"] ??
       process.env["NANO_PI_SESSION_FILE"] ??
       ".tau/session.jsonl"
   );
-  const sessionStore = new JsonlSessionStore(sessionPath);
-
-  const rawProvider = new OpenAIProvider({
-    apiKey,
-    ...(baseUrl ? { baseUrl } : {}),
-  });
-  const provider = new RetryingProvider(rawProvider, {
-    onRetry: ({ attempt, maxRetries, delayMs, error }) => {
-      output.write(
-        `\n${YELLOW}[LLM retry ${attempt}/${maxRetries} in ${delayMs}ms]${RESET} ${DIM}${error.message}${RESET}\n`
-      );
-    },
+  const sessionStore = new JsonlSessionStore(sessionPath, {
+    attachments: runtime.attachments,
   });
 
-  const cwd = process.cwd();
   const baseSystemPrompt =
     "You are tau, a concise and pragmatic personal coding & learning assistant. You have access to read, glob, grep, write, edit, bash, and delegate_explore tools in the current workspace. Prefer glob/grep over bash for file and code search, use delegate_explore for broad read-only codebase investigations, inspect files before editing, keep changes minimal, and report results accurately. Safety policy: physical file deletion is permanently forbidden—never attempt rm, unlink, rmdir, or git clean; if a file needs to be deleted, instruct the user to delete it manually.";
 
-  const compactor = new SessionCompactor({ provider, model });
+  const compactor = new SessionCompactor({
+    provider: runtime.compactModel.provider,
+    model: runtime.compactModel.model,
+    ...(runtime.compactModel.reasoningEffort
+      ? { reasoningEffort: runtime.compactModel.reasoningEffort }
+      : {}),
+  });
   const tracer = new SessionTracer({
     sessionId: "cli",
-    model,
+    model: runtime.defaultModel.model,
     traceFilePath: resolve(cwd, ".tau", "traces.jsonl"),
   });
   const extensions = new ExtensionRegistry({
@@ -208,8 +182,11 @@ async function main(): Promise<void> {
     editTool,
     createBashTool({ executor }),
     createSubagentTool({
-      provider,
-      model,
+      provider: runtime.exploreModel.provider,
+      model: runtime.exploreModel.model,
+      ...(runtime.exploreModel.reasoningEffort
+        ? { reasoningEffort: runtime.exploreModel.reasoningEffort }
+        : {}),
       readonlyTools: [readTool, globTool, grepTool],
     }),
     ...(searchProvider ? createWebTools(searchProvider) : []),
@@ -253,8 +230,7 @@ async function main(): Promise<void> {
   };
 
   const agent = new TauAgent({
-    provider,
-    model,
+    ...runtime.defaultModel,
     cwd,
     tools: cliTools,
     sessionStore,
@@ -267,6 +243,16 @@ async function main(): Promise<void> {
   });
 
   await agent.loadSession();
+  const recordedModel = await agent.getRecordedModelChange();
+  if (recordedModel?.profile && runtime.models.has(recordedModel.profile)) {
+    try {
+      const restored = runtime.models.resolve(recordedModel.profile);
+      await agent.switchModel({ ...restored, persist: false });
+      tracer.setModel(restored.model);
+    } catch {
+      // Keep default profile if recorded profile is currently unavailable
+    }
+  }
 
   rl = readline.createInterface({ input, output });
   const rlCloseController = new AbortController();
@@ -293,11 +279,17 @@ async function main(): Promise<void> {
   rl.on("SIGINT", onSigInt);
   process.on("SIGINT", onSigInt);
 
+  const activeState = agent.getModelState();
+  const activeProfileMeta = activeState.profile
+    ? runtime.models.getProfile(activeState.profile)
+    : undefined;
+
   output.write(
     renderStartupBanner({
       version: TAU_VERSION,
-      model,
-      ...(baseUrl ? { baseUrl } : {}),
+      model: activeState.model,
+      ...(activeState.profile ? { profile: activeState.profile } : {}),
+      ...(activeProfileMeta?.baseUrl ? { baseUrl: activeProfileMeta.baseUrl } : {}),
       tools: agent.getActiveToolNames(),
       sandbox: executor.name,
       sessionPath,
@@ -343,6 +335,54 @@ async function main(): Promise<void> {
         output.write(
           `${DIM}Messages in context: ${agent.getMessages().length} | leaf: ${agent.getLeafId()?.slice(0, 8) ?? "none"}${RESET}\n`
         );
+        continue;
+      }
+      if (trimmed === "/model" || trimmed.startsWith("/model ")) {
+        const requested = trimmed.slice("/model".length).trim();
+        if (!requested) {
+          const current = agent.getModelState();
+          const profiles = runtime.models.listProfiles();
+          output.write(`${GREEN}Model profiles (${profiles.length}):${RESET}\n`);
+          for (const p of profiles) {
+            const isActive =
+              current.profile ? p.name === current.profile : p.model === current.model;
+            const marker = isActive ? `${GREEN}*${RESET}` : " ";
+            const tags: string[] = [];
+            if (p.isDefault) tags.push("default");
+            for (const role of p.roles) tags.push(`role:${role}`);
+            if (p.reasoningEffort) tags.push(`effort:${p.reasoningEffort}`);
+            if (p.vision === false) tags.push("no-vision");
+            if (!p.ready) tags.push("missing-key");
+            const tagStr = tags.length > 0 ? ` ${DIM}[${tags.join(", ")}]${RESET}` : "";
+            output.write(
+              `  ${marker} ${CYAN}${p.name}${RESET}  ${p.model} ${DIM}(${p.provider})${RESET}${tagStr}\n`
+            );
+          }
+          output.write(
+            `  ${DIM}Routing: explore=${runtime.exploreModel.profile} (${runtime.exploreModel.model}), compact=${runtime.compactModel.profile} (${runtime.compactModel.model})${RESET}\n`
+          );
+          if (runtime.config.sources.length > 0) {
+            output.write(`  ${DIM}Config: ${runtime.config.sources.join(" -> ")}${RESET}\n`);
+          } else {
+            output.write(
+              `  ${DIM}Tip: add profiles in .tau/config.json or ~/.tau/config.json; switch with "/model <profile>"${RESET}\n`
+            );
+          }
+          continue;
+        }
+        try {
+          const resolved = runtime.models.resolve(requested);
+          await agent.switchModel(resolved);
+          tracer.setModel(resolved.model);
+          const effortTag = resolved.reasoningEffort ? `, effort=${resolved.reasoningEffort}` : "";
+          output.write(
+            `${GREEN}Switched model to ${CYAN}${resolved.profile}${RESET} ${DIM}(${resolved.providerLabel}/${resolved.model}${effortTag})${RESET}\n`
+          );
+        } catch (err) {
+          output.write(
+            `${RED}Failed to switch model:${RESET} ${err instanceof Error ? err.message : String(err)}\n`
+          );
+        }
         continue;
       }
       if (trimmed === "/stats") {
@@ -494,7 +534,9 @@ async function main(): Promise<void> {
                   .slice(0, 60)}`
               : e.type === "compaction"
                 ? `[COMPACTION] ${e.summary.replace(/\s+/g, " ").slice(0, 60)}`
-                : `[LABEL] ${e.label}`;
+                : e.type === "model_change"
+                  ? `[MODEL] ${e.profile ? `${e.profile} (${e.model})` : e.model}`
+                  : `[LABEL] ${e.label}`;
           output.write(`${marker} ${CYAN}${e.id.slice(0, 8)}${RESET} <- ${DIM}${parentShort}${RESET} ${preview}\n`);
         }
         continue;
@@ -528,6 +570,25 @@ async function main(): Promise<void> {
         continue;
       }
 
+      const promptWithImages = buildPromptWithImageMentions(trimmed, {
+        cwd,
+        attachments: runtime.attachments,
+      });
+      if (promptWithImages.errors.length > 0) {
+        for (const errMsg of promptWithImages.errors) {
+          output.write(`${RED}[image error] ${errMsg}${RESET}\n`);
+        }
+        continue;
+      }
+      if (promptWithImages.images.length > 0) {
+        const names = promptWithImages.images
+          .map((img) => img.sourcePath ?? img.attachmentId ?? img.mimeType)
+          .join(", ");
+        output.write(`${DIM}[attached ${promptWithImages.images.length} image(s): ${names}]${RESET}\n`);
+      }
+      const agentPrompt: AgentPrompt =
+        promptWithImages.images.length > 0 ? promptWithImages.blocks : trimmed;
+
       isRunningTurn = true;
       abortRequested = false;
       rawModeSuspended = false;
@@ -551,7 +612,7 @@ async function main(): Promise<void> {
       }
 
       try {
-        for await (const event of agent.run(trimmed)) {
+        for await (const event of agent.run(agentPrompt)) {
           tracer.observe(event);
           switch (event.type) {
             case "turn_start":

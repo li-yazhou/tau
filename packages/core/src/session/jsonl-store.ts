@@ -1,8 +1,18 @@
 import { appendFile, mkdir, readFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { Message } from "@tau/ai";
+import { stripImageData, type AttachmentStore } from "./attachments.js";
 import type { SessionStore } from "./store.js";
 import type { SessionEntry } from "./types.js";
+
+export interface JsonlSessionStoreOptions {
+  /** When set, attachment-backed image data is stripped on write and rehydrated on read */
+  readonly attachments?: AttachmentStore;
+}
+
+function isLeafEntry(entry: SessionEntry): boolean {
+  return entry.type === "message" || entry.type === "compaction" || entry.type === "model_change";
+}
 
 /**
  * Append-only tree-structured JSONL session store.
@@ -14,9 +24,13 @@ export class JsonlSessionStore implements SessionStore {
   private readonly filePath: string;
   private writeChain: Promise<void> = Promise.resolve();
   private activeLeafId: string | null = null;
+  private readonly attachments?: AttachmentStore;
 
-  constructor(filePath: string) {
+  constructor(filePath: string, options: JsonlSessionStoreOptions = {}) {
     this.filePath = filePath;
+    if (options.attachments) {
+      this.attachments = options.attachments;
+    }
   }
 
   getFilePath(): string {
@@ -28,11 +42,15 @@ export class JsonlSessionStore implements SessionStore {
   }
 
   async append(entry: SessionEntry): Promise<void> {
-    const line = `${JSON.stringify(entry)}\n`;
+    const persisted: SessionEntry =
+      this.attachments && entry.type === "message"
+        ? { ...entry, message: stripImageData(entry.message) }
+        : entry;
+    const line = `${JSON.stringify(persisted)}\n`;
     const task = this.writeChain.then(async () => {
       await mkdir(dirname(this.filePath), { recursive: true });
       await appendFile(this.filePath, line, "utf8");
-      if (entry.type === "message" || entry.type === "compaction") {
+      if (isLeafEntry(entry)) {
         this.activeLeafId = entry.id;
       }
     });
@@ -77,7 +95,7 @@ export class JsonlSessionStore implements SessionStore {
     if (this.activeLeafId === null && entries.length > 0) {
       for (let i = entries.length - 1; i >= 0; i--) {
         const e = entries[i];
-        if (e && (e.type === "message" || e.type === "compaction")) {
+        if (e && isLeafEntry(e)) {
           this.activeLeafId = e.id;
           break;
         }
@@ -135,11 +153,26 @@ export class JsonlSessionStore implements SessionStore {
           timestamp: node.timestamp,
         });
       } else if (node.type === "message") {
-        messages.push(node.message);
+        messages.push(this.hydrateMessage(node.message));
       }
     }
 
     return messages;
+  }
+
+  private hydrateMessage(message: Message): Message {
+    const store = this.attachments;
+    if (!store || !message.content.some((b) => b.type === "image" && b.attachmentId && !b.data)) {
+      return message;
+    }
+    return {
+      ...message,
+      content: message.content.map((b) => {
+        if (b.type !== "image" || !b.attachmentId || b.data) return b;
+        const data = store.readBase64(b.attachmentId);
+        return data ? { ...b, data } : b;
+      }),
+    } as Message;
   }
 
   async checkout(entryId: string): Promise<void> {

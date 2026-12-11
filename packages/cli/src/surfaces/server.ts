@@ -4,18 +4,23 @@ import { dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { getRequestListener } from "@hono/node-server";
 import { Hono, type Context } from "hono";
-import { OpenAIProvider, RetryingProvider } from "@tau/ai";
+import type { ImageBlock, UserInputBlock } from "@tau/ai";
 import {
   composeSystemPrompt,
   DynamicExtensionManager,
   ExtensionRegistry,
+  isValidAttachmentId,
   loadProjectContext,
+  mimeTypeFromAttachmentId,
   SessionCompactor,
   SessionTracer,
+  stripImageDataFromMessages,
   TAU_VERSION,
   TauAgent,
   type AgentEvent,
+  type AgentPrompt,
   type ApprovalOutcome,
+  type AttachmentStore,
   type JsonlSessionStore,
 } from "@tau/core";
 import {
@@ -30,12 +35,15 @@ import {
   extractSessionTitle,
   globTool,
   grepTool,
+  MAX_IMAGES_PER_PROMPT,
   McpManager,
   readTool,
+  resolveRuntimeConfig,
   SessionManager,
   writeTool,
   type ApprovalCoordinator,
   type ManagedSession,
+  type ModelRegistry,
   type SessionSummary,
 } from "@tau/agent";
 import {
@@ -71,6 +79,10 @@ export type TauServerOptions = (
   readonly cwd?: string;
   /** Optional SSE keep-alive interval in ms (default: 15000) */
   readonly keepAliveMs?: number;
+  /** Optional ModelRegistry override (defaults to `sessionManager.getModels()`) */
+  readonly models?: ModelRegistry;
+  /** Optional AttachmentStore override (defaults to `sessionManager.getAttachments()`) */
+  readonly attachments?: AttachmentStore;
 };
 
 interface SessionHandle {
@@ -79,8 +91,8 @@ interface SessionHandle {
   readonly sessionStore?: JsonlSessionStore;
   readonly approvals?: ApprovalCoordinator;
   readonly tracer: SessionTracer;
-  readonly model: string;
-  readonly provider: string;
+  model: string;
+  provider: string;
   activeRunController: AbortController | null;
 }
 
@@ -217,6 +229,8 @@ function resolveStaticAsset(webDistDir: string, pathname: string): string | null
  */
 export function createTauApp(options: TauServerOptions): Hono {
   const sessionManager = "sessionManager" in options ? options.sessionManager : undefined;
+  const models = options.models ?? sessionManager?.getModels();
+  const attachments = options.attachments ?? sessionManager?.getAttachments();
   const webDistDir = options.webDistDir ?? DEFAULT_WEB_DIST_DIR;
   const keepAliveMs = options.keepAliveMs ?? SSE_KEEPALIVE_MS;
   const runtimeMeta = sessionManager
@@ -268,10 +282,23 @@ export function createTauApp(options: TauServerOptions): Hono {
 
   const buildSessionUpdate = async (session: SessionHandle): Promise<SessionUpdatePayload> => {
     const tree = session.sessionStore ? await session.sessionStore.getAll() : [];
+    const modelState = session.agent.getModelState();
+    const model = modelState.model || session.model;
+    const provider =
+      session.provider && session.provider !== "unknown" ? session.provider : modelState.provider;
     return {
       running: session.activeRunController !== null,
       leafId: session.agent.getLeafId(),
-      messages: session.agent.getMessages(),
+      model,
+      provider,
+      ...(modelState.profile !== undefined ? { profile: modelState.profile } : {}),
+      ...(modelState.reasoningEffort !== undefined
+        ? { reasoningEffort: modelState.reasoningEffort }
+        : {}),
+      ...(modelState.supportsImages !== undefined
+        ? { supportsImages: modelState.supportsImages }
+        : {}),
+      messages: stripImageDataFromMessages(session.agent.getMessages()),
       tree,
       grants: [...session.agent.listSessionGrants()],
       stats: session.tracer.getStats(),
@@ -284,8 +311,12 @@ export function createTauApp(options: TauServerOptions): Hono {
       sessionId: session.id,
       running: update.running,
       leafId: update.leafId,
-      model: session.model,
-      provider: session.provider,
+      model: update.model,
+      provider: update.provider,
+      ...(update.profile !== undefined ? { profile: update.profile } : {}),
+      ...(update.reasoningEffort !== undefined ? { reasoningEffort: update.reasoningEffort } : {}),
+      ...(update.supportsImages !== undefined ? { supportsImages: update.supportsImages } : {}),
+      ...(models ? { profiles: models.listProfiles() } : {}),
       cwd: runtimeMeta.cwd,
       messages: update.messages,
       tree: update.tree,
@@ -304,7 +335,7 @@ export function createTauApp(options: TauServerOptions): Hono {
 
   const startSessionRun = (
     session: SessionHandle,
-    prompt: string,
+    prompt: AgentPrompt,
     onDirectEvent?: (event: AgentEvent) => void
   ): { controller: AbortController; completion: Promise<void> } => {
     const controller = new AbortController();
@@ -443,7 +474,7 @@ export function createTauApp(options: TauServerOptions): Hono {
       return c.json({
         sessionId: session.id,
         leafId: session.agent.getLeafId(),
-        messages: session.agent.getMessages(),
+        messages: stripImageDataFromMessages(session.agent.getMessages()),
         pendingApprovals: session.approvals?.listPending() ?? [],
       });
     }
@@ -458,12 +489,51 @@ export function createTauApp(options: TauServerOptions): Hono {
     }
 
     if (method === "GET" && action === "stats") {
+      const modelState = session.agent.getModelState();
       return c.json({
         sessionId: session.id,
-        model: session.model,
-        provider: session.provider,
+        model: modelState.model || session.model,
+        provider:
+          session.provider && session.provider !== "unknown" ? session.provider : modelState.provider,
+        ...(modelState.profile !== undefined ? { profile: modelState.profile } : {}),
         stats: session.tracer.getStats(),
         turns: session.tracer.getTurns(),
+      });
+    }
+
+    if (method === "POST" && action === "model") {
+      if (!models) {
+        return c.json({ error: "Model switching is not enabled on this server instance" }, 400);
+      }
+      if (session.activeRunController !== null || session.agent.isRunning()) {
+        return c.json(
+          { error: `Session "${session.id}" has an active run; switch models between turns` },
+          409
+        );
+      }
+      const body = await readJsonBodySafe(c);
+      const profileName = typeof body["profile"] === "string" ? body["profile"].trim() : "";
+      if (!profileName) {
+        return c.json({ error: "Field 'profile' is required" }, 400);
+      }
+      try {
+        if (sessionManager) {
+          await sessionManager.switchSessionModel(session as ManagedSession, profileName);
+        } else {
+          const resolved = models.resolve(profileName);
+          await session.agent.switchModel(resolved);
+          session.model = resolved.model;
+          session.provider = resolved.providerLabel;
+          session.tracer.setModel(resolved.model);
+        }
+      } catch (err) {
+        return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+      }
+      await broadcastSessionUpdated(session);
+      const modelState = session.agent.getModelState();
+      return c.json({
+        sessionId: session.id,
+        ...modelState,
       });
     }
 
@@ -569,8 +639,53 @@ export function createTauApp(options: TauServerOptions): Hono {
     if (method === "POST" && action === "run") {
       const body = await readJsonBodySafe(c);
       const prompt = typeof body["prompt"] === "string" ? body["prompt"] : "";
-      if (!prompt.trim()) {
-        return c.json({ error: "Field 'prompt' is required" }, 400);
+      const rawImages = body["images"];
+      const imageBlocks: ImageBlock[] = [];
+
+      if (rawImages !== undefined) {
+        if (!Array.isArray(rawImages)) {
+          return c.json({ error: "Field 'images' must be an array" }, 400);
+        }
+        if (rawImages.length > MAX_IMAGES_PER_PROMPT) {
+          return c.json(
+            { error: `Too many images (${rawImages.length}); at most ${MAX_IMAGES_PER_PROMPT} per prompt` },
+            400
+          );
+        }
+        if (rawImages.length > 0) {
+          if (!attachments) {
+            return c.json({ error: "Image attachments are not enabled on this server instance" }, 400);
+          }
+          const modelState = session.agent.getModelState();
+          if (modelState.supportsImages === false) {
+            return c.json(
+              {
+                error: `Model "${modelState.model}" is configured without vision support (vision: false); switch to a vision-capable profile or remove the image.`,
+              },
+              400
+            );
+          }
+          for (const item of rawImages) {
+            if (!item || typeof item !== "object" || typeof (item as { data?: unknown }).data !== "string") {
+              return c.json({ error: "Each image entry must contain a base64 'data' string" }, 400);
+            }
+            const name =
+              typeof (item as { name?: unknown }).name === "string"
+                ? (item as { name: string }).name.trim().slice(0, 120)
+                : undefined;
+            try {
+              imageBlocks.push(
+                attachments.saveBase64Image((item as { data: string }).data, name || undefined)
+              );
+            } catch (err) {
+              return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+            }
+          }
+        }
+      }
+
+      if (!prompt.trim() && imageBlocks.length === 0) {
+        return c.json({ error: "Field 'prompt' or at least one image is required" }, 400);
       }
       if (session.activeRunController !== null) {
         return c.json(
@@ -581,8 +696,16 @@ export function createTauApp(options: TauServerOptions): Hono {
         );
       }
 
+      const agentPrompt: AgentPrompt =
+        imageBlocks.length === 0
+          ? prompt
+          : ([
+              ...(prompt.trim() ? [{ type: "text" as const, text: prompt }] : []),
+              ...imageBlocks,
+            ] satisfies UserInputBlock[]);
+
       if (body["async"] === true) {
-        startSessionRun(session, prompt);
+        startSessionRun(session, agentPrompt);
         return c.json({ sessionId: session.id, running: true }, 202);
       }
 
@@ -592,7 +715,7 @@ export function createTauApp(options: TauServerOptions): Hono {
 
       const stream = new ReadableStream<Uint8Array>({
         start(streamController) {
-          const { controller, completion } = startSessionRun(session, prompt, (event) => {
+          const { controller, completion } = startSessionRun(session, agentPrompt, (event) => {
             if (streamClosed) return;
             try {
               streamController.enqueue(formatSseFrame(event.type, event));
@@ -678,6 +801,45 @@ export function createTauApp(options: TauServerOptions): Hono {
     });
   });
 
+  app.get("/models", (c) => {
+    if (!models) {
+      return c.json({
+        defaultProfile: null,
+        routing: {},
+        profiles: [],
+      });
+    }
+    const cfg = models.getConfig();
+    return c.json({
+      defaultProfile: cfg.defaultProfile,
+      routing: cfg.routing,
+      profiles: models.listProfiles(),
+    });
+  });
+
+  app.get("/attachments/:id", (c) => {
+    if (!attachments) {
+      return c.json({ error: "Attachments store is not enabled" }, 404);
+    }
+    const id = c.req.param("id");
+    if (!isValidAttachmentId(id)) {
+      return c.json({ error: "Invalid attachment id" }, 400);
+    }
+    const mimeType = mimeTypeFromAttachmentId(id);
+    const data = attachments.read(id);
+    if (!mimeType || !data) {
+      return c.json({ error: "Attachment not found" }, 404);
+    }
+    return new Response(new Uint8Array(data), {
+      status: 200,
+      headers: {
+        "Content-Type": mimeType,
+        "Cache-Control": "public, max-age=31536000, immutable",
+        "X-Content-Type-Options": "nosniff",
+      },
+    });
+  });
+
   app.get("/sessions", (c) => {
     const sessions = sessionManager
       ? sessionManager.listSessions()
@@ -707,6 +869,7 @@ export function createTauApp(options: TauServerOptions): Hono {
     "tree",
     "stats",
     "grants",
+    "model",
     "checkout",
     "compact",
     "run",
@@ -773,15 +936,18 @@ export function createTauApp(options: TauServerOptions): Hono {
         mode: sessionManager ? "multi-session" : "single-session",
         endpoints: [
           "GET  /health",
+          "GET  /models",
+          "GET  /attachments/:id",
           "GET  /sessions",
           "POST /sessions                  { id?: string }",
           "GET  /sessions/:id/events       (Snapshot-First SSE)",
           "GET  /sessions/:id/messages",
           "GET  /sessions/:id/tree",
           "GET  /sessions/:id/stats",
+          "POST /sessions/:id/model        { profile: string }",
           "POST /sessions/:id/checkout     { entryId: string }",
           "POST /sessions/:id/compact",
-          "POST /sessions/:id/run          { prompt: string, async?: boolean }",
+          "POST /sessions/:id/run          { prompt?: string, images?: [...], async?: boolean }",
           "POST /sessions/:id/approve      { approvalId, approved|outcome }",
           "POST /sessions/:id/steer        { text: string }",
           "POST /sessions/:id/followup     { text: string }",
@@ -937,40 +1103,26 @@ const isDirectExecution =
   process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 
 if (isDirectExecution) {
-  const envPath = resolve(process.cwd(), ".env");
-  if (existsSync(envPath) && typeof process.loadEnvFile === "function") {
-    try {
-      process.loadEnvFile(envPath);
-    } catch {
-      // Ignore malformed .env
-    }
+  const cwd = process.cwd();
+  let runtime: ReturnType<typeof resolveRuntimeConfig>;
+  try {
+    runtime = resolveRuntimeConfig({
+      cwd,
+      onRetry: ({ attempt, maxRetries, delayMs, error, profile }) => {
+        console.warn(
+          `[tau:server] LLM retry (${profile}) ${attempt}/${maxRetries} in ${delayMs}ms: ${error.message}`
+        );
+      },
+      onWarning: (msg) => {
+        console.warn(`[tau:server] ${msg}`);
+      },
+    });
+  } catch (err) {
+    console.error(`[tau:server] ${err instanceof Error ? err.message : String(err)}`);
+    process.exit(1);
   }
 
-  const providerName = (
-    process.env["TAU_PROVIDER"] ??
-    process.env["NANO_PI_PROVIDER"] ??
-    "openai"
-  )
-    .trim()
-    .toLowerCase();
-  const isOllamaCloud = providerName === "ollama-cloud" || providerName === "ollama";
-  const apiKey = isOllamaCloud
-    ? (process.env["OLLAMA_API_KEY"] ?? process.env["OPENAI_API_KEY"] ?? "")
-    : (process.env["OPENAI_API_KEY"] ?? "");
-  const baseUrl =
-    process.env["OPENAI_BASE_URL"] || (isOllamaCloud ? "https://ollama.com/v1" : undefined);
-  const model =
-    process.env["TAU_MODEL"] ??
-    process.env["NANO_PI_MODEL"] ??
-    (isOllamaCloud ? "deepseek-v4.1-flash:1017" : "gpt-4o-mini");
   const port = Number(process.env["TAU_PORT"] ?? process.env["NANO_PI_PORT"] ?? "3030");
-
-  const rawProvider = new OpenAIProvider({ apiKey, ...(baseUrl ? { baseUrl } : {}) });
-  const provider = new RetryingProvider(rawProvider, {
-    onRetry: ({ attempt, maxRetries, delayMs, error }) => {
-      console.warn(`[tau:server] LLM retry ${attempt}/${maxRetries} in ${delayMs}ms: ${error.message}`);
-    },
-  });
   const executor = createDefaultCommandExecutor({
     onFallbackWarning: (msg) => {
       console.warn(msg);
@@ -983,7 +1135,6 @@ if (isDirectExecution) {
   });
 
   void (async () => {
-    const cwd = process.cwd();
     const extensions = new ExtensionRegistry({
       onHookError: (event, err) => {
         console.error(
@@ -1025,8 +1176,11 @@ if (isDirectExecution) {
       editTool,
       createBashTool({ executor }),
       createSubagentTool({
-        provider,
-        model,
+        provider: runtime.exploreModel.provider,
+        model: runtime.exploreModel.model,
+        ...(runtime.exploreModel.reasoningEffort
+          ? { reasoningEffort: runtime.exploreModel.reasoningEffort }
+          : {}),
         readonlyTools: [readTool, globTool, grepTool],
       }),
       ...(searchProvider ? createWebTools(searchProvider) : []),
@@ -1042,18 +1196,25 @@ if (isDirectExecution) {
 
     const sessionManager = new SessionManager({
       cwd,
-      model,
-      provider: providerName,
+      model: runtime.defaultModel.model,
+      provider: runtime.defaultModel.providerLabel,
+      models: runtime.models,
+      attachments: runtime.attachments,
       traceFilePath: ".tau/traces.jsonl",
       approvalOptions: { timeoutMs: WEBUI_APPROVAL_TIMEOUT_MS },
       createAgent: ({ sessionStore, onApproval }) =>
         new TauAgent({
-          provider,
-          model,
+          ...runtime.defaultModel,
           cwd,
           tools: serverTools,
           sessionStore,
-          compactor: new SessionCompactor({ provider, model }),
+          compactor: new SessionCompactor({
+            provider: runtime.compactModel.provider,
+            model: runtime.compactModel.model,
+            ...(runtime.compactModel.reasoningEffort
+              ? { reasoningEffort: runtime.compactModel.reasoningEffort }
+              : {}),
+          }),
           extensions,
           security: { onApproval },
           systemPrompt,
@@ -1074,8 +1235,9 @@ if (isDirectExecution) {
     process.once("SIGTERM", shutdown);
     server.listen(port, "127.0.0.1", () => {
       const hasWebDist = existsSync(join(DEFAULT_WEB_DIST_DIR, "index.html"));
+      const profileCount = runtime.models.listProfiles().length;
       console.log(
-        `Tau control plane listening on http://127.0.0.1:${port} (v${TAU_VERSION}, model: ${model}, webui: ${hasWebDist ? "ready" : "run pnpm web:build"}, bash: ${executor.name}, mcp: ${mcpManager.list().length})`
+        `Tau control plane listening on http://127.0.0.1:${port} (v${TAU_VERSION}, model: ${runtime.defaultModel.model} [${runtime.defaultModel.profile}], profiles: ${profileCount}, webui: ${hasWebDist ? "ready" : "run pnpm web:build"}, bash: ${executor.name}, mcp: ${mcpManager.list().length})`
       );
     });
   })();

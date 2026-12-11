@@ -13,9 +13,15 @@ import {
   revokeSessionGrant,
   runSessionAsync,
   steerSession,
+  switchSessionModel,
   useSessionStream,
 } from "./api/client";
-import type { ApprovalOutcome, HealthResponse, SessionSummary } from "./api/types";
+import type {
+  ApprovalOutcome,
+  HealthResponse,
+  ImageUploadPayload,
+  SessionSummary,
+} from "./api/types";
 import { ApprovalCard } from "./components/ApprovalCard";
 import { Composer } from "./components/Composer";
 import { MessageList } from "./components/MessageList";
@@ -111,11 +117,21 @@ export function App() {
     });
   };
 
-  const handleSend = async (prompt: string): Promise<void> => {
+  const handleSend = async (
+    prompt: string,
+    images?: readonly ImageUploadPayload[]
+  ): Promise<void> => {
     if (!activeSessionId) return;
     await runAction(async () => {
-      await runSessionAsync(activeSessionId, prompt);
+      await runSessionAsync(activeSessionId, prompt, images);
       await refreshSessions(activeSessionId);
+    });
+  };
+
+  const handleSwitchModel = (profile: string): void => {
+    if (!activeSessionId) return;
+    void runAction(async () => {
+      await switchSessionModel(activeSessionId, profile);
     });
   };
 
@@ -199,14 +215,19 @@ export function App() {
         <TraceDrawer
           sessionId={activeSessionId}
           status={status}
+          running={snapshot?.running ?? false}
           model={snapshot?.model ?? health?.model ?? "loading..."}
           provider={snapshot?.provider ?? health?.provider ?? ""}
+          profile={snapshot?.profile}
+          reasoningEffort={snapshot?.reasoningEffort}
+          profiles={snapshot?.profiles}
           cwd={snapshot?.cwd ?? health?.cwd ?? ""}
           version={health?.version ?? ""}
           stats={snapshot?.stats ?? null}
           grants={snapshot?.grants ?? []}
           sidebarOpen={sidebarOpen}
           onToggleSidebar={() => setSidebarOpen((v) => !v)}
+          onSwitchModel={handleSwitchModel}
           onRevokeGrant={handleRevokeGrant}
           onClearGrants={handleClearGrants}
         />
@@ -243,6 +264,7 @@ export function App() {
         <Composer
           running={snapshot?.running ?? false}
           disabled={!activeSessionId}
+          supportsImages={snapshot?.supportsImages}
           onSend={handleSend}
           onSteer={handleSteer}
           onFollowUp={handleFollowUp}

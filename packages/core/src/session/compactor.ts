@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto";
-import type { LLMProvider, Message } from "@tau/ai";
+import type { LLMProvider, Message, ReasoningEffort } from "@tau/ai";
 import type { SessionEntry } from "./types.js";
 
 export interface CompactorOptions {
   provider: LLMProvider;
   model: string;
+  reasoningEffort?: ReasoningEffort;
   /** Rough character threshold (~4 chars per token) before auto-compaction triggers */
   maxEstimatedTokens?: number;
 }
@@ -32,6 +33,10 @@ export function estimateMessagesTokens(messages: readonly Message[]): number {
         case "tool_result":
           chars += block.content.length;
           break;
+        case "image":
+          // Rough vision-token budget per image (~1k tokens) regardless of base64 size
+          chars += 3500;
+          break;
       }
     }
   }
@@ -46,11 +51,20 @@ export class SessionCompactor {
   private readonly provider: LLMProvider;
   private readonly model: string;
   private readonly maxEstimatedTokens: number;
+  private readonly reasoningEffort?: ReasoningEffort;
 
   constructor(options: CompactorOptions) {
     this.provider = options.provider;
     this.model = options.model;
     this.maxEstimatedTokens = options.maxEstimatedTokens ?? 24_000;
+    if (options.reasoningEffort) {
+      this.reasoningEffort = options.reasoningEffort;
+    }
+  }
+
+  /** Model id used for summarization (useful for observability / routing checks) */
+  getModel(): string {
+    return this.model;
   }
 
   shouldCompact(messages: readonly Message[]): boolean {
@@ -67,6 +81,7 @@ export class SessionCompactor {
         const body = m.content
           .map((b) => {
             if (b.type === "text") return b.text;
+            if (b.type === "image") return `[image: ${b.sourcePath ?? b.attachmentId ?? b.mimeType}]`;
             if (b.type === "tool_use") return `[tool_use:${b.name}(${JSON.stringify(b.input)})]`;
             if (b.type === "tool_result") return `[tool_result:${b.content.slice(0, 500)}]`;
             return "";
@@ -90,6 +105,7 @@ export class SessionCompactor {
       ],
       tools: [],
       signal: params.signal,
+      ...(this.reasoningEffort ? { reasoningEffort: this.reasoningEffort } : {}),
     })) {
       if (ev.type === "text_delta") {
         summary += ev.delta;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { OpenAIProvider, parseSSEStream, type LLMStreamEvent } from "@tau/ai";
+import { OpenAIProvider, parseSSEStream, toOpenAIMessages, type LLMStreamEvent } from "@tau/ai";
 
 function makeStream(chunks: string[]): ReadableStream<Uint8Array> {
   const encoder = new TextEncoder();
@@ -126,5 +126,68 @@ describe("OpenAIProvider", () => {
 
     expect(events).toHaveLength(1);
     expect(events[0]?.type).toBe("error");
+  });
+
+  it("serializes image blocks into OpenAI image_url parts and forwards reasoning_effort", async () => {
+    const msgs = toOpenAIMessages("sys", [
+      {
+        role: "user",
+        timestamp: 1,
+        content: [
+          { type: "text", text: "What is in this image?" },
+          { type: "image", mimeType: "image/png", data: "AAAA", sourcePath: "shot.png" },
+        ],
+      },
+      {
+        role: "user",
+        timestamp: 2,
+        content: [{ type: "image", mimeType: "image/png", data: "", sourcePath: "missing.png" }],
+      },
+    ]);
+
+    expect(msgs[1]).toEqual({
+      role: "user",
+      content: [
+        { type: "text", text: "What is in this image?" },
+        { type: "image_url", image_url: { url: "data:image/png;base64,AAAA" } },
+      ],
+    });
+    expect(msgs[2]).toEqual({
+      role: "user",
+      content: "[image unavailable: missing.png]",
+    });
+
+    const bodies: Record<string, unknown>[] = [];
+    const mockFetch: typeof fetch = async (_url, init) => {
+      bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+      return new Response(makeStream(["data: [DONE]\n\n"]), {
+        status: 200,
+        headers: { "Content-Type": "text/event-stream" },
+      });
+    };
+
+    const provider = new OpenAIProvider({ apiKey: "k", fetchFn: mockFetch });
+    for await (const _ev of provider.stream({
+      model: "m",
+      systemPrompt: "",
+      messages: [{ role: "user", content: [{ type: "text", text: "hi" }], timestamp: 1 }],
+      tools: [],
+      signal: new AbortController().signal,
+      reasoningEffort: "high",
+    })) {
+      // drain
+    }
+    for await (const _ev of provider.stream({
+      model: "m",
+      systemPrompt: "",
+      messages: [{ role: "user", content: [{ type: "text", text: "hi" }], timestamp: 2 }],
+      tools: [],
+      signal: new AbortController().signal,
+    })) {
+      // drain
+    }
+
+    expect(bodies[0]?.["reasoning_effort"]).toBe("high");
+    expect(bodies[1]?.["reasoning_effort"]).toBeUndefined();
   });
 });

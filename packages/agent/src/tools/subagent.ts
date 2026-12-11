@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { LLMProvider } from "@tau/ai";
+import type { LLMProvider, ReasoningEffort } from "@tau/ai";
 import { defineTool, TauAgent, type AgentTool } from "@tau/core";
 
 const DEFAULT_SUBAGENT_MAX_TURNS = 8;
@@ -8,6 +8,7 @@ const MAX_SUBAGENT_TURNS = 15;
 export interface SubagentToolOptions {
   readonly provider: LLMProvider;
   readonly model: string;
+  readonly reasoningEffort?: ReasoningEffort;
   /** Strictly read-only tools (e.g. read, glob, grep); non-readOnly or recursive tools are stripped */
   readonly readonlyTools: readonly AgentTool[];
   readonly defaultMaxTurns?: number;
@@ -79,6 +80,7 @@ export function createSubagentTool(
       const subAgent = new TauAgent({
         provider: options.provider,
         model: options.model,
+        ...(options.reasoningEffort ? { reasoningEffort: options.reasoningEffort } : {}),
         cwd: ctx.cwd,
         tools: [...safeReadOnlyTools],
         maxTurns,

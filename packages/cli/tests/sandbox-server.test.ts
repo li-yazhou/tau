@@ -5,13 +5,15 @@ import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, it } from "vitest";
 import type { LLMProvider, LLMStreamEvent, LLMStreamParams } from "@tau/ai";
-import { DefaultSecurityPolicy, SessionCompactor, TauAgent } from "@tau/core";
+import { AttachmentStore, DefaultSecurityPolicy, SessionCompactor, TauAgent } from "@tau/core";
 import {
   ApprovalCoordinator,
   buildDockerRunArgs,
   createDefaultCommandExecutor,
   DockerExecutor,
   isValidSessionId,
+  loadTauConfig,
+  ModelRegistry,
   readTool,
   SessionManager,
   writeTool,
@@ -879,6 +881,156 @@ describe("Unified Diff approval preview & Snapshot-First Hono Control Plane", ()
 
       await sub2.close();
       await sub3.close();
+    } finally {
+      sessionManager.disposeAll();
+    }
+  });
+
+  it("supports /models, per-session POST /sessions/:id/model switching, and image upload + /attachments/:id serving", async () => {
+    const cwd = makeTempDir("tau-hono-mm-");
+    const home = makeTempDir("tau-hono-home-");
+    const tinyPng = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+      "base64"
+    );
+
+    const cfg = loadTauConfig({
+      cwd,
+      homeDir: home,
+      env: { TAU_PROVIDER: "ollama-cloud", TAU_MODEL: "vision-model" },
+    });
+    const customConfig = {
+      ...cfg,
+      implicit: false,
+      profiles: {
+        ...cfg.profiles,
+        novision: {
+          name: "novision",
+          adapter: "openai" as const,
+          provider: "ollama-cloud",
+          model: "text-only-model",
+          baseUrl: "https://ollama.com/v1",
+          apiKeyEnvs: ["OLLAMA_API_KEY"],
+          keyOptional: false,
+          vision: false,
+        },
+      },
+    };
+
+    const seenImages: number[] = [];
+    const models = new ModelRegistry(customConfig, {
+      env: { OLLAMA_API_KEY: "test-key" },
+      providerFactory: ({ profile }) => ({
+        name: profile.provider,
+        async *stream(params: LLMStreamParams): AsyncGenerator<LLMStreamEvent, void, void> {
+          const imgCount = params.messages.reduce(
+            (acc, m) => acc + m.content.filter((b) => b.type === "image" && b.data.length > 0).length,
+            0
+          );
+          seenImages.push(imgCount);
+          yield {
+            type: "message_done",
+            message: {
+              role: "assistant",
+              model: params.model,
+              timestamp: Date.now(),
+              content: [{ type: "text", text: `model=${params.model},images=${imgCount}` }],
+            },
+          };
+        },
+      }),
+    });
+
+    const attachments = new AttachmentStore(join(cwd, ".tau", "attachments"));
+    const defaultModel = models.resolve();
+
+    const sessionManager = new SessionManager({
+      cwd,
+      model: defaultModel.model,
+      provider: defaultModel.providerLabel,
+      models,
+      attachments,
+      createAgent: ({ sessionStore, onApproval }) =>
+        new TauAgent({
+          ...defaultModel,
+          cwd,
+          sessionStore,
+          security: { onApproval },
+          systemPrompt: "multimodal test",
+        }),
+    });
+
+    await sessionManager.createSession("mm_sess");
+    const app = createTauApp({ sessionManager, keepAliveMs: 0 });
+
+    try {
+      const modelsRes = await app.request("/models");
+      expect(modelsRes.status).toBe(200);
+      const modelsJson = (await modelsRes.json()) as {
+        defaultProfile: string;
+        profiles: Array<{ name: string; ready: boolean }>;
+      };
+      expect(modelsJson.defaultProfile).toBe("main");
+      expect(modelsJson.profiles.map((p) => p.name)).toEqual(["main", "novision"]);
+
+      // Run with image upload
+      const runRes = await app.request("/sessions/mm_sess/run", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          prompt: "Describe this",
+          images: [{ data: tinyPng.toString("base64"), name: "pixel.png" }],
+        }),
+      });
+      expect(runRes.status).toBe(200);
+      expect(await runRes.text()).toContain("model=vision-model,images=1");
+      expect(seenImages).toEqual([1]);
+
+      // GET /messages strips base64 data while preserving attachmentId
+      const msgsRes = await app.request("/sessions/mm_sess/messages");
+      const msgsJson = (await msgsRes.json()) as {
+        messages: Array<{ content: Array<{ type: string; data?: string; attachmentId?: string }> }>;
+      };
+      const imgBlock = msgsJson.messages[0]?.content.find((b) => b.type === "image");
+      expect(imgBlock?.data).toBe("");
+      expect(imgBlock?.attachmentId).toMatch(/^[a-f0-9]{64}\.png$/);
+
+      // GET /attachments/:id serves raw PNG bytes
+      const attRes = await app.request(`/attachments/${imgBlock!.attachmentId}`);
+      expect(attRes.status).toBe(200);
+      expect(attRes.headers.get("content-type")).toBe("image/png");
+      const attBuf = Buffer.from(await attRes.arrayBuffer());
+      expect(attBuf.equals(tinyPng)).toBe(true);
+
+      // Invalid attachment id rejected
+      const badAtt = await app.request("/attachments/not-a-hash.png");
+      expect(badAtt.status).toBe(400);
+
+      // Switch session model to novision
+      const swRes = await app.request("/sessions/mm_sess/model", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ profile: "novision" }),
+      });
+      expect(swRes.status).toBe(200);
+      expect(await swRes.json()).toMatchObject({
+        sessionId: "mm_sess",
+        profile: "novision",
+        model: "text-only-model",
+        supportsImages: false,
+      });
+
+      // Uploading an image when supportsImages === false fails with 400
+      const rejectedRun = await app.request("/sessions/mm_sess/run", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          prompt: "Look again",
+          images: [{ data: tinyPng.toString("base64"), name: "pixel.png" }],
+        }),
+      });
+      expect(rejectedRun.status).toBe(400);
+      expect(await rejectedRun.text()).toContain("vision: false");
     } finally {
       sessionManager.disposeAll();
     }

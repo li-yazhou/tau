@@ -27,8 +27,9 @@ function isPureToolResultEntry(entry: SessionEntry): boolean {
   const hasText = entry.message.content.some(
     (b) => b.type === "text" && b.text.trim().length > 0
   );
+  const hasImage = entry.message.content.some((b) => b.type === "image");
   const hasToolResult = entry.message.content.some((b) => b.type === "tool_result");
-  return !hasText && hasToolResult;
+  return !hasText && !hasImage && hasToolResult;
 }
 
 function formatRelativeTime(ts?: number): string {
@@ -118,11 +119,18 @@ function summarizeEntry(entry: SessionEntry): { badge: string; preview: string; 
       tone: "bg-indigo-50 text-indigo-700 border-indigo-200",
     };
   }
-  if (entry.type === "label") {
+  if (entry.type === "branch_label") {
     return {
       badge: "Label",
       preview: entry.label,
       tone: "bg-slate-100 text-slate-600 border-slate-200",
+    };
+  }
+  if (entry.type === "model_change") {
+    return {
+      badge: "Model",
+      preview: entry.profile ? `${entry.profile} (${entry.model})` : entry.model,
+      tone: "bg-amber-50 text-amber-700 border-amber-200",
     };
   }
 
@@ -135,7 +143,8 @@ function summarizeEntry(entry: SessionEntry): { badge: string; preview: string; 
     .trim();
 
   if (entry.message.role === "user") {
-    if (!textParts && blocks.some((b) => b.type === "tool_result")) {
+    const imageCount = blocks.filter((b) => b.type === "image").length;
+    if (!textParts && imageCount === 0 && blocks.some((b) => b.type === "tool_result")) {
       const count = blocks.filter((b) => b.type === "tool_result").length;
       return {
         badge: "ToolRes",
@@ -143,9 +152,10 @@ function summarizeEntry(entry: SessionEntry): { badge: string; preview: string; 
         tone: "bg-slate-100 text-slate-500 border-slate-200",
       };
     }
+    const imgPrefix = imageCount > 0 ? `[${imageCount} 图] ` : "";
     return {
       badge: "User",
-      preview: textParts.slice(0, 46) || "(空消息)",
+      preview: `${imgPrefix}${textParts}`.trim().slice(0, 46) || "(空消息)",
       tone: "bg-blue-50 text-blue-700 border-blue-200",
     };
   }

@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **多模型配置体系、轻重模型路由与多模态图片输入（Step 1）**（[docs/features/261209-multi-model-multimodal.md](docs/features/261209-multi-model-multimodal.md)）：
+  - **`@tau/ai` 多模态与思考强度扩展**：新增 `ImageBlock`、`UserInputBlock` 与 `ReasoningEffort` 类型；`OpenAIProvider` 将图片块编码为 OpenAI `image_url` data URI，并在配置时透传 `reasoning_effort`（未配置时不发送）。
+  - **内容寻址图片存储与运行时模型切换（`@tau/core`）**：新增 `AttachmentStore`（PNG/JPEG/WebP/GIF 魔数校验、5 MB 上限、SHA-256 去重落盘 `.tau/attachments/`）；`JsonlSessionStore` 落盘时剥离图片 base64、构建上下文时自动水合；新增 `model_change` 会话节点与 `TauAgent.switchModel()`（仅允许轮次间隙切换、`vision: false` 拦截、`SessionCompactor` 将图片转为 `[image: ...]` 文本占位并支持 `reasoningEffort`）。
+  - **分层配置与角色路由（`@tau/agent`）**：新增 Zod 校验的 `loadTauConfig`（环境变量 > `.tau/config.json` > `~/.tau/config.json` > 默认值，兼容旧 `.env` 隐式 `main` Profile，硬拒明文密钥）、`ModelRegistry`（支持 `explore` / `compact` 轻重模型路由与安全回退）、`resolveRuntimeConfig`（统一替换 CLI / Server / ACP / Evals 四处重复初始化）与 `@image` 提及解析器（经 `resolveSafePath` 防越权）。
+  - **CLI 与 WebUI 入口（`@tau/cli`、`@tau/web`）**：CLI 新增 `/model` / `/model <profile>` 切换与 `@path/img.png` 图片挂载；控制面新增 `GET /models`、`POST /sessions/:id/model`、`GET /attachments/:id` 与 `POST /sessions/:id/run { images }`；WebUI 顶栏新增多 Profile 下拉切换器，`Composer` 支持文件选择与剪贴板粘贴图片预览，`MessageList` / `Sidebar` 支持图片气泡与 `model_change` 节点渲染。
+  - **测试与实机验收**：新增 12 项单元测试覆盖多模态序列化、`AttachmentStore`、分层配置合并/路由/红线、`model_change` 持久化与 HTTP 端点（全库 17 文件 91 测试全绿），并完成 Ollama Cloud `deepseek-v4.1-flash:1017` 实机看图验证。
 - **轻量自建 WebUI 与 Snapshot-First Hono 控制面**（[docs/features/261209-lightweight-webui.md](docs/features/261209-lightweight-webui.md)）：
   - **后端统一 Unified Diff 审批与 Trace 挂接**：在 `@tau/core` 的 `ApprovalRequest` 与 `approval_required` 事件新增可选 `diff` / `expiresAt` 字段，由 `DefaultSecurityPolicy` 基于 `diff` 库统一为 `write`/`edit` 生成精简 unified diff（供 CLI / ACP / WebUI 共享）；`SessionManager` 为每个会话挂接 `SessionTracer` 与运行时元信息。
   - **Hono 控制面与 Snapshot-First 持久 SSE**：新增 `packages/cli/src/surfaces/event-bus.ts`（含 `LiveActivitySnapshot` 在途流式状态跟踪），基于 `hono` + `@hono/node-server` 重构 `packages/cli/src/surfaces/server.ts`，新增 `GET /sessions/:id/events`（首帧 `snapshot` + 增量事件 + 15s keep-alive）、异步 `POST /sessions/:id/run { async: true }`（202 Accepted，浏览器刷新不中断后台 Agent）、`POST /sessions/:id/followup`、`GET /sessions/:id/stats` 与 `packages/web/dist` 静态托管（移除旧 330 行内嵌 HTML，保留全部既有 API 与同步 SSE 兼容；`pnpm serve` 审批超时放宽至 300s）。

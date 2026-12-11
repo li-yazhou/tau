@@ -3,6 +3,7 @@ import type {
   AgentEvent,
   ApprovalOutcome,
   HealthResponse,
+  ImageUploadPayload,
   LiveActivitySnapshot,
   PendingApprovalSnapshot,
   SessionSnapshot,
@@ -44,10 +45,25 @@ export async function createSession(id?: string): Promise<SessionSummary> {
   return data.session;
 }
 
-export async function runSessionAsync(sessionId: string, prompt: string): Promise<void> {
+export async function runSessionAsync(
+  sessionId: string,
+  prompt: string,
+  images?: readonly ImageUploadPayload[]
+): Promise<void> {
   await requestJson(`/sessions/${encodeURIComponent(sessionId)}/run`, {
     method: "POST",
-    body: JSON.stringify({ prompt, async: true }),
+    body: JSON.stringify({
+      prompt,
+      async: true,
+      ...(images && images.length > 0 ? { images } : {}),
+    }),
+  });
+}
+
+export async function switchSessionModel(sessionId: string, profile: string): Promise<void> {
+  await requestJson(`/sessions/${encodeURIComponent(sessionId)}/model`, {
+    method: "POST",
+    body: JSON.stringify({ profile }),
   });
 }
 
@@ -355,6 +371,11 @@ export function useSessionStream(
                   ...prev,
                   running: envelope.data.running,
                   leafId: envelope.data.leafId,
+                  model: envelope.data.model,
+                  provider: envelope.data.provider,
+                  profile: envelope.data.profile,
+                  reasoningEffort: envelope.data.reasoningEffort,
+                  supportsImages: envelope.data.supportsImages,
                   messages: envelope.data.messages,
                   tree: envelope.data.tree,
                   grants: envelope.data.grants,

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { ContentBlock, LLMProvider, Message } from "@tau/ai";
+import type { ContentBlock, LLMProvider, Message, ReasoningEffort } from "@tau/ai";
 import type { ExtensionRegistry } from "../extensions/registry.js";
 import { SessionGrantStore } from "../security/grants.js";
 import { DefaultSecurityPolicy } from "../security/policy.js";
@@ -21,11 +21,18 @@ import {
   type AgentTool,
   type ToolResult,
 } from "./tool.js";
-import type { AgentEvent, AgentRuntime } from "./types.js";
+import type { AgentEvent, AgentPrompt, AgentRuntime } from "./types.js";
 
 export interface AgentLoopConfig {
   provider: LLMProvider;
   model: string;
+  /** Display label of the upstream provider (e.g. "ollama-cloud"); defaults to `provider.name` */
+  providerLabel?: string;
+  /** Named config profile this model came from (metadata only) */
+  profile?: string;
+  reasoningEffort?: ReasoningEffort;
+  /** Set to false to reject image input before calling the model (undefined = allowed) */
+  supportsImages?: boolean;
   systemPrompt: string;
   tools?: AgentTool[];
   cwd?: string;
@@ -40,6 +47,25 @@ export interface AgentLoopConfig {
   doomLoop?: DoomLoopConfig | false;
 }
 
+export interface AgentModelState {
+  readonly model: string;
+  readonly provider: string;
+  readonly profile?: string;
+  readonly reasoningEffort?: ReasoningEffort;
+  readonly supportsImages?: boolean;
+}
+
+export interface SwitchModelOptions {
+  readonly provider: LLMProvider;
+  readonly model: string;
+  readonly providerLabel?: string;
+  readonly profile?: string;
+  readonly reasoningEffort?: ReasoningEffort;
+  readonly supportsImages?: boolean;
+  /** Append a `model_change` entry to the SessionStore (default: true) */
+  readonly persist?: boolean;
+}
+
 /**
  * Core multi-turn Agent Loop implementing AgentRuntime.
  * - Strictly decoupled from concrete LLM vendors, storage backends, and UI surfaces.
@@ -47,8 +73,12 @@ export interface AgentLoopConfig {
  * - Maintains LLM protocol invariants by synthesizing tool_result blocks on abort/steer.
  */
 export class TauAgent implements AgentRuntime {
-  private readonly provider: LLMProvider;
-  private readonly model: string;
+  private provider: LLMProvider;
+  private model: string;
+  private providerLabel: string;
+  private profile: string | undefined;
+  private reasoningEffort: ReasoningEffort | undefined;
+  private supportsImages: boolean | undefined;
   private systemPrompt: string;
   private readonly baseTools: AgentTool[];
   private readonly cwd: string;
@@ -68,6 +98,10 @@ export class TauAgent implements AgentRuntime {
   constructor(config: AgentLoopConfig) {
     this.provider = config.provider;
     this.model = config.model;
+    this.providerLabel = config.providerLabel ?? config.provider.name;
+    this.profile = config.profile;
+    this.reasoningEffort = config.reasoningEffort;
+    this.supportsImages = config.supportsImages;
     this.systemPrompt = config.systemPrompt;
     this.cwd = config.cwd ?? process.cwd();
     this.maxTurns = config.maxTurns ?? 20;
@@ -92,6 +126,70 @@ export class TauAgent implements AgentRuntime {
 
   getSessionGrants(): SessionGrantReaderWriter {
     return this.sessionGrants;
+  }
+
+  isRunning(): boolean {
+    return this.activeAbortController !== null;
+  }
+
+  getModelState(): AgentModelState {
+    return {
+      model: this.model,
+      provider: this.providerLabel,
+      ...(this.profile !== undefined ? { profile: this.profile } : {}),
+      ...(this.reasoningEffort !== undefined ? { reasoningEffort: this.reasoningEffort } : {}),
+      ...(this.supportsImages !== undefined ? { supportsImages: this.supportsImages } : {}),
+    };
+  }
+
+  /**
+   * Switches the active model between turns. Rejected while a run is in flight.
+   * Records a `model_change` node on the active branch so history stays auditable.
+   */
+  async switchModel(options: SwitchModelOptions): Promise<void> {
+    if (this.isRunning()) {
+      throw new Error("Cannot switch model while a run is in progress");
+    }
+    this.provider = options.provider;
+    this.model = options.model;
+    this.providerLabel = options.providerLabel ?? options.provider.name;
+    this.profile = options.profile;
+    this.reasoningEffort = options.reasoningEffort;
+    this.supportsImages = options.supportsImages;
+
+    if (options.persist !== false && this.sessionStore) {
+      const entry: SessionEntry = {
+        id: randomUUID(),
+        parentId: this.leafId,
+        timestamp: Date.now(),
+        type: "model_change",
+        model: this.model,
+        provider: this.providerLabel,
+        ...(this.profile !== undefined ? { profile: this.profile } : {}),
+        ...(this.reasoningEffort !== undefined ? { reasoningEffort: this.reasoningEffort } : {}),
+      };
+      await this.sessionStore.append(entry);
+      this.leafId = entry.id;
+    }
+  }
+
+  /** Returns the latest `model_change` on the active branch (used to restore a session's model). */
+  async getRecordedModelChange(): Promise<Extract<SessionEntry, { type: "model_change" }> | null> {
+    if (!this.sessionStore || this.leafId === null) {
+      return null;
+    }
+    const entries = await this.sessionStore.getAll();
+    const byId = new Map(entries.map((e) => [e.id, e] as const));
+    const visited = new Set<string>();
+    let currentId: string | null = this.leafId;
+    while (currentId !== null && !visited.has(currentId)) {
+      visited.add(currentId);
+      const node = byId.get(currentId);
+      if (!node) break;
+      if (node.type === "model_change") return node;
+      currentId = node.parentId;
+    }
+    return null;
   }
 
   getSystemPrompt(): string {
@@ -127,7 +225,7 @@ export class TauAgent implements AgentRuntime {
     if (targetLeafId === null) {
       for (let i = entries.length - 1; i >= 0; i--) {
         const entry = entries[i];
-        if (entry && (entry.type === "message" || entry.type === "compaction")) {
+        if (entry && (entry.type === "message" || entry.type === "compaction" || entry.type === "model_change")) {
           targetLeafId = entry.id;
           break;
         }
@@ -240,9 +338,26 @@ export class TauAgent implements AgentRuntime {
   }
 
   async *run(
-    prompt: string,
+    prompt: AgentPrompt,
     externalSignal?: AbortSignal
   ): AsyncGenerator<AgentEvent, void, void> {
+    const promptContent: ContentBlock[] =
+      typeof prompt === "string" ? [{ type: "text", text: prompt }] : [...prompt];
+
+    if (this.supportsImages === false && promptContent.some((b) => b.type === "image")) {
+      yield {
+        type: "llm_event",
+        event: {
+          type: "error",
+          error: new Error(
+            `Model "${this.model}" is configured without vision support (vision: false); switch to a vision-capable profile with /model or remove the image.`
+          ),
+        },
+      };
+      yield { type: "turn_end", reason: "error" };
+      return;
+    }
+
     const controller = new AbortController();
     this.activeAbortController = controller;
 
@@ -261,7 +376,7 @@ export class TauAgent implements AgentRuntime {
 
     await this.appendMessage({
       role: "user",
-      content: [{ type: "text", text: prompt }],
+      content: promptContent,
       timestamp: Date.now(),
     });
 
@@ -302,6 +417,7 @@ export class TauAgent implements AgentRuntime {
           messages: callMessages,
           tools: toolDefs,
           signal,
+          ...(this.reasoningEffort ? { reasoningEffort: this.reasoningEffort } : {}),
         })) {
           yield { type: "llm_event", event: llmEvent };
           if (llmEvent.type === "message_done") {

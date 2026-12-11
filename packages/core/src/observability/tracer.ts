@@ -37,7 +37,7 @@ interface ActiveTurnState {
  */
 export class SessionTracer {
   private readonly sessionId: string;
-  private readonly model: string;
+  private model: string;
   private readonly traceFilePath?: string;
   private readonly now: () => number;
   private readonly turns: TurnMetrics[] = [];
@@ -52,6 +52,10 @@ export class SessionTracer {
       this.traceFilePath = options.traceFilePath;
     }
     this.now = options.now ?? (() => Date.now());
+  }
+
+  setModel(model: string): void {
+    this.model = model;
   }
 
   /**

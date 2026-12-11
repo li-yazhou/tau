@@ -1,5 +1,8 @@
-import type { LLMStreamEvent } from "@tau/ai";
+import type { LLMStreamEvent, UserInputBlock } from "@tau/ai";
 import type { ToolResult } from "./tool.js";
+
+/** A user prompt: plain text or text + image blocks. */
+export type AgentPrompt = string | readonly UserInputBlock[];
 
 export type AgentEvent =
   | { type: "turn_start"; turnId: string }
@@ -38,7 +41,7 @@ export type AgentEvent =
 
 export interface AgentRuntime {
   /** 驱动一次完整的“推理 -> 工具执行 -> 再推理”循环 */
-  run(prompt: string, signal?: AbortSignal): AsyncGenerator<AgentEvent, void, void>;
+  run(prompt: AgentPrompt, signal?: AbortSignal): AsyncGenerator<AgentEvent, void, void>;
   /** 运行中插入纠偏指令：当前工具结束后跳过未执行的工具，直接进入下一轮 LLM 推理 */
   steer(text: string): void;
   /** 排队指令：等本轮任务彻底完成后自动发起下一轮 */

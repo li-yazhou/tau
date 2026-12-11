@@ -1,10 +1,15 @@
 export type {
   ContentBlock,
+  ImageBlock,
+  ImageMimeType,
   JSONSchemaToolDef,
   LLMStreamEvent,
   Message,
+  ReasoningEffort,
   TokenUsage,
+  UserInputBlock,
 } from "./types.js";
+export { IMAGE_MIME_TYPES } from "./types.js";
 export type { LLMProvider, LLMStreamParams } from "./provider.js";
 export { isDefaultRetryableError, RetryingProvider } from "./retry.js";
 export type { RetryAttemptInfo, RetryPolicy } from "./retry.js";

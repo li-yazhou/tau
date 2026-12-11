@@ -1,6 +1,7 @@
 export interface StartupBannerOptions {
   version: string;
   model: string;
+  profile?: string;
   baseUrl?: string;
   tools: readonly string[];
   sandbox?: string;
@@ -51,9 +52,10 @@ export function renderStartupBanner(options: StartupBannerOptions): string {
   const bold = (text: string): string => paint(ANSI.bold, text);
   const dim = (text: string): string => paint(ANSI.dim, text);
 
+  const profileSuffix = options.profile ? ` ${dim(`[${options.profile}]`)}` : "";
   const modelValue = options.baseUrl
-    ? `${options.model} ${dim(`(${options.baseUrl})`)}`
-    : options.model;
+    ? `${options.model}${profileSuffix} ${dim(`(${options.baseUrl})`)}`
+    : `${options.model}${profileSuffix}`;
 
   let sandboxSegment = "";
   if (options.sandbox) {
@@ -87,7 +89,7 @@ export function renderStartupBanner(options: StartupBannerOptions): string {
     `  ${dim("model  ")} ${modelValue}`,
     `  ${dim("tools  ")} ${toolsValue}`,
     `  ${dim("loaded ")} ${loadedLine}`,
-    `  ${dim("help   ")} /stats /tools /skills /extensions /mcp /reload /remember /grants /tree /compact /exit ${dim("· Ctrl+C abort")}`,
+    `  ${dim("help   ")} /model /stats /tools /skills /extensions /mcp /reload /remember /grants /tree /compact /exit ${dim("· @img · Ctrl+C abort")}`,
     "",
   ];
 

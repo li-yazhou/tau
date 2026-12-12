@@ -1,4 +1,4 @@
-import { CornerDownLeft, FastForward, ImagePlus, ListPlus, Square, X } from "lucide-react";
+import { AlertTriangle, CornerDownLeft, FastForward, ImagePlus, ListPlus, Square, X } from "lucide-react";
 import {
   useRef,
   useState,
@@ -24,6 +24,7 @@ interface ComposerProps {
   readonly disabled: boolean;
   readonly mode?: ExecutionMode;
   readonly supportsImages?: boolean;
+  readonly hasPendingApproval?: boolean;
   readonly onSend: (prompt: string, images?: readonly ImageUploadPayload[]) => Promise<void>;
   readonly onSteer: (text: string) => Promise<void>;
   readonly onFollowUp: (text: string) => Promise<void>;
@@ -44,6 +45,7 @@ export function Composer({
   disabled,
   mode = "code",
   supportsImages,
+  hasPendingApproval = false,
   onSend,
   onSteer,
   onFollowUp,
@@ -56,6 +58,8 @@ export function Composer({
   const [notice, setNotice] = useState<string | null>(null);
   const [imageError, setImageError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const submittingRef = useRef(false);
+  const lastQueuedRef = useRef<{ readonly key: string; readonly at: number } | null>(null);
 
   const visionBlocked = supportsImages === false;
 
@@ -136,7 +140,23 @@ export function Composer({
 
   const submit = async (): Promise<void> => {
     const trimmed = text.trim();
-    if (!canSubmit || busy || disabled) return;
+    if (!canSubmit || busy || disabled || submittingRef.current) return;
+
+    if (running) {
+      const queueKey = `${queueMode}:${trimmed}`;
+      const now = Date.now();
+      if (
+        lastQueuedRef.current &&
+        lastQueuedRef.current.key === queueKey &&
+        now - lastQueuedRef.current.at < 1_500
+      ) {
+        setText("");
+        return;
+      }
+      lastQueuedRef.current = { key: queueKey, at: now };
+    }
+
+    submittingRef.current = true;
     setBusy(true);
     setNotice(null);
     setImageError(null);
@@ -159,6 +179,7 @@ export function Composer({
         setNotice("已加入 Follow-up 排队指令");
       }
     } finally {
+      submittingRef.current = false;
       setBusy(false);
     }
   };
@@ -221,6 +242,17 @@ export function Composer({
                 Abort
               </button>
             </div>
+          </div>
+        )}
+
+        {running && hasPendingApproval && (
+          <div className="mb-2 flex items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs text-amber-800">
+            <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+            <span>
+              当前有待处理审批，建议先在上方审批卡确认；若直接发送，将作为{" "}
+              <strong>{queueMode === "steer" ? "Steering 纠偏" : "Follow-up 排队"}</strong>
+              {queueMode === "steer" ? "并跳过剩余未执行工具。" : "在本轮结束后执行。"}
+            </span>
           </div>
         )}
 

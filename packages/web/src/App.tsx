@@ -196,9 +196,9 @@ export function App() {
     });
   };
 
-  const handleCompact = (): void => {
+  const handleCompact = async (): Promise<void> => {
     if (!activeSessionId) return;
-    void runAction(async () => {
+    await runAction(async () => {
       await compactSession(activeSessionId);
       await refreshSessions(activeSessionId);
     });
@@ -232,7 +232,7 @@ export function App() {
           onSelectSession={handleSelectSession}
           onCreateSession={handleCreateSession}
           onCheckout={handleCheckout}
-          onCompact={handleCompact}
+          onCompact={() => void handleCompact()}
         />
       )}
 
@@ -253,11 +253,13 @@ export function App() {
           grants={snapshot?.grants ?? []}
           todos={snapshot?.todos ?? []}
           sidebarOpen={sidebarOpen}
+          canCompact={!snapshot?.running && (snapshot?.tree.length ?? 0) >= 2}
           onToggleSidebar={() => setSidebarOpen((v) => !v)}
           onSwitchMode={handleSwitchMode}
           onSwitchModel={handleSwitchModel}
           onRevokeGrant={handleRevokeGrant}
           onClearGrants={handleClearGrants}
+          onCompact={handleCompact}
         />
 
         {bannerError && (
@@ -300,6 +302,7 @@ export function App() {
           disabled={!activeSessionId}
           mode={snapshot?.mode ?? "code"}
           supportsImages={snapshot?.supportsImages}
+          hasPendingApproval={(snapshot?.pendingApprovals.length ?? 0) > 0}
           onSend={handleSend}
           onSteer={handleSteer}
           onFollowUp={handleFollowUp}

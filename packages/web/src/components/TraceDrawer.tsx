@@ -12,6 +12,7 @@ import {
   Layers,
   ListTodo,
   Loader2,
+  Minimize2,
   PanelLeftClose,
   PanelLeftOpen,
   RefreshCw,
@@ -55,11 +56,13 @@ interface TraceDrawerProps {
   readonly grants: readonly string[];
   readonly todos: readonly TodoItem[];
   readonly sidebarOpen: boolean;
+  readonly canCompact?: boolean;
   readonly onToggleSidebar: () => void;
   readonly onSwitchMode: (mode: ExecutionMode) => void;
   readonly onSwitchModel: (profile: string) => void;
   readonly onRevokeGrant: (grantKey: string) => void;
   readonly onClearGrants: () => void;
+  readonly onCompact?: () => Promise<void>;
 }
 
 const CONTEXT_SECTION_COLORS: Readonly<Record<ContextBudgetSectionKey, string>> = {
@@ -94,13 +97,16 @@ export function TraceDrawer({
   grants,
   todos,
   sidebarOpen,
+  canCompact = false,
   onToggleSidebar,
   onSwitchMode,
   onSwitchModel,
   onRevokeGrant,
   onClearGrants,
+  onCompact,
 }: TraceDrawerProps) {
   const [open, setOpen] = useState(false);
+  const [compacting, setCompacting] = useState(false);
   const [backups, setBackups] = useState<BackupSummary[]>([]);
   const [backupsLoading, setBackupsLoading] = useState(false);
   const [backupFeedback, setBackupFeedback] = useState<string | null>(null);
@@ -418,6 +424,28 @@ export function TraceDrawer({
                       <RefreshCw className={`h-2.5 w-2.5 ${contextLoading ? "animate-spin" : ""}`} />
                       刷新
                     </button>
+                    {onCompact && (
+                      <button
+                        type="button"
+                        disabled={!canCompact || compacting || running}
+                        onClick={() => {
+                          if (!canCompact || compacting || running) return;
+                          setCompacting(true);
+                          void onCompact()
+                            .then(() => refreshContext())
+                            .finally(() => setCompacting(false));
+                        }}
+                        className="inline-flex items-center gap-1 rounded border border-indigo-200 bg-indigo-50 px-2 py-0.5 font-sans text-[10px] font-medium text-indigo-700 transition hover:bg-indigo-100 disabled:cursor-not-allowed disabled:opacity-45"
+                        title="将当前分支历史压缩为摘要节点 (Compact)"
+                      >
+                        {compacting ? (
+                          <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                        ) : (
+                          <Minimize2 className="h-2.5 w-2.5" />
+                        )}
+                        {compacting ? "压缩中..." : "压缩上下文 (Compact)"}
+                      </button>
+                    )}
                   </div>
                 </div>
 

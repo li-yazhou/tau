@@ -1,4 +1,4 @@
-import type { LLMStreamEvent, UserInputBlock } from "@tau/ai";
+import type { LLMStreamEvent, TauErrorCode, UserInputBlock } from "@tau/ai";
 import type { ToolResult } from "./tool.js";
 
 /** A user prompt: plain text or text + image blocks. */
@@ -51,7 +51,11 @@ export type AgentEvent =
       cancelled: boolean;
     }
   | { type: "steered"; skippedToolIds: string[]; message: string }
-  | { type: "turn_end"; reason: "completed" | "aborted" | "max_turns" | "error" | "doom_loop" };
+  | {
+      type: "turn_end";
+      reason: "completed" | "aborted" | "max_turns" | "error" | "doom_loop";
+      errorCode?: TauErrorCode;
+    };
 
 export interface AgentRuntime {
   /** 驱动一次完整的“推理 -> 工具执行 -> 再推理”循环 */

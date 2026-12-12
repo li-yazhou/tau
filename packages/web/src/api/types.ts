@@ -336,7 +336,7 @@ export type SessionSseEnvelope =
   | { readonly type: "snapshot"; readonly data: SessionSnapshot }
   | { readonly type: "agent_event"; readonly event: AgentEvent }
   | { readonly type: "session_updated"; readonly data: SessionUpdatePayload }
-  | { readonly type: "error"; readonly message: string };
+  | { readonly type: "error"; readonly message: string; readonly code?: string };
 
 export interface HealthResponse {
   readonly status: string;

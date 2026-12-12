@@ -9,6 +9,7 @@ import {
   composeSystemPromptWithSections,
   DynamicExtensionManager,
   ExtensionRegistry,
+  getTauErrorCode,
   isValidAttachmentId,
   listBackups,
   loadProjectContext,
@@ -398,7 +399,12 @@ export function createTauApp(options: TauServerOptions): Hono {
             const errObj = event.event.error;
             const message =
               errObj instanceof Error ? errObj.message : String(errObj);
-            eventBus.publish(session.id, { type: "error", message });
+            const code = getTauErrorCode(errObj);
+            eventBus.publish(session.id, {
+              type: "error",
+              message,
+              ...(code ? { code } : {}),
+            });
           }
 
           if (event.type === "turn_start") {
@@ -407,7 +413,12 @@ export function createTauApp(options: TauServerOptions): Hono {
         }
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
-        eventBus.publish(session.id, { type: "error", message });
+        const code = getTauErrorCode(err);
+        eventBus.publish(session.id, {
+          type: "error",
+          message,
+          ...(code ? { code } : {}),
+        });
       } finally {
         unsubscribeApprovals?.();
         unsubscribeAskUser?.();
@@ -675,6 +686,78 @@ export function createTauApp(options: TauServerOptions): Hono {
       }
       session.agent.followUp(text);
       return c.json({ status: "queued", sessionId: session.id });
+    }
+
+    if (method === "GET" && action === "commands") {
+      const extCommands = session.agent.getExtensions()?.getRegisteredCommands() ?? [];
+      return c.json({
+        sessionId: session.id,
+        commands: extCommands.map((cmd) => ({
+          name: cmd.name,
+          description: cmd.description,
+          ...(cmd.usage ? { usage: cmd.usage } : {}),
+          source: "extension" as const,
+        })),
+      });
+    }
+
+    if (method === "POST" && action === "commands") {
+      const body = await readJsonBodySafe(c);
+      const rawName = typeof body["name"] === "string" ? body["name"].trim() : "";
+      const args = typeof body["args"] === "string" ? body["args"] : "";
+      if (!rawName) {
+        return c.json({ error: "Field 'name' is required" }, 400);
+      }
+      const registry = session.agent.getExtensions();
+      const command = registry?.getCommand(rawName);
+      if (!registry || !command) {
+        return c.json({ error: `Unknown extension command "${rawName}"` }, 404);
+      }
+
+      const cmdResult = await registry.executeCommand(
+        command.name,
+        args,
+        session.agent.getCommandContext()
+      );
+      if (cmdResult.error) {
+        return c.json(
+          {
+            sessionId: session.id,
+            command: command.name,
+            error: cmdResult.error,
+          },
+          400
+        );
+      }
+
+      if (cmdResult.prompt && cmdResult.prompt.trim().length > 0) {
+        if (session.activeRunController !== null || session.agent.isRunning()) {
+          return c.json(
+            {
+              error: `Session "${session.id}" already has an active run; use /steer, /followup or /abort`,
+            },
+            409
+          );
+        }
+        startSessionRun(session, cmdResult.prompt);
+        return c.json(
+          {
+            sessionId: session.id,
+            command: command.name,
+            ...(cmdResult.output ? { output: cmdResult.output } : {}),
+            prompt: cmdResult.prompt,
+            dispatched: true,
+          },
+          202
+        );
+      }
+
+      return c.json({
+        sessionId: session.id,
+        command: command.name,
+        output: cmdResult.output ?? "",
+        dispatched: false,
+      });
     }
 
     if (method === "GET" && action === "todos") {
@@ -1008,6 +1091,7 @@ export function createTauApp(options: TauServerOptions): Hono {
     "tree",
     "stats",
     "context",
+    "commands",
     "grants",
     "todos",
     "ask",
@@ -1294,6 +1378,9 @@ export async function startTauHttpServer(
       console.error(
         `[extension error in ${event}] ${err instanceof Error ? err.message : String(err)}`
       );
+    },
+    onWarning: (message) => {
+      console.warn(`[extension warning] ${message}`);
     },
   });
   const extensionManager = new DynamicExtensionManager(cwd, extensions, {

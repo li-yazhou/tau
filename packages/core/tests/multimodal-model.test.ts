@@ -212,7 +212,11 @@ describe("TauAgent runtime model switching & vision guard", () => {
     }
     expect(recordedCalls.length).toBe(callCountBefore);
     expect(visionEvents.some((e) => e.type === "llm_event" && e.event.type === "error")).toBe(true);
-    expect(visionEvents.at(-1)).toEqual({ type: "turn_end", reason: "error" });
+    expect(visionEvents.at(-1)).toEqual({
+      type: "turn_end",
+      reason: "error",
+      errorCode: "INVALID_STATE",
+    });
   });
 
   it("SessionCompactor replaces images with text placeholders and forwards reasoningEffort", async () => {

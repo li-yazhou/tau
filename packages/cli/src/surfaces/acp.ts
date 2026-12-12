@@ -722,15 +722,19 @@ export class AcpStdioServer {
           }
 
           // Intercept advertised slash commands when sent as plain text
+          let effectivePrompt: AgentPrompt = prompt;
           if (typeof prompt === "string" && plainText.startsWith("/")) {
-            const handled = await this.tryHandleSlashCommand(session, plainText);
-            if (handled) {
+            const slashOutcome = await this.tryHandleSlashCommand(session, plainText);
+            if (slashOutcome.handled) {
               if (hasId) this.sendResult(req.id ?? null, { stopReason: "end_turn" });
               return;
             }
+            if (slashOutcome.expandedPrompt !== undefined) {
+              effectivePrompt = slashOutcome.expandedPrompt;
+            }
           }
 
-          const outcome = await this.runSessionPrompt(session, prompt);
+          const outcome = await this.runSessionPrompt(session, effectivePrompt);
           if (hasId) {
             if (outcome.errorMessage) {
               this.sendError(req.id ?? null, -32603, outcome.errorMessage);
@@ -973,11 +977,21 @@ export class AcpStdioServer {
   }
 
   private sendAvailableCommandsUpdate(sessionId: string): void {
+    const session = this.sessions.get(sessionId);
+    const builtInNames = new Set<string>(ACP_AVAILABLE_COMMANDS.map((c) => c.name));
+    const extCommands = (session?.agent.getExtensions()?.getRegisteredCommands() ?? [])
+      .filter((cmd) => !builtInNames.has(cmd.name))
+      .map((cmd) => ({
+        name: cmd.name,
+        description: cmd.description,
+        ...(cmd.usage ? { input: { hint: cmd.usage } } : {}),
+      }));
+
     this.sendNotification("session/update", {
       sessionId,
       update: {
         sessionUpdate: "available_commands_update",
-        availableCommands: ACP_AVAILABLE_COMMANDS,
+        availableCommands: [...ACP_AVAILABLE_COMMANDS, ...extCommands],
       },
     });
   }
@@ -1087,7 +1101,10 @@ export class AcpStdioServer {
     }
   }
 
-  private async tryHandleSlashCommand(session: ActiveSession, text: string): Promise<boolean> {
+  private async tryHandleSlashCommand(
+    session: ActiveSession,
+    text: string
+  ): Promise<{ readonly handled: boolean; readonly expandedPrompt?: string }> {
     const trimmed = text.trim();
     if (trimmed === "/plan") {
       session.agent.setMode("plan");
@@ -1096,7 +1113,7 @@ export class AcpStdioServer {
         session.sessionId,
         "Switched to Plan Mode (read-only). Writes, edits, mutating bash, and web tools are blocked. Use /code to resume editing."
       );
-      return true;
+      return { handled: true };
     }
 
     if (trimmed === "/code") {
@@ -1106,7 +1123,7 @@ export class AcpStdioServer {
         session.sessionId,
         "Switched to Code Mode. Standard Fail-Closed L1/L2 approval workflow restored."
       );
-      return true;
+      return { handled: true };
     }
 
     if (trimmed === "/compact") {
@@ -1123,7 +1140,7 @@ export class AcpStdioServer {
           `Session compacted up to entry ${outcome.compactedUpToId}.${preview ? `\nSummary: ${preview}` : ""}`
         );
       }
-      return true;
+      return { handled: true };
     }
 
     if (trimmed === "/undo" || trimmed.startsWith("/undo ")) {
@@ -1141,13 +1158,13 @@ export class AcpStdioServer {
           `Undo failed: ${err instanceof Error ? err.message : String(err)}`
         );
       }
-      return true;
+      return { handled: true };
     }
 
     if (trimmed === "/context") {
       const report = session.agent.inspectContextBudget(session.tracer);
       this.sendAgentTextChunk(session.sessionId, formatContextBudgetReport(report));
-      return true;
+      return { handled: true };
     }
 
     if (trimmed === "/stats") {
@@ -1163,10 +1180,36 @@ export class AcpStdioServer {
           `Tools: ${stats.toolCallCount} call(s) (${stats.toolErrorCount} error(s))`,
         ].join("\n")
       );
-      return true;
+      return { handled: true };
     }
 
-    return false;
+    const registry = session.agent.getExtensions();
+    if (registry) {
+      const spaceIdx = trimmed.indexOf(" ");
+      const rawCmd = spaceIdx === -1 ? trimmed.slice(1) : trimmed.slice(1, spaceIdx);
+      const cmdArgs = spaceIdx === -1 ? "" : trimmed.slice(spaceIdx + 1).trim();
+      const extCmd = registry.getCommand(rawCmd);
+      if (extCmd) {
+        const cmdResult = await registry.executeCommand(
+          extCmd.name,
+          cmdArgs,
+          session.agent.getCommandContext()
+        );
+        if (cmdResult.error) {
+          this.sendAgentTextChunk(session.sessionId, cmdResult.error);
+          return { handled: true };
+        }
+        if (cmdResult.output) {
+          this.sendAgentTextChunk(session.sessionId, cmdResult.output);
+        }
+        if (cmdResult.prompt && cmdResult.prompt.trim().length > 0) {
+          return { handled: false, expandedPrompt: cmdResult.prompt };
+        }
+        return { handled: true };
+      }
+    }
+
+    return { handled: false };
   }
 
   private async runSessionPrompt(
@@ -1364,6 +1407,11 @@ function createDefaultAcpAgentFactory(stderr: Writable): AcpServerOptions["creat
           stderr.write(
             `[tau:acp] extension error in ${event}: ${err instanceof Error ? err.message : String(err)}\n`
           );
+        }
+      },
+      onWarning: (message) => {
+        if (!stderr.writableEnded) {
+          stderr.write(`[tau:acp] extension warning: ${message}\n`);
         }
       },
     });

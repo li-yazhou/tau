@@ -92,11 +92,11 @@
 ## 3. 分步实施计划与清单
 
 ### Step 1：结构化错误体系与扩展契约升级（`@tau/ai` + `@tau/core` + `@tau/agent` + `@tau/cli`）
-- [ ] 在 `@tau/ai` 实现 `TauError`、`TauErrorCode`、`isTauError`、`classifyProviderError`，并在 `@tau/core` re-export
-- [ ] 贯通 `RetryingProvider`、`OpenAICompatibleProvider`、`PiAiProvider`、`TauAgent`（安全拦截 / 审批 / Doom-Loop / 中断）、`executeToolSafely`、`ApprovalCoordinator`、MCP 客户端与 HTTP/SSE 控制面
-- [ ] 在 `ExtensionRegistry` 实现 `registerCommand` 与 `registerContextProvider`（支持 `"turn_ephemeral"` / `"system"` 槽位、`/context` 统计可见、`useScoped` 原子卸载、核心命令冲突保护）
-- [ ] 打通 CLI、ACP（`available_commands_update` + 执行）与 Server（`GET/POST /sessions/:id/commands`）协议接入
-- [ ] 补齐 `TauError` 与扩展契约单元测试，通过 `tsc -b` + `vitest run`
+- [x] 在 `@tau/ai` 实现 `TauError`、`TauErrorCode`、`isTauError`、`classifyProviderError`，并在 `@tau/core` re-export
+- [x] 贯通 `RetryingProvider`、`OpenAICompatibleProvider`、`PiAiProvider`、`TauAgent`（安全拦截 / 审批 / Doom-Loop / 中断）、`executeToolSafely`、`ApprovalCoordinator`、MCP 客户端与 HTTP/SSE 控制面
+- [x] 在 `ExtensionRegistry` 实现 `registerCommand` 与 `registerContextProvider`（支持 `"turn_ephemeral"` / `"system"` 槽位、`/context` 统计可见、`useScoped` 原子卸载、核心命令冲突保护）
+- [x] 打通 CLI、ACP（`available_commands_update` + 执行）与 Server（`GET/POST /sessions/:id/commands`）协议接入
+- [x] 补齐 `TauError` 与扩展契约单元测试，通过 `tsc -b` + `vitest run`
 
 ### Step 2：Trajectory Evals 扩容与多模型矩阵基准台（`@tau/evals` + `@tau/cli`）
 - [ ] 升级 `packages/evals/src/runner.ts` 支持用例级 `mode` / `pruner` / `compactor` / `doomLoop` / `extraTools` / `teardown` 与结构化 `errorCode` 断言

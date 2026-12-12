@@ -17,6 +17,7 @@ import {
   type ToolCall as PiToolCall,
   type Usage as PiUsage,
 } from "@earendil-works/pi-ai";
+import { classifyProviderError, TauError } from "../errors.js";
 import type { LLMProvider, LLMStreamParams } from "../provider.js";
 import type {
   ContentBlock,
@@ -82,7 +83,8 @@ async function loadLazyApiStreams(api: Api): Promise<ProviderStreams> {
     case "mistral-conversations":
       return (await import("@earendil-works/pi-ai/api/mistral-conversations.lazy")).mistralConversationsApi();
     default:
-      throw new Error(
+      throw new TauError(
+        "INVALID_STATE",
         `Unsupported pi-ai wire API "${api}" for custom model; use a built-in provider catalog model or one of: openai-completions, openai-responses, google-generative-ai, mistral-conversations`
       );
   }
@@ -314,7 +316,8 @@ export class PiAiProvider implements LLMProvider {
     const resolvedApi: Api = this.apiOverride ?? firstModel?.api ?? "openai-completions";
     const resolvedBaseUrl = this.baseUrl ?? firstModel?.baseUrl;
     if (!resolvedBaseUrl) {
-      throw new Error(
+      throw new TauError(
+        "INVALID_STATE",
         `Model "${modelId}" was not found in pi-ai provider "${this.providerId}" and no baseUrl was provided.`
       );
     }
@@ -379,7 +382,7 @@ export class PiAiProvider implements LLMProvider {
       if (params.signal.aborted) {
         return;
       }
-      yield { type: "error", error: err instanceof Error ? err : new Error(String(err)) };
+      yield { type: "error", error: classifyProviderError(err, { provider: this.providerId }) };
       return;
     }
 
@@ -424,7 +427,10 @@ export class PiAiProvider implements LLMProvider {
             }
             yield {
               type: "error",
-              error: new Error(event.error.errorMessage || `pi-ai stream error (${this.providerId})`),
+              error: classifyProviderError(
+                new Error(event.error.errorMessage || `pi-ai stream error (${this.providerId})`),
+                { provider: this.providerId }
+              ),
             };
             return;
 
@@ -436,7 +442,7 @@ export class PiAiProvider implements LLMProvider {
       if (params.signal.aborted) {
         return;
       }
-      yield { type: "error", error: err instanceof Error ? err : new Error(String(err)) };
+      yield { type: "error", error: classifyProviderError(err, { provider: this.providerId }) };
     }
   }
 }

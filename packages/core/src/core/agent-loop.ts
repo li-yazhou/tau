@@ -1,6 +1,16 @@
 import { randomUUID } from "node:crypto";
-import type { ContentBlock, LLMProvider, Message, ReasoningEffort } from "@tau/ai";
+import {
+  getTauErrorCode,
+  isTauError,
+  TauError,
+  type ContentBlock,
+  type LLMProvider,
+  type Message,
+  type ReasoningEffort,
+  type TauErrorCode,
+} from "@tau/ai";
 import type { ExtensionRegistry } from "../extensions/registry.js";
+import type { ExtensionCommandContext } from "../extensions/types.js";
 import { SessionGrantStore } from "../security/grants.js";
 import { DefaultSecurityPolicy } from "../security/policy.js";
 import {
@@ -132,6 +142,7 @@ export class TauAgent implements AgentRuntime {
   private mode: ExecutionMode;
   private leafId: string | null = null;
   private activeAbortController: AbortController | null = null;
+  private lastExtensionSystemContext = "";
 
   constructor(config: AgentLoopConfig) {
     this.provider = config.provider;
@@ -184,9 +195,24 @@ export class TauAgent implements AgentRuntime {
 
   setMode(mode: ExecutionMode): void {
     if (this.isRunning()) {
-      throw new Error("Cannot change execution mode while a run is in progress");
+      throw new TauError("INVALID_STATE", "Cannot change execution mode while a run is in progress");
     }
     this.mode = mode;
+  }
+
+  getExtensions(): ExtensionRegistry | undefined {
+    return this.extensions;
+  }
+
+  getCommandContext(): ExtensionCommandContext {
+    return {
+      cwd: this.cwd,
+      mode: this.mode,
+      model: this.model,
+      provider: this.providerLabel,
+      ...(this.profile !== undefined ? { profile: this.profile } : {}),
+      messages: this.messages,
+    };
   }
 
   getSessionGrants(): SessionGrantReaderWriter {
@@ -225,10 +251,19 @@ export class TauAgent implements AgentRuntime {
     const projectedMessages = this.pruner
       ? this.pruner.projectCurrent(this.messages)
       : this.messages;
+    const addendumParts: string[] = [];
+    if (this.mode === "plan") {
+      addendumParts.push(PLAN_MODE_SYSTEM_ADDENDUM);
+    }
+    if (this.lastExtensionSystemContext) {
+      addendumParts.push(this.lastExtensionSystemContext);
+    }
+    const systemPromptAddendum = addendumParts.length > 0 ? addendumParts.join("\n\n") : undefined;
+
     return inspectContextBudget({
       systemPrompt: this.systemPrompt,
       ...(this.systemPromptSections ? { systemPromptSections: this.systemPromptSections } : {}),
-      ...(this.mode === "plan" ? { systemPromptAddendum: PLAN_MODE_SYSTEM_ADDENDUM } : {}),
+      ...(systemPromptAddendum ? { systemPromptAddendum } : {}),
       tools: toolDefs,
       messages: this.messages,
       projectedMessages,
@@ -244,7 +279,7 @@ export class TauAgent implements AgentRuntime {
    */
   async switchModel(options: SwitchModelOptions): Promise<void> {
     if (this.isRunning()) {
-      throw new Error("Cannot switch model while a run is in progress");
+      throw new TauError("INVALID_STATE", "Cannot switch model while a run is in progress");
     }
     this.provider = options.provider;
     this.model = options.model;
@@ -343,7 +378,7 @@ export class TauAgent implements AgentRuntime {
 
   async checkout(entryId: string): Promise<void> {
     if (!this.sessionStore) {
-      throw new Error("Cannot checkout: no SessionStore configured");
+      throw new TauError("INVALID_STATE", "Cannot checkout: no SessionStore configured");
     }
     await this.sessionStore.checkout(entryId);
     const rebuilt = await this.sessionStore.buildContext(entryId);
@@ -451,16 +486,18 @@ export class TauAgent implements AgentRuntime {
       typeof prompt === "string" ? [{ type: "text", text: prompt }] : [...prompt];
 
     if (this.supportsImages === false && promptContent.some((b) => b.type === "image")) {
+      const visionError = new TauError(
+        "INVALID_STATE",
+        `Model "${this.model}" is configured without vision support (vision: false); switch to a vision-capable profile with /model or remove the image.`
+      );
       yield {
         type: "llm_event",
         event: {
           type: "error",
-          error: new Error(
-            `Model "${this.model}" is configured without vision support (vision: false); switch to a vision-capable profile with /model or remove the image.`
-          ),
+          error: visionError,
         },
       };
-      yield { type: "turn_end", reason: "error" };
+      yield { type: "turn_end", reason: "error", errorCode: "INVALID_STATE" };
       return;
     }
 
@@ -489,7 +526,7 @@ export class TauAgent implements AgentRuntime {
     try {
       for (let turn = 0; turn < this.maxTurns; turn++) {
         if (signal.aborted) {
-          yield { type: "turn_end", reason: "aborted" };
+          yield { type: "turn_end", reason: "aborted", errorCode: "ABORTED" };
           return;
         }
 
@@ -500,6 +537,24 @@ export class TauAgent implements AgentRuntime {
           this.mode === "plan"
             ? `${this.systemPrompt}\n${PLAN_MODE_SYSTEM_ADDENDUM}`
             : this.systemPrompt;
+
+        let ephemeralContextChunks: readonly string[] = [];
+        if (this.extensions) {
+          const contributions = await this.extensions.collectContextContributions({
+            cwd: this.cwd,
+            mode: this.mode,
+            model: this.model,
+            turnIndex: turn,
+            messages: this.messages,
+          });
+          if (contributions.systemChunks.length > 0) {
+            this.lastExtensionSystemContext = contributions.systemChunks.join("\n\n");
+            callSystemPrompt = `${callSystemPrompt}\n\n${this.lastExtensionSystemContext}`;
+          } else {
+            this.lastExtensionSystemContext = "";
+          }
+          ephemeralContextChunks = contributions.ephemeralChunks;
+        }
 
         const staticExtraTokens =
           estimateTextTokens(callSystemPrompt) + estimateToolsTokens(toolDefs);
@@ -518,6 +573,10 @@ export class TauAgent implements AgentRuntime {
         if (this.compactor?.shouldCompact(callMessages)) {
           await this.compactNow(signal);
           callMessages = this.messages;
+        }
+
+        if (ephemeralContextChunks.length > 0) {
+          callMessages = appendEphemeralContext(callMessages, ephemeralContextChunks);
         }
 
         const turnId = randomUUID();
@@ -552,12 +611,17 @@ export class TauAgent implements AgentRuntime {
         }
 
         if (signal.aborted) {
-          yield { type: "turn_end", reason: "aborted" };
+          yield { type: "turn_end", reason: "aborted", errorCode: "ABORTED" };
           return;
         }
 
         if (streamError || !assistantMessage) {
-          yield { type: "turn_end", reason: "error" };
+          const errorCode = getTauErrorCode(streamError);
+          yield {
+            type: "turn_end",
+            reason: "error",
+            ...(errorCode ? { errorCode } : {}),
+          };
           return;
         }
 
@@ -642,7 +706,7 @@ export class TauAgent implements AgentRuntime {
               content: toolResultBlocks,
               timestamp: Date.now(),
             });
-            yield { type: "turn_end", reason: "aborted" };
+            yield { type: "turn_end", reason: "aborted", errorCode: "ABORTED" };
             return;
           }
 
@@ -737,10 +801,12 @@ export class TauAgent implements AgentRuntime {
             result = {
               content: `[SECURITY BLOCKED] ${policyDecision.reason}`,
               isError: true,
+              errorCode: "SECURITY_HARD_DENY",
             };
           } else {
             let approved = true;
             let denialMessage = "";
+            let denialErrorCode: TauErrorCode = "APPROVAL_DENIED";
 
             if (policyDecision.action === "ask") {
               const grantKey = policyDecision.request.grantKey;
@@ -748,6 +814,7 @@ export class TauAgent implements AgentRuntime {
                 approved = true;
               } else if (!this.approvalHandler) {
                 approved = false;
+                denialErrorCode = "SECURITY_HARD_DENY";
                 denialMessage = `[SECURITY BLOCKED] ${policyDecision.request.reason} (Fail-Closed: no approval handler configured).`;
               } else {
                 try {
@@ -755,15 +822,22 @@ export class TauAgent implements AgentRuntime {
                   const outcome = normalizeApprovalOutcome(rawDecision);
                   if (signal.aborted || outcome === "deny") {
                     approved = false;
+                    denialErrorCode = signal.aborted ? "ABORTED" : "APPROVAL_DENIED";
                     denialMessage = `[APPROVAL DENIED] ${policyDecision.request.summary}: user denied approval. Stop and ask the user how to proceed instead of trying alternative commands or workarounds for the same goal.`;
                   } else if (outcome === "allow_session" && grantKey) {
                     this.sessionGrants.grant(grantKey);
                   }
                 } catch (err) {
                   approved = false;
-                  denialMessage = `[SECURITY BLOCKED] Approval handler failed (Fail-Closed): ${
-                    err instanceof Error ? err.message : String(err)
-                  }`;
+                  if (isTauError(err, "APPROVAL_TIMEOUT")) {
+                    denialErrorCode = "APPROVAL_TIMEOUT";
+                    denialMessage = `[APPROVAL TIMEOUT] ${policyDecision.request.summary}: approval request timed out (Fail-Closed).`;
+                  } else {
+                    denialErrorCode = getTauErrorCode(err) ?? "SECURITY_HARD_DENY";
+                    denialMessage = `[SECURITY BLOCKED] Approval handler failed (Fail-Closed): ${
+                      err instanceof Error ? err.message : String(err)
+                    }`;
+                  }
                 }
               }
             }
@@ -772,6 +846,7 @@ export class TauAgent implements AgentRuntime {
               result = {
                 content: denialMessage,
                 isError: true,
+                errorCode: denialErrorCode,
               };
             } else {
               const extDecision = this.extensions
@@ -785,11 +860,13 @@ export class TauAgent implements AgentRuntime {
                 result = {
                   content: extDecision.reason,
                   isError: true,
+                  errorCode: "APPROVAL_DENIED",
                 };
               } else if (!tool) {
                 result = {
                   content: `Unknown tool: "${toolUse.name}"`,
                   isError: true,
+                  errorCode: "TOOL_VALIDATION",
                 };
               } else {
                 result = yield* runToolWithProgress(tool, toolUse.id, toolUse.input, {
@@ -849,7 +926,7 @@ export class TauAgent implements AgentRuntime {
         });
 
         if (doomHaltMessage !== undefined) {
-          yield { type: "turn_end", reason: "doom_loop" };
+          yield { type: "turn_end", reason: "doom_loop", errorCode: "DOOM_LOOP" };
           return;
         }
       }
@@ -965,9 +1042,13 @@ async function* runReadOnlyBatchConcurrently(
 
       const tool = toolMap.get(toolUse.name);
       if (extDecision.action === "block") {
-        result = { content: extDecision.reason, isError: true };
+        result = { content: extDecision.reason, isError: true, errorCode: "APPROVAL_DENIED" };
       } else if (!tool) {
-        result = { content: `Unknown tool: "${toolUse.name}"`, isError: true };
+        result = {
+          content: `Unknown tool: "${toolUse.name}"`,
+          isError: true,
+          errorCode: "TOOL_VALIDATION",
+        };
       } else {
         result = await executeToolSafely(tool, toolUse.input, {
           cwd: ctx.cwd,
@@ -988,6 +1069,7 @@ async function* runReadOnlyBatchConcurrently(
       result = {
         content: `Tool "${toolUse.name}" failed: ${err instanceof Error ? err.message : String(err)}`,
         isError: true,
+        errorCode: getTauErrorCode(err) ?? "TOOL_EXECUTION",
       };
     }
 
@@ -1023,6 +1105,41 @@ async function* runReadOnlyBatchConcurrently(
 
   await allDone;
   return results.map(
-    (r) => r ?? { content: "Concurrent tool execution produced no result.", isError: true }
+    (r) =>
+      r ?? {
+        content: "Concurrent tool execution produced no result.",
+        isError: true,
+        errorCode: "TOOL_EXECUTION",
+      }
   );
+}
+
+/**
+ * Appends ephemeral turn-only extension context blocks to the tail of the outgoing LLM request
+ * without mutating `this.messages` or persisted history, preserving Prompt Cache prefixes.
+ */
+function appendEphemeralContext(
+  messages: readonly Message[],
+  chunks: readonly string[]
+): Message[] {
+  const combined = chunks.join("\n\n");
+  if (!combined) {
+    return [...messages];
+  }
+  const block: ContentBlock = { type: "text", text: combined };
+  const copy = [...messages];
+  const last = copy[copy.length - 1];
+  if (last && last.role === "user") {
+    copy[copy.length - 1] = {
+      ...last,
+      content: [...last.content, block],
+    };
+  } else {
+    copy.push({
+      role: "user",
+      content: [block],
+      timestamp: Date.now(),
+    });
+  }
+  return copy;
 }

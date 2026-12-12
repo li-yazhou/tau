@@ -2,7 +2,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
-import { TAU_VERSION } from "@tau/core";
+import { TAU_VERSION, TauError } from "@tau/core";
 import type {
   HttpMCPServerConfig,
   MCPCallToolResult,
@@ -278,7 +278,11 @@ export class RemoteMcpClient implements McpClient {
 
   private requireClient(): Client {
     if (!this.client || !this.connected || this.closed) {
-      throw new Error(`Remote MCP server "${this.config.name}" is not connected`);
+      throw new TauError(
+        "MCP_DISCONNECTED",
+        `Remote MCP server "${this.config.name}" is not connected`,
+        { details: { server: this.config.name } }
+      );
     }
     return this.client;
   }

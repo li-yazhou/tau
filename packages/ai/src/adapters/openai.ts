@@ -1,3 +1,4 @@
+import { classifyProviderError, TauError } from "../errors.js";
 import type { LLMProvider, LLMStreamParams } from "../provider.js";
 import type { ContentBlock, LLMStreamEvent, Message, TokenUsage } from "../types.js";
 import { parseSSEStream } from "./sse.js";
@@ -103,7 +104,7 @@ export class OpenAIProvider implements LLMProvider {
       if (params.signal.aborted) {
         return;
       }
-      yield { type: "error", error: err instanceof Error ? err : new Error(String(err)) };
+      yield { type: "error", error: classifyProviderError(err, { provider: this.name }) };
       return;
     }
 
@@ -111,13 +112,22 @@ export class OpenAIProvider implements LLMProvider {
       const errorText = await response.text().catch(() => "");
       yield {
         type: "error",
-        error: new Error(`OpenAI API error (${response.status}): ${errorText || response.statusText}`),
+        error: classifyProviderError(
+          new Error(`OpenAI API error (${response.status}): ${errorText || response.statusText}`),
+          { status: response.status, provider: this.name }
+        ),
       };
       return;
     }
 
     if (!response.body) {
-      yield { type: "error", error: new Error("OpenAI API returned an empty response body") };
+      yield {
+        type: "error",
+        error: new TauError("PROVIDER_SERVER", "OpenAI API returned an empty response body", {
+          retryable: true,
+          details: { provider: this.name },
+        }),
+      };
       return;
     }
 
@@ -191,7 +201,7 @@ export class OpenAIProvider implements LLMProvider {
       if (params.signal.aborted) {
         return;
       }
-      yield { type: "error", error: err instanceof Error ? err : new Error(String(err)) };
+      yield { type: "error", error: classifyProviderError(err, { provider: this.name }) };
       return;
     }
 

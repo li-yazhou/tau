@@ -265,6 +265,7 @@ describe("StdioMcpClient & rawInputSchema passthrough", () => {
       expect(formatMcpCallResult(failRes)).toEqual({
         content: "Upstream tool error occurred",
         isError: true,
+        errorCode: "TOOL_EXECUTION",
       });
 
       await expect(client.callTool("nonexistent", {})).rejects.toThrow(/Unknown tool/);
@@ -274,6 +275,10 @@ describe("StdioMcpClient & rawInputSchema passthrough", () => {
     }
 
     expect(client.isConnected()).toBe(false);
+    await expect(client.callTool("echo", { text: "after-close" })).rejects.toMatchObject({
+      name: "TauError",
+      code: "MCP_DISCONNECTED",
+    });
   });
 
   it("rejects immediately on timeout, AbortSignal, and unexpected child crash", async () => {

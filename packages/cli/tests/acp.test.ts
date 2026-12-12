@@ -6,7 +6,7 @@ import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 import type { ContentBlock, LLMProvider, LLMStreamEvent, LLMStreamParams, Message } from "@tau/ai";
-import { defineTool, JsonlSessionStore, TauAgent } from "@tau/core";
+import { defineTool, ExtensionRegistry, JsonlSessionStore, TauAgent } from "@tau/core";
 import {
   createBashTool,
   editTool,
@@ -661,6 +661,94 @@ describe("ACP Stdio Surface (src/surfaces/acp.ts)", () => {
       expect(receivedUserMessages[1]?.length).toBeGreaterThanOrEqual(3);
     } finally {
       harness2.close();
+    }
+  });
+
+  it("advertises and executes extension slash commands (output and prompt expansion) over ACP", async () => {
+    const receivedPrompts: string[] = [];
+    const provider = scriptedProvider([
+      (params) => {
+        const last = params.messages[params.messages.length - 1];
+        const text =
+          last?.content
+            .filter((b): b is Extract<typeof b, { type: "text" }> => b.type === "text")
+            .map((b) => b.text)
+            .join("") ?? "";
+        receivedPrompts.push(text);
+        return [
+          { type: "text_delta", delta: `Expanded handled: ${text}` },
+          doneMsg([{ type: "text", text: `Expanded handled: ${text}` }]),
+        ];
+      },
+    ]);
+
+    const extensions = new ExtensionRegistry();
+    await extensions.useScoped((api) => {
+      api.registerCommand({
+        name: "ping",
+        description: "Return immediate pong output",
+        handler: (args) => ({ output: `pong:${args || "ok"}` }),
+      });
+      api.registerCommand({
+        name: "review",
+        description: "Expand into a review prompt",
+        usage: "<target>",
+        handler: (args) => ({ prompt: `Review target: ${args || "HEAD"}` }),
+      });
+    });
+
+    const harness = new AcpTestHarness(({ cwd, onApproval }) => ({
+      agent: new TauAgent({
+        provider,
+        model: "mock-model",
+        systemPrompt: "sys",
+        cwd,
+        extensions,
+        security: { onApproval },
+      }),
+    }));
+
+    try {
+      const newRes = await harness.request(1, "session/new", { cwd: workDir });
+      const sessionId = (newRes.result as { sessionId: string }).sessionId;
+
+      const cmdUpdate = harness.received.find(
+        (f) =>
+          f.method === "session/update" &&
+          (f.params as { update?: { sessionUpdate?: string } })?.update?.sessionUpdate ===
+            "available_commands_update"
+      );
+      const available = (
+        cmdUpdate?.params as {
+          update: { availableCommands: Array<{ name: string; input?: { hint: string } }> };
+        }
+      )?.update.availableCommands;
+      expect(available?.some((c) => c.name === "ping")).toBe(true);
+      expect(available?.some((c) => c.name === "review" && c.input?.hint === "<target>")).toBe(true);
+
+      // Pure output command does not hit LLM
+      const pingRes = await harness.request(2, "session/prompt", {
+        sessionId,
+        prompt: [{ type: "text", text: "/ping world" }],
+      });
+      expect(pingRes.result).toEqual({ stopReason: "end_turn" });
+      expect(receivedPrompts).toHaveLength(0);
+      const pingChunks = harness.received
+        .filter((f) => f.method === "session/update")
+        .map((f) => (f.params as { update: { sessionUpdate: string; content?: { text?: string } } }).update)
+        .filter((u) => u.sessionUpdate === "agent_message_chunk")
+        .map((u) => u.content?.text ?? "");
+      expect(pingChunks.join("\n")).toContain("pong:world");
+
+      // Prompt-expansion command dispatches expanded prompt to LLM
+      const reviewRes = await harness.request(3, "session/prompt", {
+        sessionId,
+        prompt: [{ type: "text", text: "/review src/index.ts" }],
+      });
+      expect(reviewRes.result).toEqual({ stopReason: "end_turn" });
+      expect(receivedPrompts).toEqual(["Review target: src/index.ts"]);
+    } finally {
+      harness.close();
     }
   });
 });

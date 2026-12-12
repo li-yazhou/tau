@@ -5,7 +5,14 @@ import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, it } from "vitest";
 import type { LLMProvider, LLMStreamEvent, LLMStreamParams } from "@tau/ai";
-import { AttachmentStore, DefaultSecurityPolicy, SessionCompactor, TauAgent } from "@tau/core";
+import {
+  AttachmentStore,
+  DefaultSecurityPolicy,
+  ExtensionRegistry,
+  SessionCompactor,
+  TauAgent,
+  TauError,
+} from "@tau/core";
 import {
   ApprovalCoordinator,
   AskUserCoordinator,
@@ -1253,5 +1260,143 @@ describe("Unified Diff approval preview & Snapshot-First Hono Control Plane", ()
     }
     expect(receivedAnswerText).toBe("User answer: Markdown");
     expect(askUser.pendingCount).toBe(0);
+  });
+
+  it("exposes GET/POST /sessions/:id/commands, propagates SSE error code, and marks approval timeouts as APPROVAL_TIMEOUT", async () => {
+    const cwd = makeTempDir("tau-server-commands-");
+    const extensions = new ExtensionRegistry();
+    await extensions.useScoped((api) => {
+      api.registerCommand({
+        name: "status",
+        description: "Print quick status",
+        handler: (_args, ctx) => ({ output: `mode=${ctx.mode}, model=${ctx.model}` }),
+      });
+      api.registerCommand({
+        name: "ask-llm",
+        description: "Expand prompt and run",
+        handler: (args) => ({ prompt: `Expanded: ${args}` }),
+      });
+    });
+
+    const receivedPrompts: string[] = [];
+    const provider: LLMProvider = {
+      name: "mock-cmd-provider",
+      async *stream(params: LLMStreamParams): AsyncIterable<LLMStreamEvent> {
+        const last = params.messages[params.messages.length - 1];
+        const text =
+          last?.content
+            .filter((b): b is Extract<typeof b, { type: "text" }> => b.type === "text")
+            .map((b) => b.text)
+            .join("") ?? "";
+        receivedPrompts.push(text);
+        if (text === "trigger-rate-limit") {
+          yield {
+            type: "error",
+            error: new TauError("PROVIDER_RATE_LIMIT", "Rate limited", { status: 429 }),
+          };
+          return;
+        }
+        yield {
+          type: "message_done",
+          message: {
+            role: "assistant",
+            model: "m",
+            timestamp: Date.now(),
+            content: [{ type: "text", text: "ok" }],
+          },
+        };
+      },
+    };
+
+    const agent = new TauAgent({
+      provider,
+      model: "m",
+      systemPrompt: "sys",
+      cwd,
+      extensions,
+    });
+    const app = createTauApp({ agent, cwd, model: "m", provider: "mock" });
+
+    // 1. GET /sessions/default/commands lists extension commands
+    const listRes = await app.request("/sessions/default/commands");
+    expect(listRes.status).toBe(200);
+    const listJson = (await listRes.json()) as {
+      commands: Array<{ name: string; description: string; source: string }>;
+    };
+    expect(listJson.commands.map((c) => c.name)).toEqual(["status", "ask-llm"]);
+
+    // 2. POST /sessions/default/commands executes local output command
+    const statusRes = await app.request("/sessions/default/commands", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "status" }),
+    });
+    expect(statusRes.status).toBe(200);
+    expect(await statusRes.json()).toMatchObject({
+      command: "status",
+      output: "mode=code, model=m",
+      dispatched: false,
+    });
+
+    // 3. POST /sessions/default/commands dispatches prompt-expansion command asynchronously
+    const expandRes = await app.request("/sessions/default/commands", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "ask-llm", args: "hello" }),
+    });
+    expect(expandRes.status).toBe(202);
+    const expandDeadline = Date.now() + 2_000;
+    while (agent.isRunning() && Date.now() < expandDeadline) {
+      await new Promise((r) => setTimeout(r, 15));
+    }
+    expect(receivedPrompts).toContain("Expanded: hello");
+
+    // 4. Structured error code is forwarded on SSE error envelope
+    const sseAc = new AbortController();
+    const sseRes = await app.request("/sessions/default/events", { signal: sseAc.signal });
+    expect(sseRes.status).toBe(200);
+    const reader = sseRes.body!.getReader();
+    const decoder = new TextDecoder();
+
+    const errRunRes = await app.request("/sessions/default/run", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ prompt: "trigger-rate-limit", async: true }),
+    });
+    expect(errRunRes.status).toBe(202);
+
+    let sseBuffer = "";
+    try {
+      const errDeadline = Date.now() + 2_000;
+      while (!sseBuffer.includes("event: error") && Date.now() < errDeadline) {
+        const chunk = await reader.read();
+        if (chunk.done) break;
+        sseBuffer += decoder.decode(chunk.value, { stream: true });
+      }
+    } finally {
+      sseAc.abort();
+      await reader.cancel().catch(() => {});
+    }
+    expect(sseBuffer).toContain("event: error");
+    expect(sseBuffer).toContain('"code":"PROVIDER_RATE_LIMIT"');
+
+    // 5. ApprovalCoordinator.createApprovalHandler() signals APPROVAL_TIMEOUT on timeout
+    const timeoutCoordinator = new ApprovalCoordinator({ timeoutMs: 40 });
+    const handler = timeoutCoordinator.createApprovalHandler();
+    await expect(
+      handler(
+        {
+          toolName: "write",
+          riskLevel: "write",
+          summary: "write x.txt",
+          reason: "test",
+          details: "x.txt",
+        },
+        new AbortController().signal
+      )
+    ).rejects.toMatchObject({
+      name: "TauError",
+      code: "APPROVAL_TIMEOUT",
+    });
   });
 });

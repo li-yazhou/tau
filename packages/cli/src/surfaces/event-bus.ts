@@ -1,4 +1,4 @@
-import type { Message, ReasoningEffort } from "@tau/ai";
+import type { Message, ReasoningEffort, TauErrorCode } from "@tau/ai";
 import type { AgentEvent, ExecutionMode, SessionEntry, SessionStats } from "@tau/core";
 import type {
   ModelProfileInfo,
@@ -68,7 +68,7 @@ export type SessionSseEnvelope =
   | { readonly type: "snapshot"; readonly data: SessionSnapshot }
   | { readonly type: "agent_event"; readonly event: AgentEvent }
   | { readonly type: "session_updated"; readonly data: SessionUpdatePayload }
-  | { readonly type: "error"; readonly message: string };
+  | { readonly type: "error"; readonly message: string; readonly code?: TauErrorCode };
 
 export type SessionEventListener = (envelope: SessionSseEnvelope) => void;
 

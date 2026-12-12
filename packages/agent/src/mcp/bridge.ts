@@ -3,6 +3,7 @@ import { join, resolve } from "node:path";
 import { z } from "zod";
 import {
   defineTool,
+  getTauErrorCode,
   type AgentTool,
   type ExtensionRegistry,
   type TauExtension,
@@ -340,7 +341,7 @@ export function formatMcpCallResult(result: MCPCallToolResult): ToolResult {
 
   return {
     content,
-    ...(result.isError ? { isError: true } : {}),
+    ...(result.isError ? { isError: true, errorCode: "TOOL_EXECUTION" as const } : {}),
   };
 }
 
@@ -606,6 +607,7 @@ export class McpManager {
           return {
             content: `Failed to read MCP resource "${args.uri}" from "${args.server}": ${err instanceof Error ? err.message : String(err)}`,
             isError: true,
+            errorCode: getTauErrorCode(err) ?? "TOOL_EXECUTION",
           };
         }
       },

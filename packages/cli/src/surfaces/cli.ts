@@ -8,6 +8,7 @@ import {
   DynamicExtensionManager,
   ExtensionRegistry,
   formatContextBudgetReport,
+  getTauErrorCode,
   JsonlSessionStore,
   listBackups,
   loadProjectContext,
@@ -121,6 +122,9 @@ export async function runInteractiveCli(options: InteractiveCliOptions = {}): Pr
       output.write(
         `\n${RED}[extension error in ${event}]${RESET} ${err instanceof Error ? err.message : String(err)}\n`
       );
+    },
+    onWarning: (message) => {
+      output.write(`${YELLOW}[extension warning]${RESET} ${message}\n`);
     },
   });
   const extensionManager = new DynamicExtensionManager(cwd, extensions, {
@@ -762,8 +766,52 @@ export async function runInteractiveCli(options: InteractiveCliOptions = {}): Pr
         }
         continue;
       }
+      if (trimmed === "/help") {
+        output.write(`${GREEN}Built-in commands:${RESET}\n`);
+        output.write(
+          `  /plan  /code  /mode  /model [profile]  /context  /stats  /compact\n` +
+            `  /backups [n]  /undo [id]  /grants [clear]  /todos  /tree  /checkout <id>\n` +
+            `  /remember [note]  /skills  /mcp  /reload  /history  /exit\n`
+        );
+        const extCommands = extensions.getRegisteredCommands();
+        if (extCommands.length > 0) {
+          output.write(`${GREEN}Extension commands (${extCommands.length}):${RESET}\n`);
+          for (const cmd of extCommands) {
+            const usage = cmd.usage ? ` ${cmd.usage}` : "";
+            output.write(`  /${CYAN}${cmd.name}${RESET}${DIM}${usage}${RESET} — ${cmd.description}\n`);
+          }
+        }
+        continue;
+      }
 
-      const promptWithImages = buildPromptWithImageMentions(trimmed, {
+      let effectiveInput = trimmed;
+      if (trimmed.startsWith("/")) {
+        const spaceIdx = trimmed.indexOf(" ");
+        const rawCmd = spaceIdx === -1 ? trimmed.slice(1) : trimmed.slice(1, spaceIdx);
+        const cmdArgs = spaceIdx === -1 ? "" : trimmed.slice(spaceIdx + 1).trim();
+        const extCmd = extensions.getCommand(rawCmd);
+        if (extCmd) {
+          const cmdResult = await extensions.executeCommand(
+            extCmd.name,
+            cmdArgs,
+            agent.getCommandContext()
+          );
+          if (cmdResult.error) {
+            output.write(`${RED}${cmdResult.error}${RESET}\n`);
+            continue;
+          }
+          if (cmdResult.output) {
+            output.write(`${cmdResult.output}\n`);
+          }
+          if (cmdResult.prompt && cmdResult.prompt.trim().length > 0) {
+            effectiveInput = cmdResult.prompt;
+          } else {
+            continue;
+          }
+        }
+      }
+
+      const promptWithImages = buildPromptWithImageMentions(effectiveInput, {
         cwd,
         attachments: runtime.attachments,
       });
@@ -780,7 +828,7 @@ export async function runInteractiveCli(options: InteractiveCliOptions = {}): Pr
         output.write(`${DIM}[attached ${promptWithImages.images.length} image(s): ${names}]${RESET}\n`);
       }
       const agentPrompt: AgentPrompt =
-        promptWithImages.images.length > 0 ? promptWithImages.blocks : trimmed;
+        promptWithImages.images.length > 0 ? promptWithImages.blocks : effectiveInput;
 
       isRunningTurn = true;
       abortRequested = false;
@@ -829,7 +877,9 @@ export async function runInteractiveCli(options: InteractiveCliOptions = {}): Pr
                 }
                 output.write(ev.delta);
               } else if (ev.type === "error") {
-                output.write(`\n${RED}[LLM Error] ${ev.error.message}${RESET}\n`);
+                const code = getTauErrorCode(ev.error);
+                const tag = code ? `LLM Error · ${code}` : "LLM Error";
+                output.write(`\n${RED}[${tag}] ${ev.error.message}${RESET}\n`);
               }
               break;
             }

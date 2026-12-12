@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import {
   normalizeApprovalOutcome,
+  TauError,
   type AgentEvent,
   type ApprovalHandler,
   type ApprovalOutcome,
@@ -36,7 +37,7 @@ export interface ApprovalCoordinatorOptions {
 
 interface PendingEntry {
   readonly snapshot: PendingApprovalSnapshot;
-  readonly resolve: (outcome: ApprovalOutcome) => void;
+  readonly resolve: (outcome: ApprovalOutcome, reason?: "user" | "timeout" | "abort") => void;
   readonly timer: NodeJS.Timeout;
   readonly cleanupAbort: () => void;
 }
@@ -75,12 +76,29 @@ export class ApprovalCoordinator {
   }
 
   createApprovalHandler(): ApprovalHandler {
-    return (req, signal) => this.requestApproval(req, signal);
+    return async (req, signal) => {
+      const { outcome, reason } = await this.requestApprovalInternal(req, signal);
+      if (reason === "timeout") {
+        throw new TauError(
+          "APPROVAL_TIMEOUT",
+          `Approval request "${req.summary}" timed out after ${this.timeoutMs}ms`,
+          { details: { toolName: req.toolName, timeoutMs: this.timeoutMs } }
+        );
+      }
+      return outcome;
+    };
   }
 
   requestApproval(req: ApprovalRequest, signal: AbortSignal): Promise<ApprovalOutcome> {
+    return this.requestApprovalInternal(req, signal).then((res) => res.outcome);
+  }
+
+  private requestApprovalInternal(
+    req: ApprovalRequest,
+    signal: AbortSignal
+  ): Promise<{ readonly outcome: ApprovalOutcome; readonly reason: "user" | "timeout" | "abort" }> {
     if (signal.aborted) {
-      return Promise.resolve("deny");
+      return Promise.resolve({ outcome: "deny", reason: "abort" });
     }
 
     const approvalId = `appr_${randomUUID().replace(/-/g, "").slice(0, 12)}`;
@@ -101,8 +119,14 @@ export class ApprovalCoordinator {
       ...(req.diff ? { diff: req.diff } : {}),
     };
 
-    return new Promise<ApprovalOutcome>((resolvePromise) => {
-      const settle = (outcome: ApprovalOutcome): void => {
+    return new Promise<{
+      readonly outcome: ApprovalOutcome;
+      readonly reason: "user" | "timeout" | "abort";
+    }>((resolvePromise) => {
+      const settle = (
+        outcome: ApprovalOutcome,
+        reason: "user" | "timeout" | "abort" = "user"
+      ): void => {
         const entry = this.pending.get(approvalId);
         if (!entry) return;
         this.pending.delete(approvalId);
@@ -114,16 +138,16 @@ export class ApprovalCoordinator {
           approved: outcome !== "deny",
           outcome,
         });
-        resolvePromise(outcome);
+        resolvePromise({ outcome, reason });
       };
 
       const timer = setTimeout(() => {
-        settle("deny");
+        settle("deny", "timeout");
       }, this.timeoutMs);
       timer.unref();
 
       const onAbort = (): void => {
-        settle("deny");
+        settle("deny", "abort");
       };
       signal.addEventListener("abort", onAbort, { once: true });
 

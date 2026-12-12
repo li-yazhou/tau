@@ -1,5 +1,5 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { TAU_VERSION } from "@tau/core";
+import { TAU_VERSION, TauError } from "@tau/core";
 import type {
   JsonRpcNotification,
   JsonRpcRequest,
@@ -106,7 +106,11 @@ export class StdioMcpClient implements McpClient {
     child.on("error", (err) => {
       this.connected = false;
       this.rejectAllPending(
-        new Error(`MCP server "${this.config.name}" process error: ${err.message}`)
+        new TauError(
+          "MCP_DISCONNECTED",
+          `MCP server "${this.config.name}" process error: ${err.message}`,
+          { cause: err, details: { server: this.config.name } }
+        )
       );
     });
 
@@ -117,7 +121,11 @@ export class StdioMcpClient implements McpClient {
       }
       const detail = sig ? `signal ${sig}` : `exit code ${code ?? "unknown"}`;
       this.rejectAllPending(
-        new Error(`MCP server "${this.config.name}" exited unexpectedly (${detail})`)
+        new TauError(
+          "MCP_DISCONNECTED",
+          `MCP server "${this.config.name}" exited unexpectedly (${detail})`,
+          { details: { server: this.config.name, code, signal: sig } }
+        )
       );
     });
 
@@ -348,12 +356,16 @@ export class StdioMcpClient implements McpClient {
     const child = this.child;
     if (this.closed || !child || child.killed || child.exitCode !== null) {
       return Promise.reject(
-        new Error(`MCP server "${this.config.name}" is not running`)
+        new TauError("MCP_DISCONNECTED", `MCP server "${this.config.name}" is not running`, {
+          details: { server: this.config.name },
+        })
       );
     }
     if (signal?.aborted) {
       return Promise.reject(
-        new Error(`MCP request "${method}" to "${this.config.name}" was aborted`)
+        new TauError("ABORTED", `MCP request "${method}" to "${this.config.name}" was aborted`, {
+          details: { server: this.config.name, method },
+        })
       );
     }
 
@@ -388,7 +400,9 @@ export class StdioMcpClient implements McpClient {
         entry.cleanupAbort();
         this.sendCancelNotification(id, "Aborted by caller");
         rejectPromise(
-          new Error(`MCP request "${method}" to "${this.config.name}" was aborted`)
+          new TauError("ABORTED", `MCP request "${method}" to "${this.config.name}" was aborted`, {
+            details: { server: this.config.name, method },
+          })
         );
       };
 
@@ -414,7 +428,11 @@ export class StdioMcpClient implements McpClient {
             clearTimeout(entry.timer);
             entry.cleanupAbort();
             rejectPromise(
-              new Error(`Failed to write to MCP server "${this.config.name}": ${err.message}`)
+              new TauError(
+                "MCP_DISCONNECTED",
+                `Failed to write to MCP server "${this.config.name}": ${err.message}`,
+                { cause: err, details: { server: this.config.name } }
+              )
             );
           }
         });
@@ -453,7 +471,11 @@ export class StdioMcpClient implements McpClient {
     }
     this.closed = true;
     this.connected = false;
-    this.rejectAllPending(new Error(`MCP client "${this.config.name}" closed`));
+    this.rejectAllPending(
+      new TauError("MCP_DISCONNECTED", `MCP client "${this.config.name}" closed`, {
+        details: { server: this.config.name },
+      })
+    );
 
     const child = this.child;
     this.child = null;

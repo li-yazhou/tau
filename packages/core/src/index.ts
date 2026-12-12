@@ -1,3 +1,10 @@
+export {
+  classifyProviderError,
+  getTauErrorCode,
+  isTauError,
+  TauError,
+} from "@tau/ai";
+export type { TauErrorCode, TauErrorOptions } from "@tau/ai";
 export { getTauVersion, TAU_VERSION } from "./version.js";
 export {
   defineTool,
@@ -118,8 +125,11 @@ export type {
 } from "./session/context-budget.js";
 export type { SessionEntry } from "./session/types.js";
 export type { SessionStore } from "./session/store.js";
-export { ExtensionRegistry } from "./extensions/registry.js";
-export type { ExtensionRegistryOptions } from "./extensions/registry.js";
+export { ExtensionRegistry, RESERVED_BUILTIN_COMMANDS } from "./extensions/registry.js";
+export type {
+  CollectedContextContributions,
+  ExtensionRegistryOptions,
+} from "./extensions/registry.js";
 export {
   discoverExtensionFiles,
   DynamicExtensionManager,
@@ -137,8 +147,15 @@ export {
 } from "./extensions/builtin/approval.js";
 export type { ApprovalExtensionOptions, DangerousPattern } from "./extensions/builtin/approval.js";
 export type {
+  ContextProviderPlacement,
   ExtensionAPI,
   ExtensionCleanup,
+  ExtensionCommand,
+  ExtensionCommandContext,
+  ExtensionCommandResult,
+  ExtensionContextProvider,
+  ExtensionContextProviderInput,
+  ExtensionErrorSource,
   ExtensionEventMap,
   HookHandler,
   TauExtension,

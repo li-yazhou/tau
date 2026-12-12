@@ -1,10 +1,11 @@
 import { resolve } from "node:path";
 import type { Readable, Writable } from "node:stream";
-import type { LLMProvider, TokenUsage } from "@tau/ai";
+import type { LLMProvider, TauErrorCode, TokenUsage } from "@tau/ai";
 import {
   composeSystemPromptWithSections,
   DynamicExtensionManager,
   ExtensionRegistry,
+  getTauErrorCode,
   loadProjectContext,
   SessionCompactor,
   SessionTracer,
@@ -44,6 +45,7 @@ export interface PipeToolCallRecord {
   readonly name: string;
   readonly input: Record<string, unknown>;
   readonly isError: boolean;
+  readonly errorCode?: TauErrorCode;
   readonly durationMs: number;
   readonly outputPreview: string;
 }
@@ -68,6 +70,7 @@ export interface PipeRunResult {
   readonly usage: TokenUsage;
   readonly durationMs: number;
   readonly error?: string;
+  readonly errorCode?: TauErrorCode;
 }
 
 export interface PipeRunOptions {
@@ -384,6 +387,7 @@ export async function runPipePrompt(options: PipeRunOptions): Promise<PipeRunRes
     let streamedTextChunks = 0;
     let stopReason: PipeRunResult["stopReason"] = "completed";
     let errorMessage: string | undefined;
+    let errorCode: TauErrorCode | undefined;
     let totalInputTokens = 0;
     let totalOutputTokens = 0;
     let totalCacheReadTokens = 0;
@@ -408,7 +412,9 @@ export async function runPipePrompt(options: PipeRunOptions): Promise<PipeRunRes
             }
           } else if (ev.type === "error") {
             errorMessage = ev.error.message;
-            logStderr(`[tau] LLM error: ${ev.error.message}`);
+            errorCode = getTauErrorCode(ev.error) ?? errorCode;
+            const tag = errorCode ? `LLM error · ${errorCode}` : "LLM error";
+            logStderr(`[tau] ${tag}: ${ev.error.message}`);
           }
           break;
         }
@@ -429,6 +435,7 @@ export async function runPipePrompt(options: PipeRunOptions): Promise<PipeRunRes
             name: event.name,
             input: pendingInputs.get(event.toolUseId) ?? {},
             isError: Boolean(event.result.isError),
+            ...(event.result.errorCode ? { errorCode: event.result.errorCode } : {}),
             durationMs: event.durationMs,
             outputPreview: preview,
           });
@@ -437,6 +444,9 @@ export async function runPipePrompt(options: PipeRunOptions): Promise<PipeRunRes
         }
         case "turn_end": {
           stopReason = event.reason;
+          if (event.errorCode) {
+            errorCode = event.errorCode;
+          }
           break;
         }
         default:
@@ -465,6 +475,7 @@ export async function runPipePrompt(options: PipeRunOptions): Promise<PipeRunRes
       usage,
       durationMs: Date.now() - startMs,
       ...(errorMessage ? { error: errorMessage } : {}),
+      ...(errorCode ? { errorCode } : {}),
     };
 
     if (outputFormat === "json") {

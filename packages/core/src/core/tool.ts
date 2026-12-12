@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { JSONSchemaToolDef } from "@tau/ai";
+import { getTauErrorCode, type JSONSchemaToolDef, type TauErrorCode } from "@tau/ai";
 
 export interface ToolContext {
   readonly cwd: string;
@@ -11,6 +11,8 @@ export interface ToolContext {
 export interface ToolResult {
   content: string;
   isError?: boolean;
+  /** Structured error classification when `isError` is true */
+  errorCode?: TauErrorCode;
   details?: Record<string, unknown>;
 }
 
@@ -149,6 +151,7 @@ export async function executeToolSafely(
     return {
       content: `Invalid arguments for tool "${tool.name}": ${issues}`,
       isError: true,
+      errorCode: "TOOL_VALIDATION",
     };
   }
 
@@ -159,6 +162,7 @@ export async function executeToolSafely(
     return {
       content: `Tool "${tool.name}" failed: ${message}`,
       isError: true,
+      errorCode: getTauErrorCode(err) ?? "TOOL_EXECUTION",
     };
   }
 }

@@ -1,3 +1,4 @@
+import { classifyProviderError, isTauError } from "./errors.js";
 import type { LLMProvider, LLMStreamParams } from "./provider.js";
 import type { LLMStreamEvent } from "./types.js";
 
@@ -23,35 +24,16 @@ export interface RetryPolicy {
   readonly onRetry?: (info: RetryAttemptInfo) => void;
 }
 
-const RETRYABLE_HTTP_STATUS = new Set([408, 409, 429, 500, 502, 503, 504, 529]);
-const RETRYABLE_MESSAGE_PATTERNS: readonly RegExp[] = [
-  /\b(?:fetch failed|network\s*error|socket hang up|econnreset|etimedout|econnrefused|epipe|enotfound|eai_again|und_err_)/i,
-  /\b(?:rate[\s-]?limit|too many requests|overloaded|temporarily unavailable|service unavailable|bad gateway|gateway timeout)\b/i,
-];
-
 /**
  * Classifies transient LLM API/network errors (429, 5xx, network hiccups) as retryable,
  * while never retrying deterministic client errors (400/401/403/404/422) or aborts.
+ * Prefers structured `TauError.retryable` when available.
  */
 export function isDefaultRetryableError(error: Error): boolean {
-  if (error.name === "AbortError") {
-    return false;
+  if (isTauError(error)) {
+    return error.retryable;
   }
-
-  const statusObj = error as Error & { status?: unknown };
-  if (typeof statusObj.status === "number") {
-    return RETRYABLE_HTTP_STATUS.has(statusObj.status);
-  }
-
-  const statusMatch = /\((\d{3})\)|\bstatus(?:\s+code)?[:\s]+(\d{3})\b/i.exec(error.message);
-  if (statusMatch) {
-    const code = Number(statusMatch[1] ?? statusMatch[2]);
-    if (Number.isInteger(code)) {
-      return RETRYABLE_HTTP_STATUS.has(code);
-    }
-  }
-
-  return RETRYABLE_MESSAGE_PATTERNS.some((pattern) => pattern.test(error.message));
+  return classifyProviderError(error).retryable;
 }
 
 function sleepWithAbort(delayMs: number, signal: AbortSignal): Promise<boolean> {
@@ -122,15 +104,16 @@ export class RetryingProvider implements LLMProvider {
           }
 
           if (event.type === "error") {
+            const classified = classifyProviderError(event.error, { provider: this.inner.name });
             const canRetry =
               !emittedOutput &&
               attempt < this.maxRetries &&
-              this.isRetryable(event.error);
+              this.isRetryable(classified);
             if (canRetry) {
-              retryableError = event.error;
+              retryableError = classified;
               break;
             }
-            yield event;
+            yield { type: "error", error: classified };
             return;
           }
 
@@ -141,15 +124,15 @@ export class RetryingProvider implements LLMProvider {
         if (params.signal.aborted) {
           return;
         }
-        const error = err instanceof Error ? err : new Error(String(err));
+        const classified = classifyProviderError(err, { provider: this.inner.name });
         const canRetry =
           !emittedOutput &&
           attempt < this.maxRetries &&
-          this.isRetryable(error);
+          this.isRetryable(classified);
         if (canRetry) {
-          retryableError = error;
+          retryableError = classified;
         } else {
-          yield { type: "error", error };
+          yield { type: "error", error: classified };
           return;
         }
       }

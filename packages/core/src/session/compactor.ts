@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { LLMProvider, Message, ReasoningEffort } from "@tau/ai";
+import type { JSONSchemaToolDef, LLMProvider, Message, ReasoningEffort } from "@tau/ai";
 import type { SessionEntry } from "./types.js";
 
 export interface CompactorOptions {
@@ -14,7 +14,27 @@ const COMPACTION_SYSTEM_PROMPT =
   "You are a concise technical summarizer. Summarize the conversation history into a dense, factual checkpoint preserving key decisions, file paths, tool results, and remaining TODOs. Keep it under 400 words.";
 
 /**
- * Rough token estimator (~4 chars per token for mixed English/code, conservative for CJK).
+ * Rough token estimator for plain text (~3.5 chars per token, conservative for mixed EN/CJK/code).
+ */
+export function estimateTextTokens(text: string): number {
+  if (!text) return 0;
+  return Math.ceil(text.length / 3.5);
+}
+
+/**
+ * Rough token estimator for JSON Schema tool definitions sent in each LLM request.
+ */
+export function estimateToolsTokens(tools: readonly JSONSchemaToolDef[]): number {
+  if (tools.length === 0) return 0;
+  let chars = 0;
+  for (const tool of tools) {
+    chars += tool.name.length + tool.description.length + JSON.stringify(tool.inputSchema).length;
+  }
+  return Math.ceil(chars / 3.5);
+}
+
+/**
+ * Rough token estimator (~3.5 chars per token for mixed English/code, conservative for CJK).
  */
 export function estimateMessagesTokens(messages: readonly Message[]): number {
   let chars = 0;
@@ -65,6 +85,11 @@ export class SessionCompactor {
   /** Model id used for summarization (useful for observability / routing checks) */
   getModel(): string {
     return this.model;
+  }
+
+  /** Configured token threshold above which automatic compaction triggers */
+  getMaxEstimatedTokens(): number {
+    return this.maxEstimatedTokens;
   }
 
   shouldCompact(messages: readonly Message[]): boolean {

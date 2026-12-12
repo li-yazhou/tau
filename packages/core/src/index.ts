@@ -71,16 +71,47 @@ export type { AttachmentStoreOptions } from "./session/attachments.js";
 export {
   appendProjectMemory,
   composeSystemPrompt,
+  composeSystemPromptWithSections,
   discoverProjectInstructions,
   loadProjectContext,
+  parseSystemPromptSections,
   readProjectMemory,
 } from "./session/memory.js";
 export type {
   DiscoverInstructionsOptions,
   ProjectContextBundle,
+  SystemPromptSections,
 } from "./session/memory.js";
-export { estimateMessagesTokens, SessionCompactor } from "./session/compactor.js";
+export {
+  estimateMessagesTokens,
+  estimateTextTokens,
+  estimateToolsTokens,
+  SessionCompactor,
+} from "./session/compactor.js";
 export type { CompactorOptions } from "./session/compactor.js";
+export {
+  extractExistingExternalizedPath,
+  sliceCodePointsHead,
+  sliceCodePointsTail,
+  ToolResultPruner,
+} from "./session/pruner.js";
+export type {
+  PruneProjectionResult,
+  PrunerStats,
+  ToolResultExternalizer,
+  ToolResultPrunerOptions,
+} from "./session/pruner.js";
+export {
+  formatContextBudgetReport,
+  inspectContextBudget,
+} from "./session/context-budget.js";
+export type {
+  CacheTrendPoint,
+  ContextBudgetReport,
+  ContextBudgetSection,
+  ContextBudgetSectionKey,
+  InspectContextBudgetParams,
+} from "./session/context-budget.js";
 export type { SessionEntry } from "./session/types.js";
 export type { SessionStore } from "./session/store.js";
 export { ExtensionRegistry } from "./extensions/registry.js";

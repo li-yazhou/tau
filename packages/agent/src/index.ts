@@ -12,6 +12,7 @@ export {
   createLoadSkillTool,
   createSubagentTool,
   createTodoWriteTool,
+  createToolResultExternalizer,
   createWebSearchProvider,
   createWebTools,
   DEFAULT_MAX_INLINE_BYTES,

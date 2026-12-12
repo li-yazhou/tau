@@ -23,6 +23,8 @@ export const modelProfileSchema = z
     reasoningEffort: z.enum(["low", "medium", "high"]).optional(),
     /** Set false to reject image input for this model; omitted means allowed */
     vision: z.boolean().optional(),
+    /** Optional model context window size in tokens (used for `/context` and pruner watermarks) */
+    contextWindow: z.number().int().min(1024).max(10_000_000).optional(),
     description: z.string().max(200).optional(),
   })
   .strict();

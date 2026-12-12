@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join, relative, resolve } from "node:path";
+import type { ToolResultExternalizer } from "@tau/core";
 
 export const DEFAULT_MAX_INLINE_BYTES = 32 * 1024;
 const DEFAULT_HEAD_CHARS = 8 * 1024;
@@ -86,5 +87,23 @@ export async function externalizeLargeOutput(
     filePath: relPath,
     totalBytes,
     totalLines,
+  };
+}
+
+/**
+ * Creates a `ToolResultExternalizer` callback for `@tau/core`'s `ToolResultPruner`
+ * that spills un-externalized oversized historical tool results into `<cwd>/.tau/outputs/`.
+ */
+export function createToolResultExternalizer(cwd: string): ToolResultExternalizer {
+  const root = resolve(cwd);
+  return async ({ toolName, content }) => {
+    const outputsDir = join(root, ".tau", "outputs");
+    await mkdir(outputsDir, { recursive: true });
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+    const shortId = randomBytes(4).toString("hex");
+    const fileName = `${stamp}-pruned-${sanitizeTag(toolName)}-${shortId}.txt`;
+    const absPath = join(outputsDir, fileName);
+    await writeFile(absPath, content, "utf8");
+    return relative(root, absPath).replace(/\\/g, "/");
   };
 }

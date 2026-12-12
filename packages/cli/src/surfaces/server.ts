@@ -6,7 +6,7 @@ import { getRequestListener } from "@hono/node-server";
 import { Hono, type Context } from "hono";
 import type { ImageBlock, UserInputBlock } from "@tau/ai";
 import {
-  composeSystemPrompt,
+  composeSystemPromptWithSections,
   DynamicExtensionManager,
   ExtensionRegistry,
   isValidAttachmentId,
@@ -34,6 +34,7 @@ import {
   createLoadSkillTool,
   createSubagentTool,
   createTodoWriteTool,
+  createToolResultExternalizer,
   createWebSearchProvider,
   createWebTools,
   discoverSkills,
@@ -534,6 +535,19 @@ export function createTauApp(options: TauServerOptions): Hono {
       });
     }
 
+    if (method === "GET" && action === "context") {
+      const modelState = session.agent.getModelState();
+      const budget = session.agent.inspectContextBudget(session.tracer);
+      return c.json({
+        sessionId: session.id,
+        model: modelState.model || session.model,
+        provider:
+          session.provider && session.provider !== "unknown" ? session.provider : modelState.provider,
+        ...(modelState.profile !== undefined ? { profile: modelState.profile } : {}),
+        ...budget,
+      });
+    }
+
     if (method === "GET" && action === "mode") {
       return c.json({
         sessionId: session.id,
@@ -991,6 +1005,7 @@ export function createTauApp(options: TauServerOptions): Hono {
     "messages",
     "tree",
     "stats",
+    "context",
     "grants",
     "todos",
     "ask",
@@ -1070,6 +1085,7 @@ export function createTauApp(options: TauServerOptions): Hono {
           "GET  /sessions/:id/messages",
           "GET  /sessions/:id/tree",
           "GET  /sessions/:id/stats",
+          "GET  /sessions/:id/context",
           "POST /sessions/:id/model        { profile: string }",
           "POST /sessions/:id/checkout     { entryId: string }",
           "POST /sessions/:id/compact",
@@ -1314,7 +1330,7 @@ if (isDirectExecution) {
     ];
     const basePrompt =
       "You are Tau headless control plane agent. You have access to read, glob, grep, write, edit, bash, and delegate_explore tools. Safety policy: Fail-Closed async approval is active; physical file deletion is permanently forbidden.";
-    const systemPrompt = composeSystemPrompt({
+    const composed = composeSystemPromptWithSections({
       basePrompt,
       projectContext,
       skillsIndex: skillRegistry.buildPromptIndex(),
@@ -1346,9 +1362,13 @@ if (isDirectExecution) {
               ? { reasoningEffort: runtime.compactModel.reasoningEffort }
               : {}),
           }),
+          pruner: {
+            externalizer: createToolResultExternalizer(cwd),
+          },
           extensions,
           security: { onApproval },
-          systemPrompt,
+          systemPrompt: composed.prompt,
+          systemPromptSections: composed.sections,
         }),
     });
 

@@ -55,6 +55,7 @@ export interface ModelProfileInfo {
   readonly baseUrl?: string;
   readonly reasoningEffort?: ReasoningEffort;
   readonly vision?: boolean;
+  readonly contextWindow?: number;
   readonly description?: string;
   readonly ready: boolean;
   readonly isDefault: boolean;
@@ -163,6 +164,45 @@ export interface SessionStats {
   readonly toolCallCount: number;
   readonly toolErrorCount: number;
   readonly toolBreakdown: Readonly<Record<string, ToolBreakdownStats>>;
+}
+
+export type ContextBudgetSectionKey =
+  | "systemPrompt"
+  | "projectInstructions"
+  | "projectMemory"
+  | "skillsIndex"
+  | "toolDefinitions"
+  | "conversationText"
+  | "toolResults";
+
+export interface ContextBudgetSection {
+  readonly key: ContextBudgetSectionKey;
+  readonly label: string;
+  readonly tokens: number;
+  readonly percentOfWindow: number;
+  readonly percentOfTotal: number;
+}
+
+export interface CacheTrendPoint {
+  readonly turnIndex: number;
+  readonly inputTokens: number;
+  readonly cacheReadTokens: number;
+  readonly cacheHitRate: number;
+}
+
+export interface ContextBudgetReport {
+  readonly sessionId?: string;
+  readonly contextWindow: number;
+  readonly totalEstimatedTokens: number;
+  readonly usageRatio: number;
+  readonly rawMessagesTokens: number;
+  readonly prunerSavedTokens: number;
+  readonly prunedToolResults: number;
+  readonly messageCount: number;
+  readonly toolCount: number;
+  readonly sections: readonly ContextBudgetSection[];
+  readonly recentCacheTrend: readonly CacheTrendPoint[];
+  readonly overallCacheHitRate: number | null;
 }
 
 export interface LiveToolActivity {

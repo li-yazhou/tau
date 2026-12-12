@@ -3,7 +3,7 @@ import { dirname, join, resolve } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import {
-  composeSystemPrompt,
+  composeSystemPromptWithSections,
   DynamicExtensionManager,
   ExtensionRegistry,
   JsonlSessionStore,
@@ -21,6 +21,7 @@ import {
   createDefaultCommandExecutor,
   createLoadSkillTool,
   createSubagentTool,
+  createToolResultExternalizer,
   createWebSearchProvider,
   createWebTools,
   discoverSkills,
@@ -870,19 +871,25 @@ function createDefaultAcpAgentFactory(stderr: Writable): AcpServerOptions["creat
     const basePrompt =
       "You are tau, a concise and pragmatic personal coding & learning assistant running via ACP. You have access to read, glob, grep, write, edit, bash, and delegate_explore tools in the current workspace. Prefer glob/grep over bash for code search, inspect files before editing, keep changes minimal, and report results accurately. Safety policy: physical file deletion is permanently forbidden—never attempt rm, unlink, rmdir, or git clean; if a file needs to be deleted, instruct the user to delete it manually.";
 
+    const composed = composeSystemPromptWithSections({
+      basePrompt,
+      projectContext,
+      skillsIndex: skillRegistry.buildPromptIndex(),
+    });
+
     return new TauAgent({
       ...runtime.defaultModel,
       cwd,
       tools,
       sessionStore,
       compactor,
+      pruner: {
+        externalizer: createToolResultExternalizer(cwd),
+      },
       extensions,
       security: { onApproval },
-      systemPrompt: composeSystemPrompt({
-        basePrompt,
-        projectContext,
-        skillsIndex: skillRegistry.buildPromptIndex(),
-      }),
+      systemPrompt: composed.prompt,
+      systemPromptSections: composed.sections,
     });
   };
 }

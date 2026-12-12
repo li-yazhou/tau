@@ -22,6 +22,7 @@ export { editTool } from "./edit.js";
 export { compileGlobRegExp, globTool } from "./glob.js";
 export { createGrepTool, grepTool, type GrepToolOptions } from "./grep.js";
 export {
+  createToolResultExternalizer,
   DEFAULT_MAX_INLINE_BYTES,
   externalizeLargeOutput,
   type ExternalizedOutputResult,

@@ -9,6 +9,7 @@ import {
   Cpu,
   FolderOpen,
   History,
+  Layers,
   ListTodo,
   Loader2,
   PanelLeftClose,
@@ -21,9 +22,16 @@ import {
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
-import { listBackups, undoBackup, type ConnectionStatus } from "../api/client";
+import {
+  fetchSessionContext,
+  listBackups,
+  undoBackup,
+  type ConnectionStatus,
+} from "../api/client";
 import type {
   BackupSummary,
+  ContextBudgetReport,
+  ContextBudgetSectionKey,
   ExecutionMode,
   ModelProfileInfo,
   ReasoningEffort,
@@ -53,6 +61,16 @@ interface TraceDrawerProps {
   readonly onRevokeGrant: (grantKey: string) => void;
   readonly onClearGrants: () => void;
 }
+
+const CONTEXT_SECTION_COLORS: Readonly<Record<ContextBudgetSectionKey, string>> = {
+  systemPrompt: "bg-slate-600",
+  projectInstructions: "bg-indigo-500",
+  skillsIndex: "bg-violet-500",
+  projectMemory: "bg-cyan-500",
+  toolDefinitions: "bg-amber-500",
+  conversationText: "bg-blue-500",
+  toolResults: "bg-emerald-500",
+};
 
 function formatTokens(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
@@ -86,6 +104,21 @@ export function TraceDrawer({
   const [backups, setBackups] = useState<BackupSummary[]>([]);
   const [backupsLoading, setBackupsLoading] = useState(false);
   const [backupFeedback, setBackupFeedback] = useState<string | null>(null);
+  const [contextBudget, setContextBudget] = useState<ContextBudgetReport | null>(null);
+  const [contextLoading, setContextLoading] = useState(false);
+
+  const refreshContext = useCallback(async (): Promise<void> => {
+    if (!sessionId) return;
+    setContextLoading(true);
+    try {
+      const report = await fetchSessionContext(sessionId);
+      setContextBudget(report);
+    } catch {
+      // Ignore transient errors while switching sessions
+    } finally {
+      setContextLoading(false);
+    }
+  }, [sessionId]);
 
   const refreshBackups = useCallback(async (): Promise<void> => {
     setBackupsLoading(true);
@@ -102,8 +135,14 @@ export function TraceDrawer({
   useEffect(() => {
     if (open) {
       void refreshBackups();
+      void refreshContext();
     }
-  }, [open, refreshBackups]);
+  }, [open, refreshBackups, refreshContext]);
+
+  useEffect(() => {
+    if (!sessionId) return;
+    void refreshContext();
+  }, [sessionId, model, mode, stats?.turnCount, refreshContext]);
 
   const handleRestore = async (id?: string): Promise<void> => {
     setBackupFeedback(null);
@@ -269,6 +308,17 @@ export function TraceDrawer({
               授权 {grants.length}
             </button>
           )}
+          {contextBudget && (
+            <button
+              type="button"
+              onClick={() => setOpen(true)}
+              className="hidden items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-medium text-slate-700 transition hover:bg-slate-200 lg:inline-flex"
+              title={`上下文估算：${formatTokens(contextBudget.totalEstimatedTokens)} / ${formatTokens(contextBudget.contextWindow)} tokens`}
+            >
+              <Layers className="h-3 w-3 text-indigo-600" />
+              Ctx {(contextBudget.usageRatio * 100).toFixed(1)}%
+            </button>
+          )}
           <span className="hidden font-mono md:inline">
             TTFT <strong className="text-slate-900">{avgTtft}</strong>
           </span>
@@ -337,6 +387,105 @@ export function TraceDrawer({
                 </div>
               </div>
             </div>
+
+            {contextBudget && (
+              <div className="rounded-lg border border-slate-200 bg-white p-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-600">
+                    <Layers className="h-3.5 w-3.5 text-indigo-600" />
+                    上下文窗口拆解（Context Budget）
+                  </span>
+                  <div className="flex items-center gap-2 font-mono text-[11px] text-slate-600">
+                    <span>
+                      <strong className="text-slate-900">
+                        {formatTokens(contextBudget.totalEstimatedTokens)}
+                      </strong>{" "}
+                      / {formatTokens(contextBudget.contextWindow)} tok (
+                      {(contextBudget.usageRatio * 100).toFixed(1)}%)
+                    </span>
+                    {contextBudget.prunedToolResults > 0 && (
+                      <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700">
+                        Pruner 省 {formatTokens(contextBudget.prunerSavedTokens)} tok (
+                        {contextBudget.prunedToolResults} 块)
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      disabled={contextLoading}
+                      onClick={() => void refreshContext()}
+                      className="inline-flex items-center gap-1 rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] text-slate-600 transition hover:bg-slate-100 disabled:opacity-50"
+                    >
+                      <RefreshCw className={`h-2.5 w-2.5 ${contextLoading ? "animate-spin" : ""}`} />
+                      刷新
+                    </button>
+                  </div>
+                </div>
+
+                <div className="mt-2 flex h-2.5 w-full overflow-hidden rounded-full bg-slate-100">
+                  {contextBudget.sections
+                    .filter((s) => s.tokens > 0)
+                    .map((sec) => {
+                      const widthPct = Math.max(
+                        0.6,
+                        Math.min(100, sec.percentOfWindow * 100)
+                      );
+                      return (
+                        <div
+                          key={sec.key}
+                          className={`${CONTEXT_SECTION_COLORS[sec.key]} h-full transition-all`}
+                          style={{ width: `${widthPct}%` }}
+                          title={`${sec.label}: ${formatTokens(sec.tokens)} tok (${(sec.percentOfWindow * 100).toFixed(1)}% window)`}
+                        />
+                      );
+                    })}
+                </div>
+
+                <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-slate-600">
+                  {contextBudget.sections
+                    .filter((s) => s.tokens > 0)
+                    .map((sec) => (
+                      <span key={sec.key} className="inline-flex items-center gap-1.5">
+                        <span
+                          className={`inline-block h-2 w-2 rounded-xs ${CONTEXT_SECTION_COLORS[sec.key]}`}
+                        />
+                        <span>{sec.label}</span>
+                        <span className="font-mono text-slate-800">
+                          {formatTokens(sec.tokens)}
+                        </span>
+                        <span className="font-mono text-[10px] text-slate-400">
+                          ({(sec.percentOfTotal * 100).toFixed(0)}%)
+                        </span>
+                      </span>
+                    ))}
+                </div>
+
+                {contextBudget.recentCacheTrend.length > 0 && (
+                  <div className="mt-2 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-2 text-[11px] text-slate-500">
+                    <span className="font-medium">近期 Cache 命中趋势:</span>
+                    {contextBudget.recentCacheTrend.map((pt) => (
+                      <span
+                        key={pt.turnIndex}
+                        className="inline-flex items-center gap-1 rounded bg-slate-50 px-1.5 py-0.5 font-mono text-[10px] text-slate-700"
+                        title={`Turn ${pt.turnIndex}: cache_read=${pt.cacheReadTokens} / input=${pt.inputTokens}`}
+                      >
+                        T{pt.turnIndex}
+                        <strong
+                          className={
+                            pt.cacheHitRate >= 0.5
+                              ? "text-emerald-700"
+                              : pt.cacheHitRate > 0
+                                ? "text-amber-700"
+                                : "text-slate-400"
+                          }
+                        >
+                          {(pt.cacheHitRate * 100).toFixed(0)}%
+                        </strong>
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
 
             {toolEntries.length > 0 && (
               <div className="rounded-lg border border-slate-200 bg-white p-2.5">

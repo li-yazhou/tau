@@ -17,6 +17,7 @@ export interface ResolvedModel {
   readonly model: string;
   readonly reasoningEffort?: ReasoningEffort;
   readonly supportsImages?: boolean;
+  readonly contextWindow: number;
 }
 
 /** Public, secret-free description of a profile (safe for HTTP / UI). */
@@ -28,6 +29,7 @@ export interface ModelProfileInfo {
   readonly baseUrl?: string;
   readonly reasoningEffort?: ReasoningEffort;
   readonly vision?: boolean;
+  readonly contextWindow: number;
   readonly description?: string;
   /** Whether a usable API key is present in the environment */
   readonly ready: boolean;
@@ -118,6 +120,7 @@ export class ModelRegistry {
         ...(p.baseUrl ? { baseUrl: p.baseUrl } : {}),
         ...(p.reasoningEffort ? { reasoningEffort: p.reasoningEffort } : {}),
         ...(p.vision !== undefined ? { vision: p.vision } : {}),
+        contextWindow: p.contextWindow,
         ...(p.description ? { description: p.description } : {}),
         ready: p.keyOptional || this.findApiKey(p) !== undefined,
         isDefault: p.name === this.config.defaultProfile,
@@ -150,6 +153,7 @@ export class ModelRegistry {
       model: profile.model,
       ...(profile.reasoningEffort ? { reasoningEffort: profile.reasoningEffort } : {}),
       ...(profile.vision !== undefined ? { supportsImages: profile.vision } : {}),
+      contextWindow: profile.contextWindow,
     };
     this.cache.set(profileName, resolved);
     return resolved;

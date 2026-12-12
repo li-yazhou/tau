@@ -1,0 +1,440 @@
+import type { ContentBlock, Message } from "@tau/ai";
+import { estimateMessagesTokens, estimateTextTokens } from "./compactor.js";
+
+/**
+ * Callback that persists an oversized `tool_result` body (e.g. under `.tau/outputs/`)
+ * and returns a workspace-relative path for on-demand `read` inspection.
+ * Kept abstract in `@tau/core` so core stays decoupled from `@tau/agent` tools.
+ */
+export type ToolResultExternalizer = (params: {
+  readonly toolName: string;
+  readonly toolUseId: string;
+  readonly content: string;
+}) => Promise<string | undefined> | string | undefined;
+
+export interface ToolResultPrunerOptions {
+  /** Number of most-recent tool-result turns kept completely intact (default: 2) */
+  readonly preserveRecentTurns?: number;
+  /** UTF-8 byte threshold above which eligible older tool_results are pruned (default: 4096) */
+  readonly thresholdBytes?: number;
+  /**
+   * Soft context token watermark that triggers advancing the deterministic prune anchor.
+   * When omitted, derived from `contextWindow * softWatermarkRatio` (default: 14_400).
+   */
+  readonly softThresholdTokens?: number;
+  /** Optional model context window used to derive `softThresholdTokens` when not explicit */
+  readonly contextWindow?: number;
+  /** Optional compactor hard threshold used to keep auto soft-watermark below compaction */
+  readonly compactorMaxTokens?: number;
+  /** Fraction of `contextWindow` used as soft watermark (default: 0.6) */
+  readonly softWatermarkRatio?: number;
+  /** Leading Unicode code points retained in compact placeholder preview (default: 200) */
+  readonly previewHeadChars?: number;
+  /** Trailing Unicode code points retained in compact placeholder preview (default: 120) */
+  readonly previewTailChars?: number;
+  /** Optional externalizer to spill un-externalized tool outputs to disk (e.g. `.tau/outputs/`) */
+  readonly externalizer?: ToolResultExternalizer;
+}
+
+export interface PrunerStats {
+  readonly anchoredPruneCount: number;
+  readonly prunedBlockCount: number;
+  readonly savedEstimatedTokens: number;
+  readonly savedBytes: number;
+  readonly prunePassCount: number;
+  readonly softThresholdTokens: number;
+}
+
+export interface PruneProjectionResult {
+  readonly messages: readonly Message[];
+  /** Number of new tool_result blocks pruned during this projection pass */
+  readonly prunedThisPass: number;
+  /** Total pruned blocks currently active in the projected prefix */
+  readonly totalPrunedBlocks: number;
+  /** Estimated tokens saved across all currently active pruned blocks */
+  readonly savedEstimatedTokens: number;
+  /** Anchored message prefix index (`messages[0..anchoredPruneCount)` is frozen for KV Cache stability) */
+  readonly anchoredPruneCount: number;
+  /** Estimated tokens of the returned `messages` (excluding systemPrompt/tools) */
+  readonly estimatedTokens: number;
+}
+
+interface FrozenPruneRecord {
+  readonly replacement: string;
+  readonly originalBytes: number;
+  readonly replacementBytes: number;
+  readonly savedTokens: number;
+  readonly externalizedPath?: string;
+}
+
+const DEFAULT_PRESERVE_RECENT_TURNS = 2;
+const DEFAULT_THRESHOLD_BYTES = 4 * 1024;
+const DEFAULT_SOFT_WATERMARK_RATIO = 0.6;
+const DEFAULT_SOFT_THRESHOLD_TOKENS = 14_400;
+const DEFAULT_PREVIEW_HEAD_CHARS = 200;
+const DEFAULT_PREVIEW_TAIL_CHARS = 120;
+
+const EXISTING_EXTERNALIZED_PATH_RE = /saved to (\.tau\/outputs\/[^\s`"')\]]+)/;
+
+/**
+ * Slices up to `maxCodePoints` from the start of a string without splitting UTF-16 surrogate pairs.
+ */
+export function sliceCodePointsHead(text: string, maxCodePoints: number): string {
+  if (maxCodePoints <= 0 || text.length === 0) return "";
+  const points = Array.from(text);
+  if (points.length <= maxCodePoints) return text;
+  return points.slice(0, maxCodePoints).join("");
+}
+
+/**
+ * Slices up to `maxCodePoints` from the end of a string without splitting UTF-16 surrogate pairs.
+ */
+export function sliceCodePointsTail(text: string, maxCodePoints: number): string {
+  if (maxCodePoints <= 0 || text.length === 0) return "";
+  const points = Array.from(text);
+  if (points.length <= maxCodePoints) return text;
+  return points.slice(points.length - maxCodePoints).join("");
+}
+
+/**
+ * Detects whether a `tool_result` body was already externalized to `.tau/outputs/` by a tool
+ * so the pruner can reuse the existing file path instead of writing duplicate output files.
+ */
+export function extractExistingExternalizedPath(content: string): string | undefined {
+  const match = EXISTING_EXTERNALIZED_PATH_RE.exec(content);
+  return match?.[1]?.replace(/\.+$/, "");
+}
+
+function buildToolNameMap(messages: readonly Message[]): Map<string, string> {
+  const map = new Map<string, string>();
+  for (const msg of messages) {
+    if (msg.role !== "assistant") continue;
+    for (const block of msg.content) {
+      if (block.type === "tool_use") {
+        map.set(block.id, block.name);
+      }
+    }
+  }
+  return map;
+}
+
+function countLines(content: string): number {
+  if (content.length === 0) return 0;
+  return content.split(/\r?\n/).length;
+}
+
+function makeBlockKey(msgIndex: number, blockIndex: number, toolUseId: string): string {
+  return `${msgIndex}:${blockIndex}:${toolUseId}`;
+}
+
+function findProtectionBoundary(
+  messages: readonly Message[],
+  preserveRecentTurns: number
+): number {
+  if (preserveRecentTurns <= 0) {
+    return messages.length;
+  }
+  const toolResultMsgIndices: number[] = [];
+  for (let i = 0; i < messages.length; i++) {
+    const msg = messages[i];
+    if (!msg || msg.role !== "user") continue;
+    if (msg.content.some((b) => b.type === "tool_result")) {
+      toolResultMsgIndices.push(i);
+    }
+  }
+  if (toolResultMsgIndices.length <= preserveRecentTurns) {
+    return 0;
+  }
+  const firstProtectedIndex =
+    toolResultMsgIndices[toolResultMsgIndices.length - preserveRecentTurns];
+  return firstProtectedIndex ?? 0;
+}
+
+function formatPrunedPlaceholder(params: {
+  readonly toolName: string;
+  readonly originalBytes: number;
+  readonly originalLines: number;
+  readonly content: string;
+  readonly headChars: number;
+  readonly tailChars: number;
+  readonly externalizedPath?: string;
+}): string {
+  const head = sliceCodePointsHead(params.content, params.headChars).trimEnd();
+  const tail =
+    params.tailChars > 0
+      ? sliceCodePointsTail(params.content, params.tailChars).trimStart()
+      : "";
+
+  const locationHint = params.externalizedPath
+    ? `Full output saved at ${params.externalizedPath} (use \`read\` with path="${params.externalizedPath}" and offset/limit if needed).`
+    : "Re-run the read-only tool if full details are needed.";
+
+  const lines = [
+    `[Pruned earlier ${params.toolName} result: ${params.originalBytes} bytes, ${params.originalLines} lines. ${locationHint}]`,
+  ];
+  if (head) {
+    lines.push(`Preview (head): ${head}`);
+  }
+  if (tail && tail !== head && !head.endsWith(tail)) {
+    lines.push(`Preview (tail): ${tail}`);
+  }
+  return lines.join("\n");
+}
+
+/**
+ * Prompt-Cache-friendly deterministic Tool Result Pruner.
+ *
+ * Operates purely on the LLM request projection without mutating the append-only session JSONL:
+ * - Preserves the most recent `preserveRecentTurns` tool-result turns verbatim.
+ * - Only advances its prune anchor when total projected tokens cross `softThresholdTokens`,
+ *   freezing every pruned prefix block in place so KV Cache prefixes stay byte-identical across turns.
+ * - Reuses existing `.tau/outputs/` paths when present, or spills via the optional `externalizer`.
+ */
+export class ToolResultPruner {
+  private readonly preserveRecentTurns: number;
+  private readonly thresholdBytes: number;
+  private softThresholdTokens: number;
+  private readonly softWatermarkRatio: number;
+  private readonly hasExplicitSoftThreshold: boolean;
+  private readonly previewHeadChars: number;
+  private readonly previewTailChars: number;
+  private readonly externalizer?: ToolResultExternalizer;
+
+  private anchoredPruneCount = 0;
+  private prunePassCount = 0;
+  private readonly frozenRecords = new Map<string, FrozenPruneRecord>();
+
+  constructor(options: ToolResultPrunerOptions = {}) {
+    this.preserveRecentTurns = Math.max(
+      0,
+      Math.floor(options.preserveRecentTurns ?? DEFAULT_PRESERVE_RECENT_TURNS)
+    );
+    this.thresholdBytes = Math.max(
+      256,
+      Math.floor(options.thresholdBytes ?? DEFAULT_THRESHOLD_BYTES)
+    );
+    this.softWatermarkRatio = options.softWatermarkRatio ?? DEFAULT_SOFT_WATERMARK_RATIO;
+    this.hasExplicitSoftThreshold = options.softThresholdTokens !== undefined;
+    if (options.softThresholdTokens !== undefined) {
+      this.softThresholdTokens = Math.max(1, Math.floor(options.softThresholdTokens));
+    } else if (options.contextWindow !== undefined || options.compactorMaxTokens !== undefined) {
+      const byWindow =
+        options.contextWindow !== undefined
+          ? Math.floor(options.contextWindow * this.softWatermarkRatio)
+          : Number.POSITIVE_INFINITY;
+      const byCompactor =
+        options.compactorMaxTokens !== undefined
+          ? Math.floor(options.compactorMaxTokens * 0.65)
+          : Number.POSITIVE_INFINITY;
+      this.softThresholdTokens = Math.max(1, Math.min(byWindow, byCompactor));
+    } else {
+      this.softThresholdTokens = DEFAULT_SOFT_THRESHOLD_TOKENS;
+    }
+    this.previewHeadChars = Math.max(
+      0,
+      Math.floor(options.previewHeadChars ?? DEFAULT_PREVIEW_HEAD_CHARS)
+    );
+    this.previewTailChars = Math.max(
+      0,
+      Math.floor(options.previewTailChars ?? DEFAULT_PREVIEW_TAIL_CHARS)
+    );
+    if (options.externalizer) {
+      this.externalizer = options.externalizer;
+    }
+  }
+
+  /**
+   * Updates the soft watermark when switching to a model with a different context window
+   * (no-op if caller supplied an explicit `softThresholdTokens`).
+   */
+  updateSoftThresholdFromContextWindow(contextWindow: number, compactorMaxTokens?: number): void {
+    if (this.hasExplicitSoftThreshold) return;
+    const byWindow = Math.floor(contextWindow * this.softWatermarkRatio);
+    const byCompactor =
+      compactorMaxTokens !== undefined ? Math.floor(compactorMaxTokens * 0.65) : Number.POSITIVE_INFINITY;
+    this.softThresholdTokens = Math.max(1, Math.min(byWindow, byCompactor));
+  }
+
+  /** Resets all anchored pruning state (called on branch checkout or full compaction). */
+  reset(): void {
+    this.anchoredPruneCount = 0;
+    this.frozenRecords.clear();
+  }
+
+  getStats(): PrunerStats {
+    let savedEstimatedTokens = 0;
+    let savedBytes = 0;
+    for (const rec of this.frozenRecords.values()) {
+      savedEstimatedTokens += rec.savedTokens;
+      savedBytes += Math.max(0, rec.originalBytes - rec.replacementBytes);
+    }
+    return {
+      anchoredPruneCount: this.anchoredPruneCount,
+      prunedBlockCount: this.frozenRecords.size,
+      savedEstimatedTokens,
+      savedBytes,
+      prunePassCount: this.prunePassCount,
+      softThresholdTokens: this.softThresholdTokens,
+    };
+  }
+
+  /**
+   * Synchronously applies currently anchored prunes without advancing the anchor or doing IO.
+   * Used by `/context` inspection to reflect the exact request payload sent to the LLM.
+   */
+  projectCurrent(messages: readonly Message[]): readonly Message[] {
+    if (messages.length < this.anchoredPruneCount) {
+      return messages;
+    }
+    if (this.frozenRecords.size === 0) {
+      return messages;
+    }
+    return this.applyFrozenReplacements(messages);
+  }
+
+  /**
+   * Projects `messages` for an upcoming LLM call.
+   * Never mutates the input array or its `Message` / `ContentBlock` objects.
+   */
+  async project(
+    messages: readonly Message[],
+    options?: { readonly extraTokens?: number }
+  ): Promise<PruneProjectionResult> {
+    if (messages.length < this.anchoredPruneCount) {
+      this.reset();
+    }
+
+    const extraTokens = options?.extraTokens ?? 0;
+    let projected = this.applyFrozenReplacements(messages);
+    let projectedTokens = estimateMessagesTokens(projected);
+    let prunedThisPass = 0;
+
+    if (projectedTokens + extraTokens >= this.softThresholdTokens) {
+      const candidateBoundary = findProtectionBoundary(messages, this.preserveRecentTurns);
+      if (candidateBoundary > this.anchoredPruneCount) {
+        const toolNameById = buildToolNameMap(messages);
+
+        for (let msgIndex = this.anchoredPruneCount; msgIndex < candidateBoundary; msgIndex++) {
+          const msg = messages[msgIndex];
+          if (!msg || msg.role !== "user") continue;
+
+          for (let blockIndex = 0; blockIndex < msg.content.length; blockIndex++) {
+            const block = msg.content[blockIndex];
+            if (!block || block.type !== "tool_result") continue;
+
+            const originalBytes = Buffer.byteLength(block.content, "utf8");
+            if (originalBytes <= this.thresholdBytes) continue;
+
+            const key = makeBlockKey(msgIndex, blockIndex, block.toolUseId);
+            if (this.frozenRecords.has(key)) continue;
+
+            const toolName = toolNameById.get(block.toolUseId) ?? "tool";
+            let externalizedPath = extractExistingExternalizedPath(block.content);
+            if (!externalizedPath && this.externalizer) {
+              try {
+                externalizedPath = await this.externalizer({
+                  toolName,
+                  toolUseId: block.toolUseId,
+                  content: block.content,
+                });
+              } catch {
+                // Best-effort externalization: still prune deterministically even if disk write fails
+                externalizedPath = undefined;
+              }
+            }
+
+            const replacement = formatPrunedPlaceholder({
+              toolName,
+              originalBytes,
+              originalLines: countLines(block.content),
+              content: block.content,
+              headChars: this.previewHeadChars,
+              tailChars: this.previewTailChars,
+              ...(externalizedPath ? { externalizedPath } : {}),
+            });
+
+            const replacementBytes = Buffer.byteLength(replacement, "utf8");
+            if (replacementBytes >= originalBytes) continue;
+
+            const savedTokens = Math.max(
+              0,
+              estimateTextTokens(block.content) - estimateTextTokens(replacement)
+            );
+            this.frozenRecords.set(key, {
+              replacement,
+              originalBytes,
+              replacementBytes,
+              savedTokens,
+              ...(externalizedPath ? { externalizedPath } : {}),
+            });
+            prunedThisPass += 1;
+          }
+        }
+
+        // Advance anchor deterministically even if all blocks in range were below threshold,
+        // so we don't re-scan the same settled prefix on every subsequent turn.
+        this.anchoredPruneCount = candidateBoundary;
+        if (prunedThisPass > 0) {
+          this.prunePassCount += 1;
+          projected = this.applyFrozenReplacements(messages);
+          projectedTokens = estimateMessagesTokens(projected);
+        }
+      }
+    }
+
+    const stats = this.getStats();
+    return {
+      messages: projected,
+      prunedThisPass,
+      totalPrunedBlocks: stats.prunedBlockCount,
+      savedEstimatedTokens: stats.savedEstimatedTokens,
+      anchoredPruneCount: this.anchoredPruneCount,
+      estimatedTokens: projectedTokens,
+    };
+  }
+
+  private applyFrozenReplacements(messages: readonly Message[]): readonly Message[] {
+    if (this.frozenRecords.size === 0) {
+      return messages;
+    }
+
+    let changed = false;
+    const out: Message[] = new Array(messages.length);
+
+    for (let msgIndex = 0; msgIndex < messages.length; msgIndex++) {
+      const msg = messages[msgIndex]!;
+      if (msg.role !== "user" || msgIndex >= this.anchoredPruneCount) {
+        out[msgIndex] = msg;
+        continue;
+      }
+
+      let msgChanged = false;
+      const newContent: ContentBlock[] = new Array(msg.content.length);
+      for (let blockIndex = 0; blockIndex < msg.content.length; blockIndex++) {
+        const block = msg.content[blockIndex]!;
+        if (block.type === "tool_result") {
+          const key = makeBlockKey(msgIndex, blockIndex, block.toolUseId);
+          const frozen = this.frozenRecords.get(key);
+          if (frozen) {
+            msgChanged = true;
+            newContent[blockIndex] = {
+              ...block,
+              content: frozen.replacement,
+            };
+            continue;
+          }
+        }
+        newContent[blockIndex] = block;
+      }
+
+      if (msgChanged) {
+        changed = true;
+        out[msgIndex] = { ...msg, content: newContent };
+      } else {
+        out[msgIndex] = msg;
+      }
+    }
+
+    return changed ? out : messages;
+  }
+}

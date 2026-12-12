@@ -124,7 +124,7 @@ export function renderStartupBanner(options: StartupBannerOptions): string {
     `  ${dim("model  ")} ${modelValue}`,
     `  ${dim("tools  ")} ${toolsValue}`,
     `  ${dim("loaded ")} ${loadedLine}`,
-    `  ${dim("help   ")} /model /stats /tools /skills /plan /code /backups /undo /grants /tree /compact /exit ${dim("· @img · Ctrl+C abort")}`,
+    `  ${dim("help   ")} /model /context /stats /tools /skills /plan /code /backups /undo /grants /tree /compact /exit ${dim("· @img · Ctrl+C abort")}`,
     "",
   ];
 

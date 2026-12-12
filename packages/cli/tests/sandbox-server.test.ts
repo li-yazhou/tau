@@ -870,6 +870,22 @@ describe("Unified Diff approval preview & Snapshot-First Hono Control Plane", ()
       expect(statsJson.stats.inputTokens).toBe(350);
       expect(statsJson.stats.cacheReadTokens).toBe(205);
 
+      // Verify GET /sessions/:id/context budget breakdown endpoint
+      const ctxRes = await app.request("/sessions/sess_live/context");
+      expect(ctxRes.status).toBe(200);
+      const ctxJson = (await ctxRes.json()) as {
+        sessionId: string;
+        contextWindow: number;
+        totalEstimatedTokens: number;
+        sections: Array<{ key: string; tokens: number }>;
+        recentCacheTrend: Array<{ turnIndex: number; cacheHitRate: number }>;
+      };
+      expect(ctxJson.sessionId).toBe("sess_live");
+      expect(ctxJson.contextWindow).toBe(128_000);
+      expect(ctxJson.totalEstimatedTokens).toBeGreaterThan(0);
+      expect(ctxJson.sections.some((s) => s.key === "systemPrompt" && s.tokens > 0)).toBe(true);
+      expect(ctxJson.recentCacheTrend.length).toBeGreaterThanOrEqual(1);
+
       // Verify LLM stream error is serialized as SSE `error` envelope (not swallowed as `{}`)
       const errRun = await app.request("/sessions/sess_live/run", {
         method: "POST",
@@ -917,6 +933,7 @@ describe("Unified Diff approval preview & Snapshot-First Hono Control Plane", ()
           apiKeyEnvs: ["OLLAMA_API_KEY"],
           keyOptional: false,
           vision: false,
+          contextWindow: 128_000,
         },
       },
     };

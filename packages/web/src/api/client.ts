@@ -3,6 +3,7 @@ import type {
   AgentEvent,
   ApprovalOutcome,
   BackupSummary,
+  ContextBudgetReport,
   ExecutionMode,
   HealthResponse,
   ImageUploadPayload,
@@ -34,6 +35,12 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
 
 export async function fetchHealth(): Promise<HealthResponse> {
   return requestJson<HealthResponse>("/health");
+}
+
+export async function fetchSessionContext(sessionId: string): Promise<ContextBudgetReport> {
+  return requestJson<ContextBudgetReport>(
+    `/sessions/${encodeURIComponent(sessionId)}/context`
+  );
 }
 
 export async function listSessions(): Promise<SessionSummary[]> {

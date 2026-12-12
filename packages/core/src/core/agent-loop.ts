@@ -11,7 +11,18 @@ import {
   type SecurityPolicy,
   type SessionGrantReaderWriter,
 } from "../security/types.js";
-import type { SessionCompactor } from "../session/compactor.js";
+import type { SessionTracer } from "../observability/tracer.js";
+import {
+  estimateTextTokens,
+  estimateToolsTokens,
+  type SessionCompactor,
+} from "../session/compactor.js";
+import {
+  inspectContextBudget,
+  type ContextBudgetReport,
+} from "../session/context-budget.js";
+import type { SystemPromptSections } from "../session/memory.js";
+import { ToolResultPruner, type ToolResultPrunerOptions } from "../session/pruner.js";
 import type { SessionStore } from "../session/store.js";
 import type { SessionEntry } from "../session/types.js";
 import { DoomLoopDetector, type DoomLoopConfig } from "./doom-loop.js";
@@ -34,13 +45,22 @@ export interface AgentLoopConfig {
   reasoningEffort?: ReasoningEffort;
   /** Set to false to reject image input before calling the model (undefined = allowed) */
   supportsImages?: boolean;
+  /** Model context window size in tokens (default: 128_000) */
+  contextWindow?: number;
   systemPrompt: string;
+  /** Optional structured breakdown of `systemPrompt` for exact `/context` reporting */
+  systemPromptSections?: SystemPromptSections;
   tools?: AgentTool[];
   cwd?: string;
   maxTurns?: number;
   initialMessages?: Message[];
   sessionStore?: SessionStore;
   compactor?: SessionCompactor;
+  /**
+   * Prompt-Cache-friendly ToolResultPruner (enabled by default; pass a `ToolResultPruner`
+   * instance, options object, or `false` to disable).
+   */
+  pruner?: ToolResultPruner | ToolResultPrunerOptions | false;
   extensions?: ExtensionRegistry;
   /** Kernel-level Fail-Closed security guard (defaults to DefaultSecurityPolicy) */
   security?: SecurityGuardConfig;
@@ -65,6 +85,7 @@ export interface AgentModelState {
   readonly profile?: string;
   readonly reasoningEffort?: ReasoningEffort;
   readonly supportsImages?: boolean;
+  readonly contextWindow: number;
 }
 
 export interface SwitchModelOptions {
@@ -74,6 +95,7 @@ export interface SwitchModelOptions {
   readonly profile?: string;
   readonly reasoningEffort?: ReasoningEffort;
   readonly supportsImages?: boolean;
+  readonly contextWindow?: number;
   /** Append a `model_change` entry to the SessionStore (default: true) */
   readonly persist?: boolean;
 }
@@ -91,7 +113,9 @@ export class TauAgent implements AgentRuntime {
   private profile: string | undefined;
   private reasoningEffort: ReasoningEffort | undefined;
   private supportsImages: boolean | undefined;
+  private contextWindow: number;
   private systemPrompt: string;
+  private systemPromptSections: SystemPromptSections | undefined;
   private readonly baseTools: AgentTool[];
   private readonly cwd: string;
   private readonly maxTurns: number;
@@ -99,6 +123,7 @@ export class TauAgent implements AgentRuntime {
   private readonly controlQueue = new AgentControlQueue();
   private readonly sessionStore?: SessionStore;
   private readonly compactor?: SessionCompactor;
+  private readonly pruner?: ToolResultPruner;
   private readonly extensions?: ExtensionRegistry;
   private readonly securityPolicy: SecurityPolicy;
   private readonly approvalHandler?: ApprovalHandler;
@@ -115,7 +140,9 @@ export class TauAgent implements AgentRuntime {
     this.profile = config.profile;
     this.reasoningEffort = config.reasoningEffort;
     this.supportsImages = config.supportsImages;
+    this.contextWindow = Math.max(1024, Math.floor(config.contextWindow ?? 128_000));
     this.systemPrompt = config.systemPrompt;
+    this.systemPromptSections = config.systemPromptSections;
     this.cwd = config.cwd ?? process.cwd();
     this.maxTurns = config.maxTurns ?? 20;
     this.messages = config.initialMessages ? [...config.initialMessages] : [];
@@ -125,6 +152,19 @@ export class TauAgent implements AgentRuntime {
     }
     if (config.compactor) {
       this.compactor = config.compactor;
+    }
+    if (config.pruner !== false) {
+      if (config.pruner instanceof ToolResultPruner) {
+        this.pruner = config.pruner;
+      } else {
+        const prunerOpts = config.pruner ?? {};
+        const compactorMax = this.compactor?.getMaxEstimatedTokens();
+        this.pruner = new ToolResultPruner({
+          ...prunerOpts,
+          contextWindow: this.contextWindow,
+          ...(compactorMax !== undefined ? { compactorMaxTokens: compactorMax } : {}),
+        });
+      }
     }
     if (config.extensions) {
       this.extensions = config.extensions;
@@ -164,7 +204,38 @@ export class TauAgent implements AgentRuntime {
       ...(this.profile !== undefined ? { profile: this.profile } : {}),
       ...(this.reasoningEffort !== undefined ? { reasoningEffort: this.reasoningEffort } : {}),
       ...(this.supportsImages !== undefined ? { supportsImages: this.supportsImages } : {}),
+      contextWindow: this.contextWindow,
     };
+  }
+
+  getContextWindow(): number {
+    return this.contextWindow;
+  }
+
+  getPruner(): ToolResultPruner | undefined {
+    return this.pruner;
+  }
+
+  /**
+   * Inspects the current context window budget breakdown (system prompt sections,
+   * tool schemas, conversation text, tool results, pruner savings, and cache hit trend).
+   */
+  inspectContextBudget(tracer?: SessionTracer): ContextBudgetReport {
+    const toolDefs = [...this.getActiveToolMap().values()].map(toJSONSchemaToolDef);
+    const projectedMessages = this.pruner
+      ? this.pruner.projectCurrent(this.messages)
+      : this.messages;
+    return inspectContextBudget({
+      systemPrompt: this.systemPrompt,
+      ...(this.systemPromptSections ? { systemPromptSections: this.systemPromptSections } : {}),
+      ...(this.mode === "plan" ? { systemPromptAddendum: PLAN_MODE_SYSTEM_ADDENDUM } : {}),
+      tools: toolDefs,
+      messages: this.messages,
+      projectedMessages,
+      ...(this.pruner ? { prunerStats: this.pruner.getStats() } : {}),
+      contextWindow: this.contextWindow,
+      ...(tracer ? { tracer } : {}),
+    });
   }
 
   /**
@@ -181,6 +252,13 @@ export class TauAgent implements AgentRuntime {
     this.profile = options.profile;
     this.reasoningEffort = options.reasoningEffort;
     this.supportsImages = options.supportsImages;
+    if (options.contextWindow !== undefined) {
+      this.contextWindow = Math.max(1024, Math.floor(options.contextWindow));
+      this.pruner?.updateSoftThresholdFromContextWindow(
+        this.contextWindow,
+        this.compactor?.getMaxEstimatedTokens()
+      );
+    }
 
     if (options.persist !== false && this.sessionStore) {
       const entry: SessionEntry = {
@@ -221,8 +299,9 @@ export class TauAgent implements AgentRuntime {
     return this.systemPrompt;
   }
 
-  setSystemPrompt(prompt: string): void {
+  setSystemPrompt(prompt: string, sections?: SystemPromptSections): void {
     this.systemPrompt = prompt;
+    this.systemPromptSections = sections;
   }
 
   getActiveToolNames(): string[] {
@@ -271,6 +350,7 @@ export class TauAgent implements AgentRuntime {
     this.leafId = entryId;
     this.messages.length = 0;
     this.messages.push(...rebuilt);
+    this.pruner?.reset();
   }
 
   async compactNow(
@@ -307,6 +387,7 @@ export class TauAgent implements AgentRuntime {
       });
     }
 
+    this.pruner?.reset();
     return entry;
   }
 
@@ -412,21 +493,36 @@ export class TauAgent implements AgentRuntime {
           return;
         }
 
-        if (this.compactor?.shouldCompact(this.messages)) {
-          await this.compactNow(signal);
-        }
-
         const toolMap = this.getActiveToolMap();
         const toolDefs = [...toolMap.values()].map(toJSONSchemaToolDef);
-
-        const turnId = randomUUID();
-        yield { type: "turn_start", turnId };
 
         let callSystemPrompt =
           this.mode === "plan"
             ? `${this.systemPrompt}\n${PLAN_MODE_SYSTEM_ADDENDUM}`
             : this.systemPrompt;
-        let callMessages = this.messages;
+
+        const staticExtraTokens =
+          estimateTextTokens(callSystemPrompt) + estimateToolsTokens(toolDefs);
+
+        // Two-tier context governance:
+        // 1) Cache-friendly ToolResultPruner (soft watermark, anchored prefix)
+        // 2) Full LLM SessionCompactor only if projected context still exceeds hard watermark
+        let callMessages: readonly Message[] = this.messages;
+        if (this.pruner) {
+          const projection = await this.pruner.project(this.messages, {
+            extraTokens: staticExtraTokens,
+          });
+          callMessages = projection.messages;
+        }
+
+        if (this.compactor?.shouldCompact(callMessages)) {
+          await this.compactNow(signal);
+          callMessages = this.messages;
+        }
+
+        const turnId = randomUUID();
+        yield { type: "turn_start", turnId };
+
         if (this.extensions) {
           const hooked = await this.extensions.runBeforeLlmCall({
             systemPrompt: callSystemPrompt,
@@ -442,7 +538,7 @@ export class TauAgent implements AgentRuntime {
         for await (const llmEvent of this.provider.stream({
           model: this.model,
           systemPrompt: callSystemPrompt,
-          messages: callMessages,
+          messages: [...callMessages],
           tools: toolDefs,
           signal,
           ...(this.reasoningEffort ? { reasoningEffort: this.reasoningEffort } : {}),

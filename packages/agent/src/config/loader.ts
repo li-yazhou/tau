@@ -86,7 +86,29 @@ export interface ResolvedModelProfile {
   readonly keyOptional: boolean;
   readonly reasoningEffort?: ReasoningEffort;
   readonly vision?: boolean;
+  /** Resolved context window size in tokens (explicit config or model-based default) */
+  readonly contextWindow: number;
   readonly description?: string;
+}
+
+const DEFAULT_CONTEXT_WINDOW = 128_000;
+
+/**
+ * Infers a reasonable default context window for common models when not explicitly configured.
+ */
+export function inferDefaultContextWindow(provider: string, model: string): number {
+  const m = model.trim().toLowerCase();
+  const p = provider.trim().toLowerCase();
+  if (m.includes("gemini-2") || m.includes("gemini-1.5") || p === "google") {
+    return 1_000_000;
+  }
+  if (m.includes("gpt-4.1")) {
+    return 1_000_000;
+  }
+  if (m.includes("claude-") || /^o[134](?:$|-)/.test(m)) {
+    return 200_000;
+  }
+  return DEFAULT_CONTEXT_WINDOW;
 }
 
 export interface ResolvedTauConfig {
@@ -200,6 +222,7 @@ function resolveProfile(name: string, cfg: ModelProfileConfig): ResolvedModelPro
     keyOptional: preset?.keyOptional === true && !cfg.apiKeyEnv,
     ...(cfg.reasoningEffort ? { reasoningEffort: cfg.reasoningEffort } : {}),
     ...(cfg.vision !== undefined ? { vision: cfg.vision } : {}),
+    contextWindow: cfg.contextWindow ?? inferDefaultContextWindow(providerKey, cfg.model),
     ...(cfg.description ? { description: cfg.description } : {}),
   };
 }

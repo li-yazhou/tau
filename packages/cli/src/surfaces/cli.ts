@@ -3,9 +3,10 @@ import * as readline from "node:readline/promises";
 import { stdin as input, stdout as output } from "node:process";
 import {
   appendProjectMemory,
-  composeSystemPrompt,
+  composeSystemPromptWithSections,
   DynamicExtensionManager,
   ExtensionRegistry,
+  formatContextBudgetReport,
   JsonlSessionStore,
   listBackups,
   loadProjectContext,
@@ -28,6 +29,7 @@ import {
   createLoadSkillTool,
   createSubagentTool,
   createTodoWriteTool,
+  createToolResultExternalizer,
   createWebSearchProvider,
   createWebTools,
   discoverSkills,
@@ -146,8 +148,8 @@ async function main(): Promise<void> {
   };
   await syncSkillTool();
 
-  const buildSystemPrompt = (): string =>
-    composeSystemPrompt({
+  const buildSystemPrompt = () =>
+    composeSystemPromptWithSections({
       basePrompt: baseSystemPrompt,
       projectContext,
       skillsIndex: skillRegistry.buildPromptIndex(),
@@ -290,17 +292,22 @@ async function main(): Promise<void> {
     }
   };
 
+  const initialSystemPrompt = buildSystemPrompt();
   const agent = new TauAgent({
     ...runtime.defaultModel,
     cwd,
     tools: cliTools,
     sessionStore,
     compactor,
+    pruner: {
+      externalizer: createToolResultExternalizer(cwd),
+    },
     extensions,
     security: {
       onApproval: requestCliApproval,
     },
-    systemPrompt: buildSystemPrompt(),
+    systemPrompt: initialSystemPrompt.prompt,
+    systemPromptSections: initialSystemPrompt.sections,
   });
 
   await agent.loadSession();
@@ -529,6 +536,17 @@ async function main(): Promise<void> {
         }
         continue;
       }
+      if (trimmed === "/context") {
+        const report = agent.inspectContextBudget(tracer);
+        const state = agent.getModelState();
+        output.write(
+          `${GREEN}Context window budget${RESET} ${DIM}(${state.model}${state.profile ? ` [${state.profile}]` : ""})${RESET}:\n`
+        );
+        for (const ctxLine of formatContextBudgetReport(report).split("\n")) {
+          output.write(`  ${DIM}${ctxLine}${RESET}\n`);
+        }
+        continue;
+      }
       if (trimmed === "/stats") {
         output.write(`${GREEN}Session observability stats:${RESET}\n`);
         for (const statLine of tracer.formatStatsSummary().split("\n")) {
@@ -601,7 +619,8 @@ async function main(): Promise<void> {
         projectContext = loadProjectContext(cwd);
         skillRegistry = discoverSkills(cwd);
         await syncSkillTool();
-        agent.setSystemPrompt(buildSystemPrompt());
+        const nextPrompt = buildSystemPrompt();
+        agent.setSystemPrompt(nextPrompt.prompt, nextPrompt.sections);
         output.write(
           `${GREEN}Reloaded:${RESET} ${extensionManager.list().length} extension(s), ` +
             `${mcpManager.list().length} MCP server(s), ` +
@@ -631,7 +650,8 @@ async function main(): Promise<void> {
         try {
           const saved = await appendProjectMemory(cwd, note);
           projectContext = loadProjectContext(cwd);
-          agent.setSystemPrompt(buildSystemPrompt());
+          const nextPrompt = buildSystemPrompt();
+          agent.setSystemPrompt(nextPrompt.prompt, nextPrompt.sections);
           output.write(`${GREEN}Saved memory to ${saved.filePath}:${RESET} ${saved.entry}\n`);
         } catch (err) {
           output.write(

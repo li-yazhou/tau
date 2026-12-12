@@ -140,6 +140,98 @@ export function loadProjectContext(
   };
 }
 
+export interface SystemPromptSections {
+  readonly basePrompt: string;
+  readonly projectInstructions: string;
+  readonly skillsIndex: string;
+  readonly projectMemory: string;
+}
+
+const SECTION_SEPARATOR = "\n\n---\n\n";
+const PROJECT_INSTRUCTIONS_HEADING = "## Project Instructions\n\n";
+const PROJECT_MEMORY_HEADING = "## Project Memory (.tau/memory.md)\n\n";
+const SKILLS_INDEX_MARKER = "## Available Skills";
+
+/**
+ * Composes a byte-stable, Prompt-Cache-friendly static system prompt and returns
+ * both the final prompt string and its structured sections for `/context` inspection.
+ */
+export function composeSystemPromptWithSections(params: {
+  readonly basePrompt: string;
+  readonly projectContext?: ProjectContextBundle;
+  readonly skillsIndex?: string;
+}): { readonly prompt: string; readonly sections: SystemPromptSections } {
+  const basePrompt = params.basePrompt.trim();
+  const instructionsBody = params.projectContext?.projectInstructions.trim() ?? "";
+  const skillsBody = params.skillsIndex?.trim() ?? "";
+  const memoryBody = params.projectContext?.memoryNotes.trim() ?? "";
+
+  const projectInstructions = instructionsBody
+    ? `${PROJECT_INSTRUCTIONS_HEADING}${instructionsBody}`
+    : "";
+  const projectMemory = memoryBody ? `${PROJECT_MEMORY_HEADING}${memoryBody}` : "";
+
+  const ordered: string[] = [basePrompt];
+  if (projectInstructions) ordered.push(projectInstructions);
+  if (skillsBody) ordered.push(skillsBody);
+  if (projectMemory) ordered.push(projectMemory);
+
+  return {
+    prompt: ordered.join(SECTION_SEPARATOR),
+    sections: {
+      basePrompt,
+      projectInstructions,
+      skillsIndex: skillsBody,
+      projectMemory,
+    },
+  };
+}
+
+/**
+ * Parses a system prompt produced by `composeSystemPrompt` back into its logical sections.
+ * Any unrecognized segments are attributed to `basePrompt` so custom prompts degrade gracefully.
+ */
+export function parseSystemPromptSections(prompt: string): SystemPromptSections {
+  const trimmed = prompt.trim();
+  if (!trimmed) {
+    return {
+      basePrompt: "",
+      projectInstructions: "",
+      skillsIndex: "",
+      projectMemory: "",
+    };
+  }
+
+  const baseParts: string[] = [];
+  const instructionParts: string[] = [];
+  const skillParts: string[] = [];
+  const memoryParts: string[] = [];
+
+  for (const part of trimmed.split(SECTION_SEPARATOR)) {
+    const chunk = part.trim();
+    if (!chunk) continue;
+    if (chunk.startsWith("## Project Instructions")) {
+      instructionParts.push(chunk);
+    } else if (chunk.startsWith("## Project Memory (.tau/memory.md)")) {
+      memoryParts.push(chunk);
+    } else if (
+      chunk.startsWith(SKILLS_INDEX_MARKER) ||
+      chunk.includes("load_skill") && chunk.startsWith("##")
+    ) {
+      skillParts.push(chunk);
+    } else {
+      baseParts.push(chunk);
+    }
+  }
+
+  return {
+    basePrompt: baseParts.join(SECTION_SEPARATOR),
+    projectInstructions: instructionParts.join(SECTION_SEPARATOR),
+    skillsIndex: skillParts.join(SECTION_SEPARATOR),
+    projectMemory: memoryParts.join(SECTION_SEPARATOR),
+  };
+}
+
 /**
  * Composes a byte-stable, Prompt-Cache-friendly static system prompt:
  * 1. Base system prompt
@@ -152,22 +244,5 @@ export function composeSystemPrompt(params: {
   readonly projectContext?: ProjectContextBundle;
   readonly skillsIndex?: string;
 }): string {
-  const sections: string[] = [params.basePrompt.trim()];
-
-  const instructions = params.projectContext?.projectInstructions.trim();
-  if (instructions) {
-    sections.push(`## Project Instructions\n\n${instructions}`);
-  }
-
-  const skillsIndex = params.skillsIndex?.trim();
-  if (skillsIndex) {
-    sections.push(skillsIndex);
-  }
-
-  const memory = params.projectContext?.memoryNotes.trim();
-  if (memory) {
-    sections.push(`## Project Memory (.tau/memory.md)\n\n${memory}`);
-  }
-
-  return sections.join("\n\n---\n\n");
+  return composeSystemPromptWithSections(params).prompt;
 }

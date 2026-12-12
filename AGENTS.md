@@ -24,8 +24,8 @@
   - **安全护栏二期与交互模式（`v0.3.0`）**：WASM Bash AST 语义审查、Diff 预览与 `/undo`、`code`/`plan` 模式、`todo_write` / `ask_user`（见 [docs/features/261209-security-v2-plan-mode.md](docs/features/261209-security-v2-plan-mode.md)）。
   - **上下文工程深化与工具提质（`v0.3.0`）**：Prompt-Cache 友好 `ToolResultPruner`、`/context` 预算透视（CLI + Server + WebUI）、`tinyglobby` + `ignore` 嵌套 `.gitignore`、`web_fetch` 本地 Readability/Markdown 清洗与 DNS/重定向 SSRF 加固（见 [docs/features/261209-context-engineering-v2.md](docs/features/261209-context-engineering-v2.md)）。
   - **全局 CLI 产品化、ACP 二期与 Remote MCP（`v0.3.0`）**：`commander` + `tsup` 全局 `tau` 二进制（`packages/cli/dist-bin/tau.mjs`）与 `-p` 非交互管道模式、`jiti` 动态 `.ts` 扩展热加载、ACP `session/load`/`set_mode`/`set_model`/`available_commands_update`/图片透传，以及 `@modelcontextprotocol/sdk` Streamable HTTP/SSE Remote MCP（含 `resources`/`prompts` 与 L2 Fail-Closed 审批，见 [docs/features/261209-cli-acp-remote-mcp.md](docs/features/261209-cli-acp-remote-mcp.md)）。
-- **当前进行中**：基于 `pi-tui` 的交互式终端界面（TUI Surface，见 [docs/features/261209-pi-tui-surface.md](docs/features/261209-pi-tui-surface.md)）。
-- **特性路线图**：[docs/roadmap.md](docs/roadmap.md) 首轮规划的 L1–L6 全部核心特性已完成（`v0.2.1`）；新一轮 **`v0.3.0` 全景蓝图**已启动（8 项特性按序推进：**✅ 5 包 `pi` 风格 Monorepo 架构演进** → **✅ 轻量自建 WebUI 与 Snapshot-First 控制面** → **✅ 多模型底座（`pi-ai`）、配置体系与多模态输入** → **✅ 安全护栏二期与交互模式（Bash AST / Diff & Undo / Plan Mode / `todo_write` / `ask_user`）** → **✅ 上下文 Pruner、`/context` 与工具提质** → **✅ 全局 `tau` CLI / ACP 二期 / Remote MCP** → `pi-tui` 交互终端 → 扩展契约与 Evals 多模型基准台），远程与重型桌面工作台继续通过 ACP 对接 Paseo / Orca 等专业宿主（Electron 桌面端保持 `⏸️ 暂缓`，见 [docs/rfp/261203-electron-desktop-surface.md](docs/rfp/261203-electron-desktop-surface.md)）。
+- **当前进行中**：扩展契约精炼与 Evals 多模型基准台（`v0.3.0` 收官，见 [docs/features/261209-extensions-evals-benchmark.md](docs/features/261209-extensions-evals-benchmark.md)）。
+- **特性路线图**：[docs/roadmap.md](docs/roadmap.md) 首轮规划的 L1–L6 全部核心特性已完成（`v0.2.1`）；新一轮 **`v0.3.0` 全景蓝图**已推进至最后收官项（**✅ 5 包 `pi` 风格 Monorepo 架构演进** → **✅ 轻量自建 WebUI 与 Snapshot-First 控制面** → **✅ 多模型底座（`pi-ai`）、配置体系与多模态输入** → **✅ 安全护栏二期与交互模式（Bash AST / Diff & Undo / Plan Mode / `todo_write` / `ask_user`）** → **✅ 上下文 Pruner、`/context` 与工具提质** → **✅ 全局 `tau` CLI / ACP 二期 / Remote MCP** → **⏸️ `pi-tui` 交互终端（暂缓，单主前端策略）** → 扩展契约与 Evals 多模型基准台）。Surface 策略收敛为“Protocol-First + Web 主前端 + 轻量 CLI/`-p` 底座 + ACP 接入 Paseo / Orca”（`pi-tui` 与 Electron 桌面端均保持 `⏸️ 暂缓`，分别留档于 [docs/features/261209-pi-tui-surface.md](docs/features/261209-pi-tui-surface.md) 与 [docs/features/261203-electron-desktop-surface.md](docs/features/261203-electron-desktop-surface.md)）。
 
 ---
 
@@ -83,6 +83,6 @@
 
 ## 5. 开发与提交流程
 
-- **文档组织约定**：路线图以特性为单位组织（不预设版本号或 Phase 编号）；中大型特性的详细设计与技术选型以 `YYMMDD-<slug>.md` 写入 `docs/features/` 并由 [docs/roadmap.md](docs/roadmap.md) 引用；重大方向评估或暂缓决策以 `YYMMDD-<slug>.md` 留档在 `docs/rfp/`；学习笔记与专题参考放 `docs/notes/`；历史设计基线放 `docs/archive/`。
+- **文档组织约定**：路线图以特性为单位组织（不预设版本号或 Phase 编号）；中大型特性的详细设计、技术选型与暂缓评估均以 `YYMMDD-<slug>.md` 写入 `docs/features/` 并由 [docs/roadmap.md](docs/roadmap.md) 引用；学习笔记、架构调研与决策备忘放 `docs/notes/`；历史设计基线放 `docs/archive/`。
 - **工作节奏**：每完成一个特性，先跑通 `tsc --noEmit` + `vitest run`，并同步更新 [docs/roadmap.md](docs/roadmap.md) 状态与对应 `docs/features/` 文档的实现清单、在 [CHANGELOG.md](CHANGELOG.md) 的 `[Unreleased]` 区块记录摘要。
 - **Git 提交**：采用 Conventional Commits（如 `feat(acp): ...`、`fix:`、`docs:`），除非用户明确要求，不要擅自 `git commit` 或 `git push`。

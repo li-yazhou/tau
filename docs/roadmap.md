@@ -4,11 +4,11 @@
 >
 > 本文作为 Tau 的**统一开发路线图总索引**，以**特性（Feature）**为单位组织演进状态，不预设版本号或固定 Phase 编号，支持按实际需求随时插入和调整优先级。版本号仅用于实际发布的 Git Tag 与 [CHANGELOG.md](../CHANGELOG.md)。
 >
-> 各特性的详细设计、接口契约与实现清单按 `YYMMDD-<slug>.md` 沉淀在 `docs/features/` 并由本文引用；重大方向评估与暂缓决策留档在 `docs/rfp/`。
+> 各特性的详细设计、接口契约、暂缓评估与实现清单按 `YYMMDD-<slug>.md` 沉淀在 `docs/features/` 并由本文引用；专题调研与架构决策备忘留档在 `docs/notes/`。
 >
 > 原则演进：**核心自研可控（`src/core/`、`src/security/`、`src/session/`），外围善用聚焦、成熟的轻量依赖（不引入重型 Agent 框架）；单向分层、强类型契约、每个特性均带单元测试与实机验证路径**。
 >
-> Surface 分工：**本地 TUI / CLI**（基于 `pi-tui` 内联差分渲染 + `readline` 降级）负责终端高频干活；**标准 ACP Surface** 对接 Paseo / Orca 等专业桌面与远程宿主；**轻量自建 WebUI** 聚焦打通全栈 Agent 链路与白盒观测调试，严控体量。
+> Surface 分工：**轻量 CLI + `-p` 管道底座**负责脚本自动化、CI 与非 TTY 兜底；**Web 技术栈（`@tau/web`）**作为唯一持续打磨的自建主交互前端（Protocol-First，聚焦体感提升、白盒观测与未来插件化 UI 实践）；**标准 ACP Surface** 对接 Paseo / Orca 等专业桌面与远程宿主（重型 TUI 与 Electron 桌面端保持 `⏸️ 暂缓`，完整调研与投入分配决策见 [261212-agent-surface-strategy.md](./notes/261212-agent-surface-strategy.md)）。
 
 ---
 
@@ -32,9 +32,9 @@
 | **安全护栏二期与交互模式（Bash AST / Diff & Undo / Plan Mode）** | ✅ 已完成 (`v0.3.0`) | L3 + L5 | `web-tree-sitter` Bash AST 语义审查、CLI 彩色 Diff 预览、`/backups` & `/undo` 可逆恢复、`code`/`plan` 模式与 `todo_write` / `ask_user`（CLI + Server + WebUI）；见 [261209-security-v2-plan-mode.md](./features/261209-security-v2-plan-mode.md) | ~680 行 |
 | **上下文工程深化（Pruner / `/context` / 工具提质）** | ✅ 已完成 (`v0.3.0`) | L3 + L4 | Cache 友好的 Tool Result Pruner、`/context` 预算透视（CLI + Server + WebUI）、`tinyglobby` + `ignore` 嵌套 `.gitignore` 与 `web_fetch` 本地 Readability/Markdown 正文清洗（含 DNS/重定向 SSRF 加固与 `.tau/outputs/` 外部化）；见 [261209-context-engineering-v2.md](./features/261209-context-engineering-v2.md) | ~750 行 |
 | **全局 CLI 产品化、ACP 二期与 Remote MCP** | ✅ 已完成 (`v0.3.0`) | L5 + L6 | `commander`/`tsup` 全局 `tau` 与 `tau -p` 管道模式、`jiti` 扩展热加载、ACP `session/load`/`set_mode`/`set_model`/`available_commands_update` 与 `@modelcontextprotocol/sdk` Streamable HTTP Remote MCP（含 `resources`/`prompts`）；见 [261209-cli-acp-remote-mcp.md](./features/261209-cli-acp-remote-mcp.md) | ~1,400 行 |
-| **基于 `pi-tui` 的交互式终端界面（TUI Surface）** | 📋 规划中 (`v0.3.0`) | L6 Surface | 抽离公共 `runtime.ts`，引入 `pi-tui` 内联差分渲染（多行编辑 / 常驻状态栏 / Diff 审批 / 交互式 `/tree` / Steering 不冲突），保留 `readline` 非 TTY 降级；见 [261209-pi-tui-surface.md](./features/261209-pi-tui-surface.md) | ~500–650 行 |
+| **基于 `pi-tui` 的交互式终端界面（TUI Surface）** | ⏸️ 暂缓（单主前端策略） | L6 Surface | 已完成方案设计留档；为避免与 WebUI 双端维护债，优先聚焦内核、扩展契约、Evals 与 WebUI 体验迭代；见 [261209-pi-tui-surface.md](./features/261209-pi-tui-surface.md) | — |
 | **扩展契约精炼与 Evals 多模型基准台** | 📋 规划中 (`v0.3.0`) | L5 + L6 质量门禁 | `TauError` 结构化错误、扩展斜杠命令与上下文贡献者、8–10 场景 Trajectory Evals 与多模型横向对比报表；见 [261209-extensions-evals-benchmark.md](./features/261209-extensions-evals-benchmark.md) | ~400 行 |
-| **Electron 桌面端界面** | ⏸️ 暂缓（P3） | L6 Surface | 评估决策与触发条件；见 [261203-electron-desktop-surface.md](./rfp/261203-electron-desktop-surface.md) | — |
+| **Electron 桌面端界面** | ⏸️ 暂缓（P3） | L6 Surface | 评估决策与触发条件；见 [261203-electron-desktop-surface.md](./features/261203-electron-desktop-surface.md) | — |
 
 ---
 

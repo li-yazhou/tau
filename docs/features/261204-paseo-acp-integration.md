@@ -6,13 +6,13 @@
 | **状态** | `Done (MVP)`（标准 ACP Surface 与 Paseo Provider 插件已落地，通过 34 项单测与本机 Paseo `0.19.1` 实机加载及诊断 `Status: Ready` 验证） |
 | **选型结论** | 为 Tau 新增标准 **ACP（Agent Client Protocol）** Surface，通过 Paseo `runAcpProvider()` 插件接入 |
 | **执行节奏** | **安全底线先行，紧接 ACP MVP**：先完成 Fail-Closed 策略引擎、写前备份与 Seatbelt 物理边界，再打通 ACP Surface + Paseo 插件，复用统一 `ApprovalHandler` 对接 `session/request_permission` |
-| **关联文档** | [安全底线与纵深防御](./261204-safety-guardrails.md) · [审批体验优化与会话级授权](./261204-approval-ux-session-grants.md) · [Electron 桌面端评估](../rfp/261203-electron-desktop-surface.md) · [architecture.md](../architecture.md) · [roadmap.md](../roadmap.md) |
+| **关联文档** | [安全底线与纵深防御](./261204-safety-guardrails.md) · [审批体验优化与会话级授权](./261204-approval-ux-session-grants.md) · [Electron 桌面端评估](./261203-electron-desktop-surface.md) · [architecture.md](../architecture.md) · [roadmap.md](../roadmap.md) |
 
 ---
 
 ## 1. 背景与目标
 
-在 [Electron 桌面端评估 RFP](../rfp/261203-electron-desktop-surface.md) 中，我们决定暂缓基于 Electron 自研桌面端界面。为在不背负桌面/移动端基建债的前提下获得高质量的交互与调度能力，本次评估的目标明确为两层：
+在 [Electron 桌面端评估 RFP](./261203-electron-desktop-surface.md) 中，我们决定暂缓基于 Electron 自研桌面端界面。为在不背负桌面/移动端基建债的前提下获得高质量的交互与调度能力，本次评估的目标明确为两层：
 
 1. **短期目标**：以 **Paseo** 作为现成的 Control Plane 与多端 Surface（Desktop / Mobile / Web / 多 Git Worktree 隔离 / 审批卡片 / Timeline 流式渲染 / 远程 Daemon），让 Tau 像 `pi` 一样成为 Paseo 的一等公民 Provider。
 2. **长期目标**：支持与 Claude Code、Codex、Gemini CLI、OpenCode 及其他异构 Agent 之间的**协作与编排**，避免被绑定在单一宿主或私有协议上。
@@ -150,5 +150,5 @@ graph TB
 
 ## 6. 对既有路线图的影响
 
-- **[Electron 桌面端评估 RFP](../rfp/261203-electron-desktop-surface.md)**：保持 `Deferred`，在接入 Paseo 后短期与中期内基本消除自研桌面端的必要性。
+- **[Electron 桌面端评估 RFP](./261203-electron-desktop-surface.md)**：保持 `Deferred`，在接入 Paseo 后短期与中期内基本消除自研桌面端的必要性。
 - **[roadmap.md](../roadmap.md)**：作为优先推进特性落地；后续“多会话控制面与轻量沙箱”特性届时可更聚焦于 `CommandExecutor` 沙箱与通用异步审批能力，减少在自研 Web 多会话前端上的重复投入。

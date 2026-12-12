@@ -3,12 +3,15 @@
 | 字段 | 内容 |
 | :--- | :--- |
 | **日期** | 2026-12-09 |
-| **状态** | `Planned`（已定案，待实现） |
+| **状态** | `Deferred`（⏸️ 暂缓；单主前端策略：押注 WebUI + 轻量 CLI 底座 + ACP 宿主，保留设计留档） |
 | **对应知识层** | L6（Surface 交互面与终端渲染架构） |
 | **预计增量** | ~500–650 行（含 `runtime.ts` 公共装配抽离 + `tui.ts` 组件与入口） |
 | **关联文档** | [roadmap.md](../roadmap.md) · [architecture.md](../architecture.md) · [261209-monorepo-workspace.md](./261209-monorepo-workspace.md) · [261204-approval-ux-session-grants.md](./261204-approval-ux-session-grants.md) · [261209-lightweight-webui.md](./261209-lightweight-webui.md) |
 
 ---
+
+> **⏸️ 暂缓决策记录（2026-12-12）**
+> 结合对主流开源 Agent（`pi`、`hermes-agent`、`nanobot`、`deepseek-harness`）的交互架构调研与投入产出评估（完整分析见 [261212-agent-surface-strategy.md](../notes/261212-agent-surface-strategy.md)），明确采用 **“内核与协议优先（~65%）+ 单主前端（Web 技术栈）+ 轻量 CLI/管道底座”** 策略，避免同时维护重 TUI 与 WebUI 两套交互前端带来的双写维护债；当前终端交互由 `readline` + `-p` 管道模式兜底，重度工作台走 WebUI 及 ACP（Paseo/Orca）。若未来出现高频纯终端长会话编码刚需，可按本文设计快速重启极简 L1 `pi-tui` 闭环。
 
 ## 1. 背景与目标
 

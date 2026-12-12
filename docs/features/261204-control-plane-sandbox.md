@@ -6,7 +6,7 @@
 | **状态** | `Done`（已完成） |
 | **对应知识层** | L5（Docker 沙箱扩展）+ L6（多会话控制面与 Web/SSE HITL） |
 | **预计增量** | ~400 行 |
-| **关联文档** | [roadmap.md](../roadmap.md) · [architecture.md](../architecture.md) · [261204-safety-guardrails.md](./261204-safety-guardrails.md) · [261204-paseo-acp-integration.md](./261204-paseo-acp-integration.md) · [Electron 桌面端评估](../rfp/261203-electron-desktop-surface.md) |
+| **关联文档** | [roadmap.md](../roadmap.md) · [architecture.md](../architecture.md) · [261204-safety-guardrails.md](./261204-safety-guardrails.md) · [261204-paseo-acp-integration.md](./261204-paseo-acp-integration.md) · [Electron 桌面端评估](./261203-electron-desktop-surface.md) |
 
 ---
 

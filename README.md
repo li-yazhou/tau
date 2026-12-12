@@ -135,7 +135,6 @@ tau/
 │   ├── releasing.md               # Versioning policy & release script guide
 │   ├── features/                  # Per-feature design docs (YYMMDD-<slug>.md)
 │   ├── notes/                     # Deep dives (harness guide, approval chain) & v0.2.0 live verification report
-│   ├── rfp/                       # Direction evaluations & deferred decisions
 │   └── archive/                   # Historical design baselines
 ├── integrations/
 │   └── paseo-provider-tau/        # Paseo ACP Provider plugin

@@ -135,7 +135,6 @@ tau/
 │   ├── releasing.md               # 版本号单源管控与发版指南
 │   ├── features/                  # 独立功能设计与技术选型（YYMMDD-<slug>.md）
 │   ├── notes/                     # 专题笔记（Harness 指南、审批拦截链）与 v0.2.0 实机验收记录
-│   ├── rfp/                       # 方向评估与暂缓决策留档
 │   └── archive/                   # 历史设计基线归档
 ├── integrations/
 │   └── paseo-provider-tau/        # Paseo ACP Provider 插件

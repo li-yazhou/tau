@@ -6,7 +6,7 @@
 | **状态** | `Deferred`（已决策暂缓） |
 | **投入优先级** | **低（P3）** |
 | **目标触发时期** | 核心特性与控制面协议稳固，且出现明确桌面原生刚需之后 |
-| **关联文档** | [roadmap.md](../roadmap.md)、[architecture.md](../architecture.md)、[261204-paseo-acp-integration.md](../features/261204-paseo-acp-integration.md) |
+| **关联文档** | [roadmap.md](../roadmap.md)、[architecture.md](../architecture.md)、[261204-paseo-acp-integration.md](./261204-paseo-acp-integration.md) |
 
 ---
 
@@ -19,7 +19,7 @@
 ## 2. 决策结论
 
 1. **现阶段不投入 Electron 桌面端**，标记为**低优先级（Deferred）**。
-2. **坚持“Surface 薄客户端”原则**：短期通过 **标准 ACP Surface 接入 Paseo**（见 [261204-paseo-acp-integration.md](../features/261204-paseo-acp-integration.md)）直接获得多端工作台能力，同时用 **CLI + 本地轻量 Web UI** 覆盖独立调试需求，把研发精力聚焦在核心引擎与协议底座上。
+2. **坚持“Surface 薄客户端”原则**：短期通过 **标准 ACP Surface 接入 Paseo**（见 [261204-paseo-acp-integration.md](./261204-paseo-acp-integration.md)）直接获得多端工作台能力，同时用 **CLI + 本地轻量 Web UI** 覆盖独立调试需求，把研发精力聚焦在核心引擎与协议底座上。
 3. **仅在触发明确桌面原生刚需或需要脱离 Paseo 独立分发时按需启动**：直接复用 Headless 控制面与 Web UI 作为渲染层，以极薄的 Electron 壳补齐桌面原生能力。
 
 ---

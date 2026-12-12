@@ -31,6 +31,9 @@ jobs:
       - name: Typecheck
         run: pnpm typecheck
 
+      - name: Build CLI & WebUI
+        run: pnpm build:cli && pnpm web:build
+
       - name: Unit & Integration Tests
         run: pnpm test
 

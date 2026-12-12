@@ -80,6 +80,72 @@ describe("Read-only retrieval (glob, grep) and output externalization", () => {
     expect(escapeRes.content).toContain("escapes workspace root");
   });
 
+  it("glob and grep respect nested .gitignore rules, !negation, and .git/info/exclude", async () => {
+    const cwd = makeTempDir("tau-gitignore-");
+    mkdirSync(join(cwd, ".git", "info"), { recursive: true });
+    mkdirSync(join(cwd, "generated", "deep"), { recursive: true });
+    mkdirSync(join(cwd, "packages", "sub"), { recursive: true });
+
+    // Root .gitignore + .git/info/exclude
+    writeFileSync(
+      join(cwd, ".gitignore"),
+      ["generated/", "*.log", "!important.log"].join("\n") + "\n",
+      "utf8"
+    );
+    writeFileSync(join(cwd, ".git", "info", "exclude"), "local-only.txt\n", "utf8");
+
+    // Nested subdirectory .gitignore with local negation
+    writeFileSync(
+      join(cwd, "packages", "sub", ".gitignore"),
+      ["*.tmp", "!keep.tmp"].join("\n") + "\n",
+      "utf8"
+    );
+
+    writeFileSync(join(cwd, "keep.ts"), "const FINDME = 'root-keep';\n", "utf8");
+    writeFileSync(join(cwd, "debug.log"), "const FINDME = 'ignored-log';\n", "utf8");
+    writeFileSync(join(cwd, "important.log"), "const FINDME = 'unignored-log';\n", "utf8");
+    writeFileSync(join(cwd, "local-only.txt"), "const FINDME = 'git-info-excluded';\n", "utf8");
+    writeFileSync(join(cwd, "generated", "deep", "gen.ts"), "const FINDME = 'gen-dir';\n", "utf8");
+    writeFileSync(join(cwd, "packages", "sub", "drop.tmp"), "const FINDME = 'sub-drop';\n", "utf8");
+    writeFileSync(join(cwd, "packages", "sub", "keep.tmp"), "const FINDME = 'sub-keep';\n", "utf8");
+    writeFileSync(join(cwd, "packages", "sub", "index.ts"), "const FINDME = 'sub-index';\n", "utf8");
+
+    const signal = new AbortController().signal;
+    const globAll = await executeToolSafely(globTool, { pattern: "**/*" }, { cwd, signal });
+    expect(globAll.isError).toBeFalsy();
+    expect(globAll.content).toContain("keep.ts");
+    expect(globAll.content).toContain("important.log");
+    expect(globAll.content).toContain("packages/sub/keep.tmp");
+    expect(globAll.content).toContain("packages/sub/index.ts");
+    expect(globAll.content).not.toContain("debug.log");
+    expect(globAll.content).not.toContain("local-only.txt");
+    expect(globAll.content).not.toContain("generated/deep/gen.ts");
+    expect(globAll.content).not.toContain("packages/sub/drop.tmp");
+
+    // Explicit subdirectory targeting into an ignored folder still works
+    const explicitIgnored = await executeToolSafely(
+      globTool,
+      { pattern: "**/*.ts", path: "generated" },
+      { cwd, signal }
+    );
+    expect(explicitIgnored.content).toContain("generated/deep/gen.ts");
+
+    // Both default grep and pure-Node grep honor the exact same nested .gitignore rules
+    const nodeGrep = createGrepTool({ forceNodeFallback: true });
+    for (const tool of [grepTool, nodeGrep]) {
+      const res = await executeToolSafely(tool, { pattern: "FINDME" }, { cwd, signal });
+      expect(res.isError).toBeFalsy();
+      expect(res.content).toContain("keep.ts:1:");
+      expect(res.content).toContain("important.log:1:");
+      expect(res.content).toContain("packages/sub/keep.tmp:1:");
+      expect(res.content).toContain("packages/sub/index.ts:1:");
+      expect(res.content).not.toContain("debug.log");
+      expect(res.content).not.toContain("local-only.txt");
+      expect(res.content).not.toContain("generated/deep/gen.ts");
+      expect(res.content).not.toContain("packages/sub/drop.tmp");
+    }
+  });
+
   it("grep searches via default engine and pure-Node fallback, skipping secrets and binaries", async () => {
     const cwd = makeTempDir("tau-grep-");
     mkdirSync(join(cwd, "src"), { recursive: true });

@@ -248,7 +248,7 @@ async function main(): Promise<void> {
         : {}),
       readonlyTools: [readTool, globTool, grepTool],
     }),
-    ...(searchProvider ? createWebTools(searchProvider) : []),
+    ...createWebTools(searchProvider),
   ];
 
   const useColor = supportsColor(output.isTTY);

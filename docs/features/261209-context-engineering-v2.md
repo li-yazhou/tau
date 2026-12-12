@@ -3,9 +3,9 @@
 | 字段 | 内容 |
 | :--- | :--- |
 | **日期** | 2026-12-09 |
-| **状态** | `Planned`（`v0.3.0` 核心能力 C） |
+| **状态** | `Done`（`v0.3.0` 核心能力 C） |
 | **对应知识层** | L3（工具与检索）+ L4（上下文工程与 Prompt Cache 优化） |
-| **涉及包** | `@tau/core`、`@tau/agent`、`@tau/cli` |
+| **涉及包** | `@tau/core`、`@tau/agent`、`@tau/cli`、`@tau/web` |
 | **关联文档** | [roadmap.md](../roadmap.md) · [261204-retrieval-resilience-subagent.md](./261204-retrieval-resilience-subagent.md) · [261205-web-search-tools.md](./261205-web-search-tools.md) |
 
 ---
@@ -35,15 +35,16 @@
 ### 2.3 工具提质（`.gitignore` 精准检索 + 本地网页正文清洗）
 - **`glob` / `grep` 升级**：引入 `tinyglobby` + `ignore` 完整遵循仓库 `.gitignore` 规则（同时保留对 `.tau/` 运行时产物与敏感文件的默认屏蔽）；
 - **`web_fetch` 升级**：
-  - 引入轻量正文抽取依赖（`defuddle` 或 `@mozilla/readability` + `linkedom` + `turndown`），支持在无外部 Fetch API Key 或优先本地抓取时，直接把网页 HTML 清洗为干净 Markdown（仍严格经过现有 `validatePublicHttpUrl` SSRF 守卫与防 Prompt Injection 包装）；
-  - 接入现有 `output-store.ts`，超长网页正文自动完整落盘 `.tau/outputs/` 并返回头尾预览，避免截断丢信息。
+  - 引入 `@mozilla/readability` + `linkedom` + `turndown`（纯 JS/ESM、零原生编译），支持在无外部 Fetch API Key 或默认 `local-first`（`TAU_WEB_FETCH_MODE=auto|local|provider|none`）模式下直接将网页 HTML 清洗为干净 Markdown，遇反爬/403 等失败且配了外部 `WebSearchProvider` 时自动回退；
+  - 本机直连 SSRF 纵深加固（`validatePublicHttpUrlWithDns`）：强制 `dns.lookup(..., { all: true })` 拒绝解析到内网/回环 IP、`redirect: "manual"` 逐跳复检（最多 5 跳）、5 MB 流式响应体上限防 OOM，且 SSRF 拦截（`WebFetchSsrfError`）严禁回退外部 provider；
+  - 接入现有 `output-store.ts`，超长网页正文自动完整落盘 `.tau/outputs/` 并返回头尾预览，随后统一包裹在防 Prompt Injection 边界内，避免截断丢信息。
 
 ---
 
 ## 3. 实现清单
 
-- [ ] 在 `@tau/core` 实现 `ToolResultPruner` 并在 `TauAgent` 请求组装阶段接入（双水位控制 + Cache 前缀稳定单测）
-- [ ] 实现 `inspectContextBudget()` 与 CLI/TUI `/context` 命令
-- [ ] 在 `@tau/agent` 接入 `tinyglobby` + `ignore` 升级 `glob` 与纯 Node `grep` 回退引擎
-- [ ] 在 `@tau/agent` 升级 `web_fetch` 支持本地 HTML→Markdown 正文清洗并接入 `output-store.ts` 外部化落盘
-- [ ] 补齐单元测试（Pruner 边界与不破坏原 JSONL、`.gitignore` 嵌套过滤、本地网页清洗与 SSRF 拦截）
+- [x] 在 `@tau/core` 实现 `ToolResultPruner`（确定性锚点 + Unicode code point 安全切片 + 抽象 `ToolResultExternalizer` 回调 + 已有 `.tau/outputs/` 路径复用）并在 `TauAgent` 请求组装阶段接入（先 Prune 后 Compact 双水位控制 + `checkout`/`compactNow` 自动重置）
+- [x] 实现 `composeSystemPromptWithSections` / `inspectContextBudget()` / `modelProfileSchema.contextWindow` 与 CLI `/context`、控制面 `GET /sessions/:id/context`、WebUI `TraceDrawer` 堆叠占比条及近期 Cache 趋势
+- [x] 在 `@tau/agent` 接入 `tinyglobby` + `ignore`（目录级 `GitIgnoreFilter`，支持嵌套 `.gitignore`、`!negation`、`.git/info/exclude` 与 macOS realpath 统一）升级 `glob` 与纯 Node `grep` 回退引擎
+- [x] 在 `@tau/agent` 升级 `web_fetch` 支持本地 Readability/Markdown 正文清洗、DNS/重定向 SSRF 加固、`local-first` 自动回退外部 provider 与 `output-store.ts` 外部化落盘，并在无搜索 Key 时仍独立注册 `web_fetch`
+- [x] 补齐单元测试（Pruner 锚点与无损 JSONL、`/context` 分项与 HTTP 端点、`.gitignore` 嵌套反选过滤、本地 HTML→Markdown 清洗、DNS/3xx 重定向 SSRF 拦截与 5 MB 流式上限）

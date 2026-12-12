@@ -19,8 +19,17 @@ export {
 } from "./ask-user.js";
 export { bashTool, createBashTool, type BashToolOptions } from "./bash.js";
 export { editTool } from "./edit.js";
+export { GitIgnoreFilter } from "./gitignore.js";
 export { compileGlobRegExp, globTool } from "./glob.js";
 export { createGrepTool, grepTool, type GrepToolOptions } from "./grep.js";
+export {
+  extractHtmlToMarkdown,
+  fetchWebPageLocally,
+  LocalWebFetchHttpError,
+  WebFetchSsrfError,
+  type LocalWebFetchOptions,
+  type LocalWebFetchResult,
+} from "./local-web-fetch.js";
 export {
   createToolResultExternalizer,
   DEFAULT_MAX_INLINE_BYTES,
@@ -63,7 +72,15 @@ export {
   type TodoStatus,
   type TodoWriteToolOptions,
 } from "./todo.js";
-export { createWebTools, wrapUntrustedWebContent } from "./web-search.js";
+export {
+  createWebFetchTool,
+  createWebTools,
+  parseWebFetchMode,
+  wrapUntrustedWebContent,
+  type CreateWebFetchToolOptions,
+  type CreateWebToolsOptions,
+  type WebFetchMode,
+} from "./web-search.js";
 export {
   createWebSearchProvider,
   DeepSeekSearchProvider,

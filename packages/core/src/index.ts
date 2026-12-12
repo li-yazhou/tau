@@ -24,6 +24,7 @@ export {
   deriveBashGrantKey,
   FORBIDDEN_BASH_RULES,
   getProtectedPathReason,
+  isPrivateIpAddress,
   isStrictReadOnlyBashCommand,
   listBackups,
   matchForbiddenBashCommand,
@@ -32,6 +33,7 @@ export {
   restoreBackup,
   SessionGrantStore,
   validatePublicHttpUrl,
+  validatePublicHttpUrlWithDns,
   warmupBashAstParser,
 } from "./security/index.js";
 export type {
@@ -43,6 +45,8 @@ export type {
   BashAstAnalysis,
   BashAstParserAdapter,
   DefaultSecurityPolicyOptions,
+  DnsLookupEntry,
+  DnsLookupFn,
   ExecutionMode,
   ForbiddenCommandRule,
   ParsedBashCommand,

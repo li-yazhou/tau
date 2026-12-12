@@ -3,6 +3,7 @@ import { open, readdir, readFile, stat } from "node:fs/promises";
 import { basename, join, relative, resolve } from "node:path";
 import { z } from "zod";
 import { defineTool, type AgentTool } from "@tau/core";
+import { GitIgnoreFilter } from "./gitignore.js";
 import { compileGlobRegExp, isTauRuntimeArtifact } from "./glob.js";
 import { externalizeLargeOutput } from "./output-store.js";
 import { getProtectedPathReason, resolveSafePath } from "./path-guard.js";
@@ -97,8 +98,11 @@ async function runRipgrep(params: {
     "--glob=!*.key",
   ];
 
-  if (!params.includeTauRuntime) {
+  if (params.includeTauRuntime) {
+    rgArgs.push("--no-ignore");
+  } else {
     rgArgs.push(
+      "--no-require-git",
       "--glob=!.tau/backups",
       "--glob=!.tau/outputs",
       "--glob=!.tau/sessions",
@@ -239,6 +243,13 @@ async function runNodeGrep(params: {
   }
 
   const globFilter = params.glob ? compileGlobRegExp(params.glob) : null;
+  const gitIgnore = new GitIgnoreFilter(params.rootDir);
+  const searchTargetRel = relative(params.rootDir, params.searchTarget).replace(/\\/g, "/");
+  const targetStat = await stat(params.searchTarget);
+  const explicitTargetIgnored =
+    params.includeTauRuntime ||
+    (searchTargetRel !== "" && gitIgnore.isIgnored(searchTargetRel, targetStat.isDirectory()));
+
   const matches: GrepMatch[] = [];
   let truncated = false;
 
@@ -247,7 +258,8 @@ async function runNodeGrep(params: {
     const relFile = relative(params.rootDir, absFile).replace(/\\/g, "/");
     if (
       getProtectedPathReason(relFile, "read") ||
-      (!params.includeTauRuntime && isTauRuntimeArtifact(relFile))
+      (!params.includeTauRuntime && isTauRuntimeArtifact(relFile)) ||
+      (!explicitTargetIgnored && gitIgnore.isIgnored(relFile, false))
     ) {
       return;
     }
@@ -313,7 +325,8 @@ async function runNodeGrep(params: {
       if (entry.isDirectory()) {
         if (
           IGNORED_DIRS.has(entry.name) ||
-          (!params.includeTauRuntime && isTauRuntimeArtifact(relChild))
+          (!params.includeTauRuntime && isTauRuntimeArtifact(relChild)) ||
+          (!explicitTargetIgnored && gitIgnore.isIgnored(relChild, true))
         ) {
           continue;
         }
@@ -324,7 +337,6 @@ async function runNodeGrep(params: {
     }
   };
 
-  const targetStat = await stat(params.searchTarget);
   if (targetStat.isFile()) {
     await inspectFile(params.searchTarget);
   } else if (targetStat.isDirectory()) {
@@ -373,7 +385,7 @@ export function createGrepTool(options: GrepToolOptions = {}): AgentTool<typeof 
         return { content: "grep aborted.", isError: true };
       }
 
-      const rootDir = resolve(ctx.cwd);
+      const rootDir = resolveSafePath(ctx.cwd, ".", { mode: "read" });
       const searchTarget = args.path
         ? resolveSafePath(ctx.cwd, args.path, { mode: "read" })
         : rootDir;

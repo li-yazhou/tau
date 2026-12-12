@@ -1325,7 +1325,7 @@ if (isDirectExecution) {
           : {}),
         readonlyTools: [readTool, globTool, grepTool],
       }),
-      ...(searchProvider ? createWebTools(searchProvider) : []),
+      ...createWebTools(searchProvider),
       ...(skillRegistry.list().length > 0 ? [createLoadSkillTool(() => skillRegistry)] : []),
     ];
     const basePrompt =

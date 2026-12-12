@@ -1,20 +1,22 @@
-import { readdir, stat } from "node:fs/promises";
-import { join, relative, resolve } from "node:path";
+import { stat } from "node:fs/promises";
+import { relative } from "node:path";
+import { glob as tinyGlob } from "tinyglobby";
 import { z } from "zod";
 import { defineTool } from "@tau/core";
+import { GitIgnoreFilter } from "./gitignore.js";
 import { externalizeLargeOutput } from "./output-store.js";
 import { getProtectedPathReason, resolveSafePath } from "./path-guard.js";
 
 const DEFAULT_LIMIT = 200;
 const MAX_LIMIT = 1000;
-const DEFAULT_IGNORED_DIRS = new Set([
-  ".git",
-  "node_modules",
-  "dist",
-  "coverage",
-  ".next",
-  ".cache",
-]);
+const DEFAULT_IGNORED_GLOBS = [
+  "**/.git/**",
+  "**/node_modules/**",
+  "**/dist/**",
+  "**/coverage/**",
+  "**/.next/**",
+  "**/.cache/**",
+];
 
 const TAU_RUNTIME_IGNORED_DIRS = new Set([
   ".tau/backups",
@@ -22,6 +24,15 @@ const TAU_RUNTIME_IGNORED_DIRS = new Set([
   ".tau/sessions",
   ".tau/acp-sessions",
 ]);
+
+const TAU_RUNTIME_IGNORED_GLOBS = [
+  ".tau/backups/**",
+  ".tau/outputs/**",
+  ".tau/sessions/**",
+  ".tau/acp-sessions/**",
+  ".tau/*.jsonl",
+  ".tau/**/*.jsonl",
+];
 
 /**
  * Returns true when a workspace-relative POSIX path points to Tau's own runtime
@@ -113,24 +124,20 @@ export function compileGlobRegExp(pattern: string): { regex: RegExp; matchBasena
   return { regex: new RegExp(re), matchBasename };
 }
 
-function shouldIgnoreDir(
-  relPosix: string,
-  dirName: string,
-  includeTauRuntime: boolean
-): boolean {
-  if (DEFAULT_IGNORED_DIRS.has(dirName)) {
-    return true;
+function normalizeTinyGlobPatterns(rawPattern: string): string[] {
+  const trimmed = rawPattern.trim().replace(/\\/g, "/").replace(/^\.\//, "");
+  if (!trimmed) return [];
+  // Bare basename patterns (e.g. `*.ts`) match files at any depth for parity with previous behavior
+  if (!trimmed.includes("/")) {
+    return [trimmed, `**/${trimmed}`];
   }
-  if (!includeTauRuntime && isTauRuntimeArtifact(relPosix)) {
-    return true;
-  }
-  return false;
+  return [trimmed];
 }
 
 export const globTool = defineTool({
   name: "glob",
   description:
-    "Find files in the workspace matching a glob pattern (e.g. '**/*.ts', 'src/**/*.test.ts', '*.md'). Pure read-only tool; automatically ignores .git, node_modules, dist, and sensitive files.",
+    "Find files in the workspace matching a glob pattern (e.g. '**/*.ts', 'src/**/*.test.ts', '*.md'). Pure read-only tool; respects nested .gitignore rules and automatically ignores .git, node_modules, dist, runtime artifacts, and sensitive files.",
   readOnly: true,
   parameters: z.object({
     pattern: z.string().min(1).describe("Glob pattern (e.g. '**/*.ts', 'docs/*.md')"),
@@ -144,21 +151,22 @@ export const globTool = defineTool({
       .min(1)
       .max(MAX_LIMIT)
       .optional()
-      .describe(`Maximum number of matching file paths to return (default: ${DEFAULT_LIMIT}, max: ${MAX_LIMIT})`),
+      .describe(
+        `Maximum number of matching file paths to return (default: ${DEFAULT_LIMIT}, max: ${MAX_LIMIT})`
+      ),
   }),
   async execute(args, ctx) {
     if (ctx.signal.aborted) {
       return { content: "glob aborted.", isError: true };
     }
 
-    const rootDir = resolve(ctx.cwd);
+    const rootDir = resolveSafePath(ctx.cwd, ".", { mode: "read" });
     const searchRoot = args.path
       ? resolveSafePath(ctx.cwd, args.path, { mode: "read" })
       : rootDir;
     const searchRootRel = relative(rootDir, searchRoot).replace(/\\/g, "/");
     const includeTauRuntime = searchRootRel !== "" && isTauRuntimeArtifact(searchRootRel);
     const limit = args.limit ?? DEFAULT_LIMIT;
-    const { regex, matchBasename } = compileGlobRegExp(args.pattern);
 
     const rootStat = await stat(searchRoot);
     if (!rootStat.isDirectory()) {
@@ -168,62 +176,55 @@ export const globTool = defineTool({
       };
     }
 
-    const matches: string[] = [];
-    let truncatedByLimit = false;
+    const gitIgnore = new GitIgnoreFilter(rootDir);
+    // If caller explicitly targeted an ignored subdirectory (e.g. `.tau/outputs` or a gitignored dir),
+    // skip workspace-level gitignore filtering so explicit inspection still works.
+    const explicitTargetIgnored =
+      includeTauRuntime ||
+      (searchRootRel !== "" && gitIgnore.isIgnored(searchRootRel, true));
 
-    const walk = async (dir: string): Promise<void> => {
-      if (ctx.signal.aborted) return;
-      let entries;
-      try {
-        entries = await readdir(dir, { withFileTypes: true });
-      } catch {
-        return;
-      }
+    const ignoreGlobs = [
+      ...DEFAULT_IGNORED_GLOBS,
+      ...(!includeTauRuntime && searchRootRel === "" ? TAU_RUNTIME_IGNORED_GLOBS : []),
+    ];
 
-      entries.sort((a, b) => compareAscii(a.name, b.name));
-
-      for (const entry of entries) {
-        if (ctx.signal.aborted) return;
-
-        const absChild = join(dir, entry.name);
-        const relFromWorkspace = relative(rootDir, absChild).replace(/\\/g, "/");
-        const relFromSearch = relative(searchRoot, absChild).replace(/\\/g, "/");
-
-        if (entry.isDirectory()) {
-          if (shouldIgnoreDir(relFromWorkspace, entry.name, includeTauRuntime)) {
-            continue;
-          }
-          await walk(absChild);
-          continue;
-        }
-
-        if (!entry.isFile()) {
-          continue;
-        }
-
-        if (
-          getProtectedPathReason(relFromWorkspace, "read") ||
-          (!includeTauRuntime && isTauRuntimeArtifact(relFromWorkspace))
-        ) {
-          continue;
-        }
-
-        const candidate = matchBasename ? entry.name : relFromSearch;
-        if (regex.test(candidate)) {
-          if (matches.length >= limit) {
-            truncatedByLimit = true;
-            return;
-          }
-          matches.push(relFromWorkspace);
-        }
-      }
-    };
-
-    await walk(searchRoot);
+    const patterns = normalizeTinyGlobPatterns(args.pattern);
+    const rawMatches = await tinyGlob(patterns, {
+      cwd: searchRoot,
+      onlyFiles: true,
+      dot: true,
+      followSymbolicLinks: false,
+      expandDirectories: false,
+      ignore: ignoreGlobs,
+      signal: ctx.signal,
+    });
 
     if (ctx.signal.aborted) {
       return { content: "glob aborted.", isError: true };
     }
+
+    const filtered: string[] = [];
+    for (const relFromSearch of rawMatches) {
+      const normalizedFromSearch = relFromSearch.replace(/\\/g, "/");
+      const relFromWorkspace = searchRootRel
+        ? `${searchRootRel}/${normalizedFromSearch}`
+        : normalizedFromSearch;
+
+      if (
+        getProtectedPathReason(relFromWorkspace, "read") ||
+        (!includeTauRuntime && isTauRuntimeArtifact(relFromWorkspace))
+      ) {
+        continue;
+      }
+      if (!explicitTargetIgnored && gitIgnore.isIgnored(relFromWorkspace, false)) {
+        continue;
+      }
+      filtered.push(relFromWorkspace);
+    }
+
+    filtered.sort(compareAscii);
+    const truncatedByLimit = filtered.length > limit;
+    const matches = truncatedByLimit ? filtered.slice(0, limit) : filtered;
 
     if (matches.length === 0) {
       return {

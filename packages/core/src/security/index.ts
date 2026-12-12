@@ -21,7 +21,13 @@ export {
   type PathAccessMode,
   type SafePathOptions,
 } from "./path-guard.js";
-export { validatePublicHttpUrl } from "./url-guard.js";
+export {
+  isPrivateIpAddress,
+  validatePublicHttpUrl,
+  validatePublicHttpUrlWithDns,
+  type DnsLookupEntry,
+  type DnsLookupFn,
+} from "./url-guard.js";
 export {
   DefaultSecurityPolicy,
   deriveBashGrantKey,

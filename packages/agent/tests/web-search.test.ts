@@ -1,4 +1,7 @@
-import { describe, expect, it, vi } from "vitest";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ContentBlock, LLMProvider, Message } from "@tau/ai";
 import {
   DefaultSecurityPolicy,
@@ -6,14 +9,34 @@ import {
   SessionGrantStore,
   TauAgent,
   validatePublicHttpUrl,
+  validatePublicHttpUrlWithDns,
 } from "@tau/core";
 import {
+  createWebFetchTool,
   createWebSearchProvider,
   createWebTools,
   DeepSeekSearchProvider,
+  extractHtmlToMarkdown,
+  fetchWebPageLocally,
   OllamaSearchProvider,
+  WebFetchSsrfError,
   type WebSearchProvider,
 } from "@tau/agent";
+
+const tempDirs: string[] = [];
+
+function makeTempDir(prefix: string): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop()!;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 function createMockFetch(
   handler: (url: string, init?: RequestInit) => Response | Promise<Response>
@@ -268,15 +291,16 @@ describe("Web Search & Fetch Tools (DeepSeek / Ollama)", () => {
       },
     };
 
-    it("wraps search and fetch results in untrusted boundaries and truncates >32KB content", async () => {
-      const [searchTool, fetchTool] = createWebTools(stubProvider);
+    it("wraps search and fetch results in untrusted boundaries and externalizes >32KB fetched pages", async () => {
+      const cwd = makeTempDir("tau-web-ext-");
+      const [searchTool, fetchTool] = createWebTools(stubProvider, { fetchMode: "provider" });
       expect(searchTool?.readOnly).toBeUndefined();
       expect(fetchTool?.readOnly).toBeUndefined();
 
       const searchRes = await executeToolSafely(
         searchTool!,
         { query: "prompt injection test" },
-        { cwd: process.cwd(), signal: new AbortController().signal }
+        { cwd, signal: new AbortController().signal }
       );
       expect(searchRes.isError).toBeFalsy();
       expect(searchRes.content).toContain("[BEGIN UNTRUSTED EXTERNAL WEB CONTENT");
@@ -286,11 +310,18 @@ describe("Web Search & Fetch Tools (DeepSeek / Ollama)", () => {
       const fetchRes = await executeToolSafely(
         fetchTool!,
         { url: "https://example.com/huge" },
-        { cwd: process.cwd(), signal: new AbortController().signal }
+        { cwd, signal: new AbortController().signal }
       );
       expect(fetchRes.isError).toBeFalsy();
-      expect(fetchRes.content).toContain("[truncated at 32768 bytes]");
+      expect(fetchRes.content).toContain("[BEGIN UNTRUSTED EXTERNAL WEB CONTENT");
+      expect(fetchRes.content).toContain("Output externalized:");
       expect(fetchRes.details?.["truncated"]).toBe(true);
+      expect(fetchRes.details?.["externalized"]).toBe(true);
+      const outFile = String(fetchRes.details?.["outputFile"] ?? "");
+      expect(outFile).toMatch(/^\.tau\/outputs\/.*-web_fetch-.*\.txt$/);
+      const savedContent = readFileSync(join(cwd, outFile), "utf8");
+      expect(savedContent).toContain("# Huge Page");
+      expect(savedContent.length).toBeGreaterThan(40_000);
     });
 
     it("caps per-item search snippets so oversized early results never drop later results", async () => {
@@ -408,6 +439,198 @@ describe("Web Search & Fetch Tools (DeepSeek / Ollama)", () => {
       // onApproval invoked only twice (s1 and f_pub); s2 used session grant; f_ssrf hard-denied
       expect(onApproval).toHaveBeenCalledTimes(2);
       expect(grants.list()).toEqual(["tool:web_search"]);
+    });
+  });
+
+  describe("Local HTML-to-Markdown web_fetch, DNS/Redirect SSRF guards, and fallback", () => {
+    const publicLookup = async () => [{ address: "93.184.216.34", family: 4 }];
+
+    it("extracts main article HTML into clean Markdown while stripping scripts and chrome", () => {
+      const html = `
+        <!doctype html>
+        <html>
+          <head>
+            <title>Tau Architecture Guide</title>
+            <style>.ad { display: block; }</style>
+            <script>window.alert("evil");</script>
+          </head>
+          <body>
+            <header><nav><a href="/">Home</a> | <a href="/login">Login</a></nav></header>
+            <main>
+              <article>
+                <h1>Tau Architecture Guide</h1>
+                <p>Tau separates <strong>@tau/core</strong> from outer adapters so the agent loop stays minimal, deterministic, and easy to audit across long coding sessions.</p>
+                <h2>Key Layers</h2>
+                <ul>
+                  <li>Prompt-Cache-friendly Tool Result Pruner</li>
+                  <li>Nested gitignore-aware file retrieval</li>
+                </ul>
+                <pre><code>pnpm test</code></pre>
+              </article>
+            </main>
+          </body>
+        </html>
+      `;
+
+      const extracted = extractHtmlToMarkdown(html, "https://example.com/guide");
+      expect(extracted.title).toBe("Tau Architecture Guide");
+      expect(extracted.markdown).toContain("@tau/core");
+      expect(extracted.markdown).toContain("Prompt-Cache-friendly Tool Result Pruner");
+      expect(extracted.markdown).toContain("pnpm test");
+      expect(extracted.markdown).not.toContain("window.alert");
+      expect(extracted.markdown).not.toContain(".ad {");
+    });
+
+    it("blocks DNS rebinding to private/loopback IPs and blocks 3xx redirects to private endpoints without provider fallback", async () => {
+      // 1. DNS lookup resolving to loopback IP
+      await expect(
+        validatePublicHttpUrlWithDns("https://127.0.0.1.nip.io/secret", {
+          lookup: async () => [{ address: "127.0.0.1", family: 4 }],
+        })
+      ).rejects.toThrow(/non-public IP "127\.0\.0\.1"/i);
+
+      // 2. 302 redirect from public URL to cloud metadata IP must throw WebFetchSsrfError
+      const redirectFetch = createMockFetch(() =>
+        new Response(null, {
+          status: 302,
+          headers: { Location: "http://169.254.169.254/latest/meta-data/" },
+        })
+      );
+
+      await expect(
+        fetchWebPageLocally("https://public.example.com/start", {
+          signal: new AbortController().signal,
+          fetchImpl: redirectFetch,
+          lookup: publicLookup,
+        })
+      ).rejects.toThrow(WebFetchSsrfError);
+
+      // 3. Even in `auto` mode with an external provider, SSRF errors MUST NOT fall back to provider.fetch
+      const fallbackSpy = vi.fn(async (url: string) => ({
+        provider: "deepseek" as const,
+        url,
+        content: "should never be called",
+      }));
+      const spyProvider: WebSearchProvider = {
+        name: "deepseek",
+        async search(query) {
+          return { provider: "deepseek", query, results: [] };
+        },
+        fetch: fallbackSpy,
+      };
+
+      const tool = createWebFetchTool({
+        provider: spyProvider,
+        mode: "auto",
+        fetchImpl: redirectFetch,
+        lookup: publicLookup,
+      });
+
+      const res = await executeToolSafely(
+        tool,
+        { url: "https://public.example.com/start" },
+        { cwd: makeTempDir("tau-ssrf-"), signal: new AbortController().signal }
+      );
+      expect(res.isError).toBe(true);
+      expect(res.content).toMatch(/SSRF|non-public/i);
+      expect(fallbackSpy).not.toHaveBeenCalled();
+    });
+
+    it("falls back to external provider on 403 anti-bot errors in auto mode, and supports standalone key-free web_fetch", async () => {
+      const cwd = makeTempDir("tau-local-fetch-");
+
+      // Local 403 -> auto fallback to provider
+      const forbiddenFetch = createMockFetch(() => new Response("Forbidden", { status: 403, statusText: "Forbidden" }));
+      const providerSpy = vi.fn(async (url: string) => ({
+        provider: "ollama" as const,
+        url,
+        title: "Fallback Title",
+        content: "Recovered via provider API.",
+      }));
+      const fallbackTool = createWebFetchTool({
+        provider: {
+          name: "ollama",
+          async search(query) {
+            return { provider: "ollama", query, results: [] };
+          },
+          fetch: providerSpy,
+        },
+        mode: "auto",
+        fetchImpl: forbiddenFetch,
+        lookup: publicLookup,
+      });
+
+      const fbRes = await executeToolSafely(
+        fallbackTool,
+        { url: "https://protected.example.com/article" },
+        { cwd, signal: new AbortController().signal }
+      );
+      expect(fbRes.isError).toBeFalsy();
+      expect(providerSpy).toHaveBeenCalledTimes(1);
+      expect(fbRes.details?.["provider"]).toBe("ollama");
+      expect(fbRes.details?.["fallbackFromLocal"]).toBe(true);
+      expect(fbRes.content).toContain("Recovered via provider API.");
+
+      // Key-free standalone createWebTools(null) still provides local web_fetch + externalization
+      const largeArticle = `<!doctype html><html><head><title>Long Doc</title></head><body><article><h1>Long Doc</h1><p>${"Paragraph text for testing output externalization. ".repeat(400)}</p></article></body></html>`;
+      const okFetch = createMockFetch(() =>
+        new Response(largeArticle, {
+          status: 200,
+          headers: { "Content-Type": "text/html; charset=utf-8" },
+        })
+      );
+
+      const toolsWithoutKey = createWebTools(null, {
+        fetchMode: "auto",
+        fetchImpl: okFetch,
+        lookup: publicLookup,
+        maxInlineBytes: 2048,
+      });
+      expect(toolsWithoutKey.map((t) => t.name)).toEqual(["web_fetch"]);
+
+      const localRes = await executeToolSafely(
+        toolsWithoutKey[0]!,
+        { url: "https://docs.example.com/long" },
+        { cwd, signal: new AbortController().signal }
+      );
+      expect(localRes.isError).toBeFalsy();
+      expect(localRes.details?.["provider"]).toBe("local");
+      expect(localRes.details?.["externalized"]).toBe(true);
+      expect(localRes.content).toContain("[BEGIN UNTRUSTED EXTERNAL WEB CONTENT — local web_fetch:");
+      expect(localRes.content).toContain("Output externalized:");
+
+      const outputFile = String(localRes.details?.["outputFile"]);
+      expect(readFileSync(join(cwd, outputFile), "utf8")).toContain("# Long Doc");
+    });
+
+    it("enforces streamed maxResponseBytes cap to prevent OOM on huge responses", async () => {
+      const streamFetch = createMockFetch(() => {
+        const encoder = new TextEncoder();
+        let emitted = 0;
+        const stream = new ReadableStream<Uint8Array>({
+          pull(controller) {
+            if (emitted >= 20) {
+              controller.close();
+              return;
+            }
+            emitted += 1;
+            controller.enqueue(encoder.encode("X".repeat(1024)));
+          },
+        });
+        return new Response(stream, {
+          status: 200,
+          headers: { "Content-Type": "text/plain" },
+        });
+      });
+
+      const res = await fetchWebPageLocally("https://example.com/stream.txt", {
+        signal: new AbortController().signal,
+        fetchImpl: streamFetch,
+        lookup: publicLookup,
+        maxResponseBytes: 4096,
+      });
+      expect(res.bodyTruncated).toBe(true);
+      expect(Buffer.byteLength(res.content, "utf8")).toBeLessThanOrEqual(4096);
     });
   });
 });

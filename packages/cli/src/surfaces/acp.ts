@@ -864,7 +864,7 @@ function createDefaultAcpAgentFactory(stderr: Writable): AcpServerOptions["creat
           : {}),
         readonlyTools: [readTool, globTool, grepTool],
       }),
-      ...(searchProvider ? createWebTools(searchProvider) : []),
+      ...createWebTools(searchProvider),
       ...(skillRegistry.list().length > 0 ? [createLoadSkillTool(() => skillRegistry)] : []),
     ];
 

@@ -1,3 +1,6 @@
+import { lookup as dnsLookup } from "node:dns/promises";
+import { isIP } from "node:net";
+
 const BLOCKED_HOSTNAMES = new Set([
   "localhost",
   "localhost.localdomain",
@@ -5,6 +8,13 @@ const BLOCKED_HOSTNAMES = new Set([
   "ip6-loopback",
   "0.0.0.0",
 ]);
+
+export interface DnsLookupEntry {
+  readonly address: string;
+  readonly family: number;
+}
+
+export type DnsLookupFn = (hostname: string) => Promise<readonly DnsLookupEntry[]>;
 
 function isPrivateIpv4(host: string): boolean {
   const match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
@@ -55,6 +65,16 @@ function isPrivateIpv6(host: string): boolean {
 }
 
 /**
+ * Returns true if an IPv4 or IPv6 address belongs to loopback, private, link-local,
+ * CGNAT, or unspecified ranges (unsafe for outbound SSRF-protected requests).
+ */
+export function isPrivateIpAddress(ip: string): boolean {
+  const normalized = ip.trim().toLowerCase();
+  if (!normalized) return true;
+  return isPrivateIpv4(normalized) || isPrivateIpv6(normalized);
+}
+
+/**
  * Validates that a URL targets a public HTTP(S) host and blocks SSRF attempts
  * against local files, loopback, link-local metadata endpoints, and private networks.
  */
@@ -93,4 +113,57 @@ export function validatePublicHttpUrl(rawUrl: string): URL {
   }
 
   return parsed;
+}
+
+const defaultDnsLookup: DnsLookupFn = async (hostname) => {
+  return dnsLookup(hostname, { all: true, verbatim: true });
+};
+
+/**
+ * Performs full SSRF validation for direct local HTTP requests:
+ * 1) Syntactic & hostname validation via `validatePublicHttpUrl`
+ * 2) DNS resolution check rejecting any hostname that resolves to a private/loopback/link-local IP
+ *    (blocks DNS rebinding / nip.io style SSRF bypasses).
+ */
+export async function validatePublicHttpUrlWithDns(
+  rawUrl: string,
+  options: { readonly lookup?: DnsLookupFn } = {}
+): Promise<{ readonly url: URL; readonly addresses: readonly string[] }> {
+  const url = validatePublicHttpUrl(rawUrl);
+  const rawHost = url.hostname.startsWith("[") && url.hostname.endsWith("]")
+    ? url.hostname.slice(1, -1)
+    : url.hostname;
+
+  if (isIP(rawHost) !== 0) {
+    if (isPrivateIpAddress(rawHost)) {
+      throw new Error(`Blocked non-public IP address "${rawHost}" (SSRF protection)`);
+    }
+    return { url, addresses: [rawHost] };
+  }
+
+  const lookup = options.lookup ?? defaultDnsLookup;
+  let records: readonly DnsLookupEntry[];
+  try {
+    records = await lookup(rawHost);
+  } catch (err) {
+    throw new Error(
+      `Failed to resolve DNS for "${rawHost}": ${err instanceof Error ? err.message : String(err)}`
+    );
+  }
+
+  if (!records || records.length === 0) {
+    throw new Error(`DNS lookup returned no addresses for "${rawHost}"`);
+  }
+
+  const addresses: string[] = [];
+  for (const record of records) {
+    if (isPrivateIpAddress(record.address)) {
+      throw new Error(
+        `Blocked host "${rawHost}" resolving to non-public IP "${record.address}" (SSRF protection)`
+      );
+    }
+    addresses.push(record.address);
+  }
+
+  return { url, addresses };
 }

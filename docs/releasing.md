@@ -11,11 +11,11 @@
 | 位置 | 角色 | 维护方式 |
 | :--- | :--- | :--- |
 | [package.json](../package.json) | **唯一真相源** | 发版时由 `scripts/release.mjs` 统一写入 |
-| [src/version.ts](../src/version.ts) | 运行时唯一入口（导出 `TAU_VERSION` / `getTauVersion()`） | 启动时直接读取根 `package.json`，**严禁在业务代码中硬编码版本号** |
-| [integrations/paseo-provider-tau/package.json](../integrations/paseo-provider-tau/package.json) | Paseo Provider 附属子包 | 与主包 **Lockstep 同号同步**，由 `scripts/release.mjs` 自动更新 |
+| [packages/core/src/version.ts](../packages/core/src/version.ts) | 运行时唯一入口（导出 `TAU_VERSION` / `getTauVersion()`） | 启动时直接读取根 `package.json`，**严禁在业务代码中硬编码版本号** |
+| `packages/*/package.json` & [integrations/paseo-provider-tau/package.json](../integrations/paseo-provider-tau/package.json) | 工作区子包与 Paseo Provider 附属包 | 与根包 **Lockstep 同号同步**，由 `scripts/release.mjs` 自动更新 |
 | [CHANGELOG.md](../CHANGELOG.md) | Keep a Changelog 变更记录 | 日常特性追加到 `## [Unreleased]`；发版时自动归档为 `## [X.Y.Z] - YYYY-MM-DD` |
 
-目前引用 `TAU_VERSION` 的运行时入口包括：CLI 启动横幅（`src/surfaces/cli.ts`）、ACP `agentInfo.version`（`src/surfaces/acp.ts`）与 stdio MCP 客户端 `clientInfo.version`（`src/mcp/stdio-client.ts`）。
+目前引用 `TAU_VERSION` 的运行时入口包括：CLI 启动横幅（`packages/cli/src/surfaces/cli.ts`）、全局 CLI `--version`（`packages/cli/src/bin.ts`）、ACP `agentInfo.version`（`packages/cli/src/surfaces/acp.ts`）、控制面 `/health`（`packages/cli/src/surfaces/server.ts`）与 stdio MCP 客户端 `clientInfo.version`（`packages/agent/src/mcp/stdio-client.ts`）。
 
 ---
 
@@ -52,27 +52,31 @@ pnpm release 0.2.0
 | 参数 | 作用 |
 | :--- | :--- |
 | `patch` / `minor` / `major` / `X.Y.Z` | 目标版本号（支持自动递增或显式 SemVer，自动忽略前导 `v`） |
-| `--dry-run` | 仅打印将要变更的文件与归档动作，不落盘、不执行校验与 Git 命令 |
-| `--no-git` | 执行校验并落盘文件变更，但跳过 `git add` / `git commit` / `git tag` |
-| `--skip-checks` | 跳过脚本内置的 `tsc --noEmit` 与 `vitest run`（仅限刚手动跑完时使用） |
+| `--dry-run` | 执行离线 lockfile 校验并打印将要变更的文件与归档动作，不落盘、不执行构建/测试与 Git 命令 |
+| `--no-git` | 执行完整校验并落盘文件变更，但跳过 `git add` / `git commit` / `git tag` |
+| `--skip-checks` | 跳过脚本内置的 `tsc` / CLI & WebUI 构建 / `vitest` / 离线 `eval`（仍保留离线 lockfile 校验；仅限刚手动跑完门禁时使用） |
+| `--check-only` | 仅执行离线 `pnpm-lock.yaml` 与全部工作区 `package.json` 一致性校验（等价于 `pnpm check:lockfile`） |
 
 ---
 
 ## 4. 发版前后检查清单（Checklist）
 
-1. **发版前校验**：
+1. **先绿 `main` 再打 Tag**：先把所有待发布特性提交并推送到 `main`，确认 GitHub Actions CI（`.github/workflows/ci.yml`）在最新 commit 上全绿，再开始切版本。
+2. **发版前本地门禁**（`pnpm release` 也会自动内置执行以下全部检查）：
    ```bash
+   pnpm check:lockfile
    pnpm typecheck
+   pnpm build:cli && pnpm web:build
    pnpm test
    pnpm eval
    ```
-2. **检查 [CHANGELOG.md](../CHANGELOG.md)**：确认 `## [Unreleased]` 已涵盖本次发版的全部重要特性与修复，且无临时草稿。
-3. **执行发版**：运行 `pnpm release <target> --dry-run` 复核，再执行正式发版命令。
-4. **验证生效**：
+3. **检查 [CHANGELOG.md](../CHANGELOG.md)**：确认 `## [Unreleased]` 已涵盖本次发版的全部重要特性与修复，且无临时草稿。
+4. **执行发版**：运行 `pnpm release <target> --dry-run` 复核，再执行正式发版命令。
+5. **验证生效**：
    - 检查 `git show --stat vX.Y.Z` 与 `git tag -n`；
-   - 启动 `pnpm dev` 确认横幅显示 `tau vX.Y.Z`；
+   - 运行 `node packages/cli/dist-bin/tau.mjs --version` 或启动 `pnpm dev` 确认输出 `vX.Y.Z`；
    - 如本次改动涉及 `integrations/paseo-provider-tau/`，按需重新安装/刷新本机 Paseo 插件。
-5. **推送远端（仅在需要同步远端时手动执行）**：
+6. **推送远端（仅在需要同步远端时手动执行）**：
    ```bash
    git push origin main --follow-tags
    ```

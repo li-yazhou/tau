@@ -25,7 +25,8 @@
   - **上下文工程深化与工具提质（`v0.3.0`）**：Prompt-Cache 友好 `ToolResultPruner`、`/context` 预算透视（CLI + Server + WebUI）、`tinyglobby` + `ignore` 嵌套 `.gitignore`、`web_fetch` 本地 Readability/Markdown 清洗与 DNS/重定向 SSRF 加固（见 [docs/features/261209-context-engineering-v2.md](docs/features/261209-context-engineering-v2.md)）。
   - **全局 CLI 产品化、ACP 二期与 Remote MCP（`v0.3.0`）**：`commander` + `tsup` 全局 `tau` 二进制（`packages/cli/dist-bin/tau.mjs`）与 `-p` 非交互管道模式、`jiti` 动态 `.ts` 扩展热加载、ACP `session/load`/`set_mode`/`set_model`/`available_commands_update`/图片透传，以及 `@modelcontextprotocol/sdk` Streamable HTTP/SSE Remote MCP（含 `resources`/`prompts` 与 L2 Fail-Closed 审批，见 [docs/features/261209-cli-acp-remote-mcp.md](docs/features/261209-cli-acp-remote-mcp.md)）。
   - **扩展契约精炼与 Evals 多模型基准台（`v0.3.0` 质量收官）**：全链路结构化 `TauError`、`ExtensionAPI` 的 `registerCommand` 与 Prompt-Cache 友好 `registerContextProvider`（CLI / ACP / Server 接入）、10 场景 Trajectory Evals 与 `--profiles` 多模型矩阵对比报表（见 [docs/features/261209-extensions-evals-benchmark.md](docs/features/261209-extensions-evals-benchmark.md)）。
-- **当前状态**：`v0.3.0` 规划的核心能力已全部落地并通过门禁验证（23 文件 143 测试 + 10/10 离线 Trajectory Evals），待发版切 Tag（`pnpm release`）或进入下一阶段 WebUI 体验与 `deepseek-harness` 插件实践。
+  - **WebUI 布局与交互体验改版升级（`v0.3.0`）**：对齐 DeepSeek Harness 三栏范式与表面层级（纯白画布 + `#F9FAFB` 可折叠图标轨/拖拽调宽侧栏、极简 `TopBar` + 右侧三 Tab `InspectorPanel`、悬浮 `Composer` + `TodoDock` / `StatusDock` + Hero 居中态、审批 Takeover 与 `DisclosureRow` 过程流，见 [docs/features/261212-webui-layout-redesign.md](docs/features/261212-webui-layout-redesign.md)）。
+- **当前状态**：`v0.3.0` 已正式发布并推送 Tag（CI 全绿：23 文件 144 测试 + 10/10 离线 Trajectory Evals + CLI & WebUI 构建门禁），后续将按需排入 `v0.4.0` 特性或转向 `deepseek-harness` 插件/工作台实战。
 - **特性路线图**：[docs/roadmap.md](docs/roadmap.md) 首轮规划的 L1–L6（`v0.2.1`）及新一轮 **`v0.3.0` 全景蓝图**已全部收官（**✅ 5 包 `pi` 风格 Monorepo 架构演进** → **✅ 轻量自建 WebUI 与 Snapshot-First 控制面** → **✅ 多模型底座（`pi-ai`）、配置体系与多模态输入** → **✅ 安全护栏二期与交互模式（Bash AST / Diff & Undo / Plan Mode / `todo_write` / `ask_user`）** → **✅ 上下文 Pruner、`/context` 与工具提质** → **✅ 全局 `tau` CLI / ACP 二期 / Remote MCP** → **⏸️ `pi-tui` 交互终端（暂缓，单主前端策略）** → **✅ 扩展契约与 Evals 多模型基准台**）。Surface 策略收敛为“Protocol-First + Web 主前端 + 轻量 CLI/`-p` 底座 + ACP 接入 Paseo / Orca”（`pi-tui` 与 Electron 桌面端均保持 `⏸️ 暂缓`，分别留档于 [docs/features/261209-pi-tui-surface.md](docs/features/261209-pi-tui-surface.md) 与 [docs/features/261203-electron-desktop-surface.md](docs/features/261203-electron-desktop-surface.md)）。
 
 ---
@@ -40,6 +41,7 @@
   ./node_modules/.bin/tsc -b && ./node_modules/.bin/tsc --noEmit -p tsconfig.check.json
   ./node_modules/.bin/vitest run
   ./node_modules/.bin/tsx packages/evals/src/runner.ts --mock
+  node scripts/release.mjs --check-only
   pnpm web:build
   ```
 - **发版与版本号约定**：以根 `package.json` 为唯一版本号真相源（代码中统一引用 `@tau/core` 导出的 `TAU_VERSION`，实现见 `packages/core/src/version.ts`），通过 `pnpm release <patch|minor|major|X.Y.Z>`（`scripts/release.mjs`）锁定同步根包、`packages/*/package.json` 与 `integrations/paseo-provider-tau/package.json` 并归档 `CHANGELOG.md`（详见 [docs/releasing.md](docs/releasing.md)）。
@@ -79,6 +81,9 @@
    - `tree-sitter-bash` 自带预编译 `tree-sitter-bash.wasm`，`pnpm-workspace.yaml` 须保持 `allowBuilds.tree-sitter-bash: false` 以禁用原生 `node-gyp-build`（同文件的 `protobufjs: false` 为 `pi-ai` 间接依赖的构建脚本禁用项，同样勿删）；
    - `tree-sitter-bash` 解析 `cd ... && cmd 2>/dev/null | head` 时会将 `list` 挂在 `redirected_statement` 下再挂入 `pipeline`，遍历只读 AST 必须递归展开复合节点；
    - 每次 `parser.parse()` 后必须在 `finally` 中调用 `tree.delete()` 释放 WASM 堆内存；`SecurityPolicy.evaluate()` 采用 `PolicyDecision | Promise<PolicyDecision>` 单飞懒加载（入口可选 `warmupBashAstParser()`），切勿退回漏调即静默降级的隐式全局 `init()`。
+6. **依赖锁文件同步与 CI 干净环境测试隔离**（`pnpm-lock.yaml`、`.github/workflows/ci.yml`、`packages/*/tests/`）：
+   - 只要改动任意工作区 `package.json` 的 `dependencies` / `devDependencies`，当次提交必须同步执行 `pnpm install --lockfile-only` 并提交 `pnpm-lock.yaml`（可用 `node scripts/release.mjs --check-only` 离线快速复核），避免本地因根包依赖提升侥幸通过而 CI `pnpm install --frozen-lockfile` 报 `ERR_PNPM_OUTDATED_LOCKFILE`；
+   - 凡是通过 `spawn` 启动子进程测试 CLI / ACP / Server 的集成测试，必须显式传入确定性隔离 `env`（如占位 `OPENAI_API_KEY`、`TAU_PROVIDER`），绝不隐式依赖本机 `.env` 或 `~/.tau/config.json`。
 
 ---
 
@@ -88,4 +93,4 @@
 - **工作节奏**：
   1. **设计先落盘**：启动中大型特性前，先对齐待讨论项与取舍，并将采纳方案写入对应 `docs/features/YYMMDD-<slug>.md`（含备选对比与理由，便于日后追溯）；
   2. **实现后复盘**：每完成一个特性，先跑通类型检查与测试，再同步更新 [docs/roadmap.md](docs/roadmap.md) 状态、在对应 `docs/features/` 文档中勾选实现清单并补齐「关键设计决策与取舍 / 落地模块与工程坑点」、在 [CHANGELOG.md](CHANGELOG.md) 的 `[Unreleased]` 区块记录摘要。
-- **Git 提交**：采用 Conventional Commits（如 `feat(acp): ...`、`fix:`、`docs:`），除非用户明确要求，不要擅自 `git commit` 或 `git push`。
+- **Git 提交与发版纪律**：采用 Conventional Commits（如 `feat(acp): ...`、`fix:`、`docs:`），除非用户明确要求，不要擅自 `git commit` 或 `git push`。日常建议按特性小步推送 `main` 让 GitHub Actions CI 随时兜底；切版本发版前必须先确认 `main` 最新 CI 绿灯，再执行 `pnpm release` 打 Tag。

@@ -42,6 +42,7 @@
     "eval": "tsx packages/evals/src/runner.ts --mock",
     "eval:live": "tsx packages/evals/src/runner.ts --live",
     "eval:matrix": "tsx packages/evals/src/runner.ts --live",
+    "check:lockfile": "node scripts/release.mjs --check-only",
     "release": "node scripts/release.mjs"
   },
   "dependencies": {

@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { dirname, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const PACKAGE_FILES = [
+const WORKSPACE_PACKAGE_FILES = [
   resolve(ROOT, "package.json"),
   resolve(ROOT, "packages/ai/package.json"),
   resolve(ROOT, "packages/core/package.json"),
@@ -13,21 +13,28 @@ const PACKAGE_FILES = [
   resolve(ROOT, "packages/cli/package.json"),
   resolve(ROOT, "packages/evals/package.json"),
   resolve(ROOT, "packages/web/package.json"),
+];
+const PACKAGE_FILES = [
+  ...WORKSPACE_PACKAGE_FILES,
   resolve(ROOT, "integrations/paseo-provider-tau/package.json"),
 ];
+const LOCKFILE_PATH = resolve(ROOT, "pnpm-lock.yaml");
 const CHANGELOG_PATH = resolve(ROOT, "CHANGELOG.md");
 const SEMVER_RE = /^(\d+)\.(\d+)\.(\d+)(?:-[0-9A-Za-z.-]+)?$/;
+const DEP_SECTIONS = ["dependencies", "devDependencies", "optionalDependencies"];
 
 function parseArgs(argv) {
   let target = "";
   let dryRun = false;
   let noGit = false;
   let skipChecks = false;
+  let checkOnly = false;
 
   for (const arg of argv) {
     if (arg === "--dry-run") dryRun = true;
     else if (arg === "--no-git") noGit = true;
     else if (arg === "--skip-checks") skipChecks = true;
+    else if (arg === "--check-only") checkOnly = true;
     else if (!arg.startsWith("-") && !target) target = arg;
     else {
       console.error(`Unknown argument: ${arg}`);
@@ -35,14 +42,150 @@ function parseArgs(argv) {
     }
   }
 
-  if (!target) {
+  if (!checkOnly && !target) {
     console.error(
-      "Usage: pnpm release <patch|minor|major|X.Y.Z> [--dry-run] [--no-git] [--skip-checks]"
+      "Usage: pnpm release <patch|minor|major|X.Y.Z> [--dry-run] [--no-git] [--skip-checks] | node scripts/release.mjs --check-only"
     );
     process.exit(1);
   }
 
-  return { target, dryRun, noGit, skipChecks };
+  return { target, dryRun, noGit, skipChecks, checkOnly };
+}
+
+function unquoteYamlScalar(raw) {
+  const trimmed = raw.trim();
+  if (
+    (trimmed.startsWith("'") && trimmed.endsWith("'")) ||
+    (trimmed.startsWith('"') && trimmed.endsWith('"'))
+  ) {
+    return trimmed.slice(1, -1);
+  }
+  return trimmed;
+}
+
+/**
+ * Parse the top-level `importers:` block of pnpm-lock.yaml (lockfileVersion 9)
+ * into `{ [importerPath]: { dependencies: { [pkg]: specifier }, ... } }` without external deps.
+ */
+function parseLockfileImporters(raw) {
+  const lines = raw.split(/\r?\n/);
+  const importers = new Map();
+  let inImporters = false;
+  let currentImporter = null;
+  let currentSection = null;
+  let currentDep = null;
+
+  for (const line of lines) {
+    if (!inImporters) {
+      if (line === "importers:") {
+        inImporters = true;
+      }
+      continue;
+    }
+
+    // Reached next top-level YAML key (no leading whitespace)
+    if (line.length > 0 && !line.startsWith(" ") && !line.startsWith("#")) {
+      break;
+    }
+
+    if (line.trim() === "" || line.trim().startsWith("#")) {
+      continue;
+    }
+
+    const indent = line.length - line.trimStart().length;
+    const trimmed = line.trim();
+
+    if (indent === 2 && trimmed.endsWith(":")) {
+      const key = unquoteYamlScalar(trimmed.slice(0, -1));
+      currentImporter = key;
+      currentSection = null;
+      currentDep = null;
+      importers.set(key, {
+        dependencies: new Map(),
+        devDependencies: new Map(),
+        optionalDependencies: new Map(),
+      });
+      continue;
+    }
+
+    if (indent === 4 && trimmed.endsWith(":") && currentImporter) {
+      const section = unquoteYamlScalar(trimmed.slice(0, -1));
+      currentSection = DEP_SECTIONS.includes(section) ? section : null;
+      currentDep = null;
+      continue;
+    }
+
+    if (indent === 6 && trimmed.endsWith(":") && currentImporter && currentSection) {
+      currentDep = unquoteYamlScalar(trimmed.slice(0, -1));
+      continue;
+    }
+
+    if (indent === 8 && currentImporter && currentSection && currentDep) {
+      const match = /^specifier:\s*(.+)$/.exec(trimmed);
+      if (match?.[1]) {
+        importers.get(currentImporter)[currentSection].set(
+          currentDep,
+          unquoteYamlScalar(match[1])
+        );
+      }
+    }
+  }
+
+  return importers;
+}
+
+/**
+ * Offline guard verifying every workspace package.json dependency specifier matches pnpm-lock.yaml.
+ * Prevents ERR_PNPM_OUTDATED_LOCKFILE failures on CI when package.json is edited without syncing lockfile.
+ */
+function verifyLockfileSync() {
+  if (!existsSync(LOCKFILE_PATH)) {
+    throw new Error("pnpm-lock.yaml not found at repository root");
+  }
+
+  const importers = parseLockfileImporters(readFileSync(LOCKFILE_PATH, "utf8"));
+  const mismatches = [];
+
+  for (const pkgPath of WORKSPACE_PACKAGE_FILES) {
+    if (!existsSync(pkgPath)) continue;
+    const relDir = relative(ROOT, dirname(pkgPath)).replace(/\\/g, "/") || ".";
+    const importer = importers.get(relDir);
+    if (!importer) {
+      mismatches.push(`${relDir}: missing importer entry in pnpm-lock.yaml`);
+      continue;
+    }
+
+    const pkg = JSON.parse(readFileSync(pkgPath, "utf8"));
+    for (const section of DEP_SECTIONS) {
+      const pkgDeps = pkg[section] ?? {};
+      const lockDeps = importer[section];
+
+      for (const [name, spec] of Object.entries(pkgDeps)) {
+        const lockSpec = lockDeps.get(name);
+        if (lockSpec === undefined) {
+          mismatches.push(`${relDir} (${section}): "${name}@${spec}" missing from pnpm-lock.yaml`);
+        } else if (lockSpec !== spec) {
+          mismatches.push(
+            `${relDir} (${section}): "${name}" package.json="${spec}" != lockfile="${lockSpec}"`
+          );
+        }
+      }
+
+      for (const [name, lockSpec] of lockDeps.entries()) {
+        if (!(name in pkgDeps)) {
+          mismatches.push(
+            `${relDir} (${section}): stale "${name}@${lockSpec}" in pnpm-lock.yaml (removed from package.json)`
+          );
+        }
+      }
+    }
+  }
+
+  if (mismatches.length > 0) {
+    throw new Error(
+      `pnpm-lock.yaml is out of sync with workspace package.json:\n  - ${mismatches.join("\n  - ")}\nRun "pnpm install --lockfile-only" to fix.`
+    );
+  }
 }
 
 function computeNextVersion(current, target) {
@@ -111,8 +254,47 @@ function updateChangelog(nextVersion, dateStr, dryRun) {
   return { changed: true, note: `Archived [Unreleased] -> [${nextVersion}] - ${dateStr}` };
 }
 
+function runReleaseChecks() {
+  console.log("[release] Running typecheck, CLI/WebUI build, tests, and offline evals...");
+  execFileSync(resolve(ROOT, "node_modules/.bin/tsc"), ["-b"], {
+    cwd: ROOT,
+    stdio: "inherit",
+  });
+  execFileSync(resolve(ROOT, "node_modules/.bin/tsc"), ["--noEmit", "-p", "tsconfig.check.json"], {
+    cwd: ROOT,
+    stdio: "inherit",
+  });
+  execFileSync(resolve(ROOT, "packages/cli/node_modules/.bin/tsup"), [], {
+    cwd: resolve(ROOT, "packages/cli"),
+    stdio: "inherit",
+  });
+  execFileSync(resolve(ROOT, "packages/web/node_modules/.bin/tsc"), ["--noEmit"], {
+    cwd: resolve(ROOT, "packages/web"),
+    stdio: "inherit",
+  });
+  execFileSync(resolve(ROOT, "packages/web/node_modules/.bin/vite"), ["build"], {
+    cwd: resolve(ROOT, "packages/web"),
+    stdio: "inherit",
+  });
+  execFileSync(resolve(ROOT, "node_modules/.bin/vitest"), ["run"], {
+    cwd: ROOT,
+    stdio: "inherit",
+  });
+  execFileSync(resolve(ROOT, "node_modules/.bin/tsx"), ["packages/evals/src/runner.ts", "--mock"], {
+    cwd: ROOT,
+    stdio: "inherit",
+  });
+}
+
 function main() {
-  const { target, dryRun, noGit, skipChecks } = parseArgs(process.argv.slice(2));
+  const { target, dryRun, noGit, skipChecks, checkOnly } = parseArgs(process.argv.slice(2));
+
+  verifyLockfileSync();
+  console.log("[release] Lockfile sync check passed (all 7 workspace packages match pnpm-lock.yaml).");
+  if (checkOnly) {
+    return;
+  }
+
   const rootPkg = JSON.parse(readFileSync(PACKAGE_FILES[0], "utf8"));
   const currentVersion = String(rootPkg.version ?? "0.0.0");
   const nextVersion = computeNextVersion(currentVersion, target);
@@ -121,19 +303,7 @@ function main() {
   console.log(`[release] ${currentVersion} -> ${nextVersion}${dryRun ? " (dry-run)" : ""}`);
 
   if (!skipChecks && !dryRun) {
-    console.log("[release] Running typecheck and tests...");
-    execFileSync(resolve(ROOT, "node_modules/.bin/tsc"), ["-b"], {
-      cwd: ROOT,
-      stdio: "inherit",
-    });
-    execFileSync(resolve(ROOT, "node_modules/.bin/tsc"), ["--noEmit", "-p", "tsconfig.check.json"], {
-      cwd: ROOT,
-      stdio: "inherit",
-    });
-    execFileSync(resolve(ROOT, "node_modules/.bin/vitest"), ["run"], {
-      cwd: ROOT,
-      stdio: "inherit",
-    });
+    runReleaseChecks();
   }
 
   const touched = [];

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { dirname, join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import {
@@ -19,6 +19,7 @@ import {
 import {
   createBashTool,
   createDefaultCommandExecutor,
+  createJitiModuleLoader,
   createLoadSkillTool,
   createSubagentTool,
   createToolResultExternalizer,
@@ -35,6 +36,7 @@ import {
   writeTool,
   type MCPServerConfig,
 } from "@tau/agent";
+import { resolveTauRepoRoot } from "../runtime-paths.js";
 
 const ACP_PROTOCOL_VERSION = 1;
 
@@ -765,12 +767,12 @@ function createDefaultAcpAgentFactory(stderr: Writable): AcpServerOptions["creat
       }
     },
   });
-  const tauRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");
+  const tauRoot = resolveTauRepoRoot();
 
   return async ({ sessionId, cwd, onApproval, mcpServers, registerCleanup }) => {
     const runtime = resolveRuntimeConfig({
       cwd,
-      fallbackEnvDirs: [tauRoot],
+      ...(tauRoot ? { fallbackEnvDirs: [tauRoot] } : {}),
       onRetry: ({ attempt, maxRetries, delayMs, error, profile }) => {
         if (!stderr.writableEnded) {
           stderr.write(
@@ -805,6 +807,7 @@ function createDefaultAcpAgentFactory(stderr: Writable): AcpServerOptions["creat
       },
     });
     const extensionManager = new DynamicExtensionManager(cwd, extensions, {
+      moduleLoader: createJitiModuleLoader(),
       onWarning: (filePath, message) => {
         if (!stderr.writableEnded) {
           stderr.write(`[tau:acp] extension warning (${filePath}): ${message}\n`);
@@ -894,13 +897,28 @@ function createDefaultAcpAgentFactory(stderr: Writable): AcpServerOptions["creat
   };
 }
 
-// Standalone stdio ACP entry point (`pnpm acp` or `tsx src/surfaces/acp.ts`)
-const isDirectExecution =
-  process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
-
-if (isDirectExecution) {
+export function runAcpStdioServer(
+  options: { readonly input?: Readable; readonly output?: Writable; readonly stderr?: Writable } = {}
+): AcpStdioServer {
+  const stderr = options.stderr ?? process.stderr;
   const server = createAcpServer({
-    createAgent: createDefaultAcpAgentFactory(process.stderr),
+    ...(options.input ? { input: options.input } : {}),
+    ...(options.output ? { output: options.output } : {}),
+    stderr,
+    createAgent: createDefaultAcpAgentFactory(stderr),
   });
   server.start();
+  return server;
+}
+
+// Standalone stdio ACP entry point (`pnpm acp` or `tsx src/surfaces/acp.ts`)
+const selfPath = fileURLToPath(import.meta.url);
+const selfBase = basename(selfPath);
+const isDirectExecution =
+  (selfBase === "acp.ts" || selfBase === "acp.js") &&
+  process.argv[1] !== undefined &&
+  resolve(process.argv[1]) === selfPath;
+
+if (isDirectExecution) {
+  runAcpStdioServer();
 }

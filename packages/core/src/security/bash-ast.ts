@@ -1,5 +1,7 @@
+import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
-import { basename } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { Language, Parser, type Node as SyntaxNode } from "web-tree-sitter";
 
 const MAX_NESTED_SHELL_DEPTH = 3;
@@ -56,10 +58,53 @@ export interface BashAstParserAdapter {
 
 let sharedParserPromise: Promise<BashAstParserAdapter> | null = null;
 
+function resolveWasmAsset(specifier: string, fallbackFileName: string): string {
+  const candidates: Array<() => string> = [
+    () => createRequire(import.meta.url).resolve(specifier),
+  ];
+
+  try {
+    let dir = dirname(fileURLToPath(import.meta.url));
+    const siblingWasm = join(dir, fallbackFileName);
+    if (existsSync(siblingWasm)) {
+      candidates.push(() => siblingWasm);
+    }
+    for (let depth = 0; depth < 7; depth++) {
+      const corePkg = join(dir, "packages", "core", "package.json");
+      if (existsSync(corePkg)) {
+        candidates.push(() => createRequire(corePkg).resolve(specifier));
+        break;
+      }
+      const parent = resolve(dir, "..");
+      if (parent === dir) break;
+      dir = parent;
+    }
+  } catch {
+    // Ignore path walk errors; primary resolver error will surface below
+  }
+
+  let lastError: unknown;
+  for (const resolver of candidates) {
+    try {
+      return resolver();
+    } catch (err) {
+      lastError = err;
+    }
+  }
+  throw lastError instanceof Error
+    ? lastError
+    : new Error(`Failed to resolve WASM asset "${specifier}"`);
+}
+
 async function loadSharedBashParser(): Promise<BashAstParserAdapter> {
-  const req = createRequire(import.meta.url);
-  const coreWasmPath = req.resolve("web-tree-sitter/web-tree-sitter.wasm");
-  const bashWasmPath = req.resolve("tree-sitter-bash/tree-sitter-bash.wasm");
+  const coreWasmPath = resolveWasmAsset(
+    "web-tree-sitter/web-tree-sitter.wasm",
+    "web-tree-sitter.wasm"
+  );
+  const bashWasmPath = resolveWasmAsset(
+    "tree-sitter-bash/tree-sitter-bash.wasm",
+    "tree-sitter-bash.wasm"
+  );
 
   await Parser.init({
     locateFile: (scriptName: string) =>

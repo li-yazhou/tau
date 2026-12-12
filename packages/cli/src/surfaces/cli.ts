@@ -1,6 +1,7 @@
-import { resolve } from "node:path";
+import { basename, resolve } from "node:path";
 import * as readline from "node:readline/promises";
 import { stdin as input, stdout as output } from "node:process";
+import { fileURLToPath } from "node:url";
 import {
   appendProjectMemory,
   composeSystemPromptWithSections,
@@ -20,12 +21,14 @@ import {
   type AgentTool,
   type ApprovalOutcome,
   type ApprovalRequest,
+  type ExecutionMode,
 } from "@tau/core";
 import {
   buildPromptWithImageMentions,
   createAskUserTool,
   createBashTool,
   createDefaultCommandExecutor,
+  createJitiModuleLoader,
   createLoadSkillTool,
   createSubagentTool,
   createTodoWriteTool,
@@ -45,6 +48,7 @@ import {
   type AskUserRequest,
   type AskUserResponse,
 } from "@tau/agent";
+import { resolveTauRepoRoot } from "../runtime-paths.js";
 import { formatCliUnifiedDiff, renderStartupBanner, supportsColor } from "./banner.js";
 
 const DIM = "\x1b[2m";
@@ -54,14 +58,24 @@ const RED = "\x1b[31m";
 const GREEN = "\x1b[32m";
 const RESET = "\x1b[0m";
 
-async function main(): Promise<void> {
+export interface InteractiveCliOptions {
+  readonly cwd?: string;
+  readonly mode?: ExecutionMode;
+  readonly model?: string;
+  readonly sessionFile?: string;
+  readonly plain?: boolean;
+}
+
+export async function runInteractiveCli(options: InteractiveCliOptions = {}): Promise<void> {
   // Warm up Bash WASM grammar in background so the first bash evaluation has near-zero latency
   void warmupBashAstParser().catch(() => {});
-  const cwd = process.cwd();
+  const cwd = resolve(options.cwd ?? process.cwd());
+  const repoRoot = resolveTauRepoRoot();
   let runtime: ReturnType<typeof resolveRuntimeConfig>;
   try {
     runtime = resolveRuntimeConfig({
       cwd,
+      ...(repoRoot ? { fallbackEnvDirs: [repoRoot] } : {}),
       onRetry: ({ attempt, maxRetries, delayMs, error, profile }) => {
         output.write(
           `\n${YELLOW}[LLM retry (${profile}) ${attempt}/${maxRetries} in ${delayMs}ms]${RESET} ${DIM}${error.message}${RESET}\n`
@@ -78,7 +92,8 @@ async function main(): Promise<void> {
 
   const sessionPath = resolve(
     cwd,
-    process.env["TAU_SESSION_FILE"] ??
+    options.sessionFile ??
+      process.env["TAU_SESSION_FILE"] ??
       process.env["NANO_PI_SESSION_FILE"] ??
       ".tau/session.jsonl"
   );
@@ -109,6 +124,7 @@ async function main(): Promise<void> {
     },
   });
   const extensionManager = new DynamicExtensionManager(cwd, extensions, {
+    moduleLoader: createJitiModuleLoader(),
     onWarning: (filePath, message) => {
       output.write(`${YELLOW}[extension warning: ${filePath}]${RESET} ${message}\n`);
     },
@@ -293,10 +309,12 @@ async function main(): Promise<void> {
   };
 
   const initialSystemPrompt = buildSystemPrompt();
+  const initialModel = options.model ? runtime.models.resolve(options.model) : runtime.defaultModel;
   const agent = new TauAgent({
-    ...runtime.defaultModel,
+    ...initialModel,
     cwd,
     tools: cliTools,
+    ...(options.mode ? { mode: options.mode } : {}),
     sessionStore,
     compactor,
     pruner: {
@@ -311,15 +329,19 @@ async function main(): Promise<void> {
   });
 
   await agent.loadSession();
-  const recordedModel = await agent.getRecordedModelChange();
-  if (recordedModel?.profile && runtime.models.has(recordedModel.profile)) {
-    try {
-      const restored = runtime.models.resolve(recordedModel.profile);
-      await agent.switchModel({ ...restored, persist: false });
-      tracer.setModel(restored.model);
-    } catch {
-      // Keep default profile if recorded profile is currently unavailable
+  if (!options.model) {
+    const recordedModel = await agent.getRecordedModelChange();
+    if (recordedModel?.profile && runtime.models.has(recordedModel.profile)) {
+      try {
+        const restored = runtime.models.resolve(recordedModel.profile);
+        await agent.switchModel({ ...restored, persist: false });
+        tracer.setModel(restored.model);
+      } catch {
+        // Keep default profile if recorded profile is currently unavailable
+      }
     }
+  } else {
+    tracer.setModel(initialModel.model);
   }
 
   rl = readline.createInterface({ input, output });
@@ -863,4 +885,13 @@ async function main(): Promise<void> {
   }
 }
 
-void main();
+const selfPath = fileURLToPath(import.meta.url);
+const selfBase = basename(selfPath);
+const isDirectExecution =
+  (selfBase === "cli.ts" || selfBase === "cli.js") &&
+  process.argv[1] !== undefined &&
+  resolve(process.argv[1]) === selfPath;
+
+if (isDirectExecution) {
+  void runInteractiveCli();
+}

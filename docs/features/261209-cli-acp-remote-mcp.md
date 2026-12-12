@@ -3,7 +3,7 @@
 | 字段 | 内容 |
 | :--- | :--- |
 | **日期** | 2026-12-09 |
-| **状态** | `Planned`（`v0.3.0` 核心能力 D） |
+| **状态** | `In Progress`（Step 1 已完成，待 Step 2：ACP 二期与 Remote MCP） |
 | **对应知识层** | L5（MCP 协议生态）+ L6（CLI 分发与 ACP 协议深化） |
 | **涉及包** | `@tau/agent`、`@tau/cli`、`integrations/paseo-provider-tau` |
 | **关联文档** | [roadmap.md](../roadmap.md) · [261204-paseo-acp-integration.md](./261204-paseo-acp-integration.md) · [261204-stdio-mcp-client.md](./261204-stdio-mcp-client.md) |
@@ -49,7 +49,7 @@
 
 ## 3. 实现清单
 
-- [ ] 在 `@tau/cli` 引入 `commander` + `tsup`，落地 `tau` 全局 bin、`tau -p`（含 stdin 管道与 `--output-format json`）及 `serve`/`acp` 子命令
-- [ ] 在 `@tau/agent` 引入 `jiti` 升级动态 `.ts` 扩展热加载并补齐回归单测
+- [x] 在 `@tau/cli` 引入 `commander` + `tsup`，落地 `tau` 全局 bin、`tau -p`（含 stdin 管道与 `--output-format json`）及 `serve`/`acp`/`eval` 子命令
+- [x] 在 `@tau/agent` 引入 `jiti` 升级动态 `.ts` 扩展热加载并补齐回归单测
 - [ ] 升级 ACP Surface 补齐 `session/load`、`session/set_mode`、`session/set_model` 与 `available_commands_update`，并在 Paseo 中实机验证
 - [ ] 接入 `@modelcontextprotocol/sdk` 扩展 Streamable HTTP 远程 MCP 传输，保留 L2 Fail-Closed 审批与优雅关闭单测

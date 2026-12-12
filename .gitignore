@@ -4,6 +4,7 @@ node_modules/
 
 # Build & TypeScript
 dist/
+dist-bin/
 build/
 out/
 *.tsbuildinfo

@@ -23,6 +23,9 @@
     "coding-agent"
   ],
   "type": "module",
+  "bin": {
+    "tau": "./packages/cli/dist-bin/tau.mjs"
+  },
   "engines": {
     "node": ">=22.0.0"
   },
@@ -30,6 +33,7 @@
     "dev": "tsx packages/cli/src/surfaces/cli.ts",
     "serve": "tsx packages/cli/src/surfaces/server.ts",
     "acp": "tsx packages/cli/src/surfaces/acp.ts",
+    "build:cli": "pnpm --filter @tau/cli build",
     "web:dev": "pnpm --filter @tau/web dev",
     "web:build": "pnpm --filter @tau/web build",
     "typecheck": "tsc -b && tsc --noEmit -p tsconfig.check.json",

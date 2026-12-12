@@ -10,11 +10,22 @@ export interface LoadedExtensionHandle {
   unload(): void;
 }
 
+/**
+ * Custom module loader for dynamic extensions (e.g. `@tau/agent`'s `jiti`-backed loader
+ * for zero-config `.ts` hot-reloading from arbitrary working directories).
+ */
+export type ExtensionModuleLoader = (
+  filePath: string,
+  context: { readonly mtimeMs: number; readonly loadSeq: number }
+) => Promise<Record<string, unknown>>;
+
 export interface DynamicExtensionLoaderOptions {
   /** Override default `<cwd>/.tau/extensions` directory */
   extensionsDir?: string;
   /** Additional directories to scan after the primary directory */
   extraDirs?: string[];
+  /** Custom module loader (defaults to native ESM `import()` with cache-busting query string) */
+  moduleLoader?: ExtensionModuleLoader;
   /** Invoked when a file has no valid extension export */
   onWarning?: (filePath: string, message: string) => void;
   /** Invoked when loading or initializing an extension fails (isolated per file) */
@@ -131,8 +142,12 @@ export class DynamicExtensionManager {
       try {
         const mtimeMs = Math.trunc(statSync(filePath).mtimeMs);
         this.loadSeq += 1;
-        const specifier = `${pathToFileURL(filePath).href}?v=${mtimeMs}-${this.loadSeq}`;
-        const mod = (await import(specifier)) as Record<string, unknown>;
+        const mod = this.options.moduleLoader
+          ? await this.options.moduleLoader(filePath, { mtimeMs, loadSeq: this.loadSeq })
+          : ((await import(`${pathToFileURL(filePath).href}?v=${mtimeMs}-${this.loadSeq}`)) as Record<
+              string,
+              unknown
+            >);
         const extensionFn = extractExtensionExport(mod);
 
         if (!extensionFn) {

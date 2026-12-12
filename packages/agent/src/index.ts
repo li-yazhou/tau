@@ -123,6 +123,8 @@ export type {
   MCPToolDef,
   StdioMcpClientOptions,
 } from "./mcp/index.js";
+export { createJitiModuleLoader } from "./extensions/jiti-loader.js";
+export type { JitiModuleLoaderOptions } from "./extensions/jiti-loader.js";
 export { ApprovalCoordinator } from "./approval-coordinator.js";
 export type {
   ApprovalCoordinatorOptions,

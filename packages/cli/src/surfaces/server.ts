@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { dirname, extname, join, resolve } from "node:path";
+import { basename, dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { getRequestListener } from "@hono/node-server";
 import { Hono, type Context } from "hono";
@@ -31,6 +31,7 @@ import {
   createAskUserTool,
   createBashTool,
   createDefaultCommandExecutor,
+  createJitiModuleLoader,
   createLoadSkillTool,
   createSubagentTool,
   createTodoWriteTool,
@@ -55,6 +56,7 @@ import {
   type SessionSummary,
   type TodoStore,
 } from "@tau/agent";
+import { resolveTauRepoRoot, resolveWebDistDir } from "../runtime-paths.js";
 import {
   SessionEventBus,
   type SessionSnapshot,
@@ -62,7 +64,7 @@ import {
   type SessionUpdatePayload,
 } from "./event-bus.js";
 
-const DEFAULT_WEB_DIST_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "../../../web/dist");
+const DEFAULT_WEB_DIST_DIR = resolveWebDistDir();
 const SSE_KEEPALIVE_MS = 15_000;
 const WEBUI_APPROVAL_TIMEOUT_MS = 300_000;
 
@@ -1240,16 +1242,26 @@ export function createTauServer(options: TauServerOptions): Server {
   });
 }
 
-// Standalone entry point when executed directly via `pnpm serve`
-const isDirectExecution =
-  process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+export interface StartTauHttpServerOptions {
+  readonly cwd?: string;
+  readonly port?: number;
+  readonly host?: string;
+  readonly webDistDir?: string;
+}
 
-if (isDirectExecution) {
-  const cwd = process.cwd();
+export async function startTauHttpServer(
+  options: StartTauHttpServerOptions = {}
+): Promise<Server> {
+  const cwd = resolve(options.cwd ?? process.cwd());
+  const repoRoot = resolveTauRepoRoot();
+  const webDistDir = options.webDistDir ?? resolveWebDistDir();
+  const host = options.host ?? "127.0.0.1";
+
   let runtime: ReturnType<typeof resolveRuntimeConfig>;
   try {
     runtime = resolveRuntimeConfig({
       cwd,
+      ...(repoRoot ? { fallbackEnvDirs: [repoRoot] } : {}),
       onRetry: ({ attempt, maxRetries, delayMs, error, profile }) => {
         console.warn(
           `[tau:server] LLM retry (${profile}) ${attempt}/${maxRetries} in ${delayMs}ms: ${error.message}`
@@ -1264,7 +1276,8 @@ if (isDirectExecution) {
     process.exit(1);
   }
 
-  const port = Number(process.env["TAU_PORT"] ?? process.env["NANO_PI_PORT"] ?? "3030");
+  const port =
+    options.port ?? Number(process.env["TAU_PORT"] ?? process.env["NANO_PI_PORT"] ?? "3030");
   const executor = createDefaultCommandExecutor({
     onFallbackWarning: (msg) => {
       console.warn(msg);
@@ -1276,120 +1289,132 @@ if (isDirectExecution) {
     },
   });
 
-  void (async () => {
-    const extensions = new ExtensionRegistry({
-      onHookError: (event, err) => {
-        console.error(
-          `[extension error in ${event}] ${err instanceof Error ? err.message : String(err)}`
-        );
-      },
-    });
-    const extensionManager = new DynamicExtensionManager(cwd, extensions, {
-      onWarning: (filePath, message) => {
-        console.warn(`[extension warning: ${filePath}] ${message}`);
-      },
-      onError: (filePath, err) => {
-        console.error(
-          `[extension load failed: ${filePath}] ${err instanceof Error ? err.message : String(err)}`
-        );
-      },
-    });
-    await extensionManager.loadAll();
-
-    const mcpManager = new McpManager(extensions, {
-      onWarning: (msg) => {
-        console.warn(msg);
-      },
-      onError: (serverName, err) => {
-        console.error(
-          `[mcp connect failed: ${serverName}] ${err instanceof Error ? err.message : String(err)}`
-        );
-      },
-    });
-    await mcpManager.loadFromConfig(cwd);
-
-    const projectContext = loadProjectContext(cwd);
-    const skillRegistry = discoverSkills(cwd);
-    const serverTools = [
-      readTool,
-      globTool,
-      grepTool,
-      writeTool,
-      editTool,
-      createBashTool({ executor }),
-      createSubagentTool({
-        provider: runtime.exploreModel.provider,
-        model: runtime.exploreModel.model,
-        ...(runtime.exploreModel.reasoningEffort
-          ? { reasoningEffort: runtime.exploreModel.reasoningEffort }
-          : {}),
-        readonlyTools: [readTool, globTool, grepTool],
-      }),
-      ...createWebTools(searchProvider),
-      ...(skillRegistry.list().length > 0 ? [createLoadSkillTool(() => skillRegistry)] : []),
-    ];
-    const basePrompt =
-      "You are Tau headless control plane agent. You have access to read, glob, grep, write, edit, bash, and delegate_explore tools. Safety policy: Fail-Closed async approval is active; physical file deletion is permanently forbidden.";
-    const composed = composeSystemPromptWithSections({
-      basePrompt,
-      projectContext,
-      skillsIndex: skillRegistry.buildPromptIndex(),
-    });
-
-    const sessionManager = new SessionManager({
-      cwd,
-      model: runtime.defaultModel.model,
-      provider: runtime.defaultModel.providerLabel,
-      models: runtime.models,
-      attachments: runtime.attachments,
-      traceFilePath: ".tau/traces.jsonl",
-      approvalOptions: { timeoutMs: WEBUI_APPROVAL_TIMEOUT_MS },
-      askUserOptions: { timeoutMs: WEBUI_APPROVAL_TIMEOUT_MS },
-      createAgent: ({ sessionStore, onApproval, onAskUser, todos }) =>
-        new TauAgent({
-          ...runtime.defaultModel,
-          cwd,
-          tools: [
-            ...serverTools,
-            createTodoWriteTool({ store: todos }),
-            createAskUserTool({ onAsk: onAskUser }),
-          ],
-          sessionStore,
-          compactor: new SessionCompactor({
-            provider: runtime.compactModel.provider,
-            model: runtime.compactModel.model,
-            ...(runtime.compactModel.reasoningEffort
-              ? { reasoningEffort: runtime.compactModel.reasoningEffort }
-              : {}),
-          }),
-          pruner: {
-            externalizer: createToolResultExternalizer(cwd),
-          },
-          extensions,
-          security: { onApproval },
-          systemPrompt: composed.prompt,
-          systemPromptSections: composed.sections,
-        }),
-    });
-
-    await sessionManager.getOrCreateDefaultSession();
-
-    const server = createTauServer({ sessionManager });
-    const shutdown = (): void => {
-      sessionManager.disposeAll();
-      void mcpManager.closeAll().finally(() => {
-        extensionManager.unloadAll();
-        server.close(() => process.exit(0));
-      });
-    };
-    process.once("SIGINT", shutdown);
-    process.once("SIGTERM", shutdown);
-    server.listen(port, "127.0.0.1", () => {
-      const hasWebDist = existsSync(join(DEFAULT_WEB_DIST_DIR, "index.html"));
-      const profileCount = runtime.models.listProfiles().length;
-      console.log(
-        `Tau control plane listening on http://127.0.0.1:${port} (v${TAU_VERSION}, model: ${runtime.defaultModel.model} [${runtime.defaultModel.profile}], profiles: ${profileCount}, webui: ${hasWebDist ? "ready" : "run pnpm web:build"}, bash: ${executor.name}, mcp: ${mcpManager.list().length})`
+  const extensions = new ExtensionRegistry({
+    onHookError: (event, err) => {
+      console.error(
+        `[extension error in ${event}] ${err instanceof Error ? err.message : String(err)}`
       );
+    },
+  });
+  const extensionManager = new DynamicExtensionManager(cwd, extensions, {
+    moduleLoader: createJitiModuleLoader(),
+    onWarning: (filePath, message) => {
+      console.warn(`[extension warning: ${filePath}] ${message}`);
+    },
+    onError: (filePath, err) => {
+      console.error(
+        `[extension load failed: ${filePath}] ${err instanceof Error ? err.message : String(err)}`
+      );
+    },
+  });
+  await extensionManager.loadAll();
+
+  const mcpManager = new McpManager(extensions, {
+    onWarning: (msg) => {
+      console.warn(msg);
+    },
+    onError: (serverName, err) => {
+      console.error(
+        `[mcp connect failed: ${serverName}] ${err instanceof Error ? err.message : String(err)}`
+      );
+    },
+  });
+  await mcpManager.loadFromConfig(cwd);
+
+  const projectContext = loadProjectContext(cwd);
+  const skillRegistry = discoverSkills(cwd);
+  const serverTools = [
+    readTool,
+    globTool,
+    grepTool,
+    writeTool,
+    editTool,
+    createBashTool({ executor }),
+    createSubagentTool({
+      provider: runtime.exploreModel.provider,
+      model: runtime.exploreModel.model,
+      ...(runtime.exploreModel.reasoningEffort
+        ? { reasoningEffort: runtime.exploreModel.reasoningEffort }
+        : {}),
+      readonlyTools: [readTool, globTool, grepTool],
+    }),
+    ...createWebTools(searchProvider),
+    ...(skillRegistry.list().length > 0 ? [createLoadSkillTool(() => skillRegistry)] : []),
+  ];
+  const basePrompt =
+    "You are Tau headless control plane agent. You have access to read, glob, grep, write, edit, bash, and delegate_explore tools. Safety policy: Fail-Closed async approval is active; physical file deletion is permanently forbidden.";
+  const composed = composeSystemPromptWithSections({
+    basePrompt,
+    projectContext,
+    skillsIndex: skillRegistry.buildPromptIndex(),
+  });
+
+  const sessionManager = new SessionManager({
+    cwd,
+    model: runtime.defaultModel.model,
+    provider: runtime.defaultModel.providerLabel,
+    models: runtime.models,
+    attachments: runtime.attachments,
+    traceFilePath: ".tau/traces.jsonl",
+    approvalOptions: { timeoutMs: WEBUI_APPROVAL_TIMEOUT_MS },
+    askUserOptions: { timeoutMs: WEBUI_APPROVAL_TIMEOUT_MS },
+    createAgent: ({ sessionStore, onApproval, onAskUser, todos }) =>
+      new TauAgent({
+        ...runtime.defaultModel,
+        cwd,
+        tools: [
+          ...serverTools,
+          createTodoWriteTool({ store: todos }),
+          createAskUserTool({ onAsk: onAskUser }),
+        ],
+        sessionStore,
+        compactor: new SessionCompactor({
+          provider: runtime.compactModel.provider,
+          model: runtime.compactModel.model,
+          ...(runtime.compactModel.reasoningEffort
+            ? { reasoningEffort: runtime.compactModel.reasoningEffort }
+            : {}),
+        }),
+        pruner: {
+          externalizer: createToolResultExternalizer(cwd),
+        },
+        extensions,
+        security: { onApproval },
+        systemPrompt: composed.prompt,
+        systemPromptSections: composed.sections,
+      }),
+  });
+
+  await sessionManager.getOrCreateDefaultSession();
+
+  const server = createTauServer({ sessionManager, webDistDir });
+  const shutdown = (): void => {
+    sessionManager.disposeAll();
+    void mcpManager.closeAll().finally(() => {
+      extensionManager.unloadAll();
+      server.close(() => process.exit(0));
     });
-  })();
+  };
+  process.once("SIGINT", shutdown);
+  process.once("SIGTERM", shutdown);
+  server.listen(port, host, () => {
+    const hasWebDist = existsSync(join(webDistDir, "index.html"));
+    const profileCount = runtime.models.listProfiles().length;
+    console.log(
+      `Tau control plane listening on http://${host}:${port} (v${TAU_VERSION}, model: ${runtime.defaultModel.model} [${runtime.defaultModel.profile}], profiles: ${profileCount}, webui: ${hasWebDist ? "ready" : "run pnpm web:build"}, bash: ${executor.name}, mcp: ${mcpManager.list().length})`
+    );
+  });
+  return server;
+}
+
+// Standalone entry point when executed directly via `pnpm serve`
+const selfPath = fileURLToPath(import.meta.url);
+const selfBase = basename(selfPath);
+const isDirectExecution =
+  (selfBase === "server.ts" || selfBase === "server.js") &&
+  process.argv[1] !== undefined &&
+  resolve(process.argv[1]) === selfPath;
+
+if (isDirectExecution) {
+  void startTauHttpServer();
 }

@@ -127,6 +127,7 @@ export {
 } from "./extensions/loader.js";
 export type {
   DynamicExtensionLoaderOptions,
+  ExtensionModuleLoader,
   LoadedExtensionHandle,
 } from "./extensions/loader.js";
 export {

@@ -15,7 +15,12 @@ import {
   readProjectMemory,
   TauAgent,
 } from "@tau/core";
-import { createLoadSkillTool, discoverSkills, parseSkillFrontmatter } from "@tau/agent";
+import {
+  createJitiModuleLoader,
+  createLoadSkillTool,
+  discoverSkills,
+  parseSkillFrontmatter,
+} from "@tau/agent";
 
 const tempDirs: string[] = [];
 
@@ -416,5 +421,115 @@ export default function (api) {
     expect(calls[0]?.systemPrompt).toBe("INITIAL_PROMPT");
     expect(calls[1]?.systemPrompt).toBe("UPDATED_PROMPT_WITH_MEMORY");
     expect(agent.getSystemPrompt()).toBe("UPDATED_PROMPT_WITH_MEMORY");
+  });
+
+  it("loads and hot-reloads TypeScript (.ts) extensions via createJitiModuleLoader without leaks", async () => {
+    const cwd = makeTempDir("tau-jiti-ext-");
+    const extDir = join(cwd, ".tau", "extensions");
+    mkdirSync(extDir, { recursive: true });
+
+    const tsPluginPath = join(extDir, "typed-plugin.ts");
+    const brokenTsPath = join(extDir, "broken-ts.ts");
+
+    writeFileSync(
+      tsPluginPath,
+      `interface TagConfig {
+  readonly label: string;
+  readonly version: number;
+}
+
+const cfg = { label: "ts-jiti", version: 1 } satisfies TagConfig;
+
+export const name = "typed-jiti-v1";
+
+export default function (api: {
+  on: (event: string, fn: (ctx: { systemPrompt: string }) => { systemPrompt: string }) => void;
+  registerTool: (tool: unknown) => void;
+}) {
+  api.on("before_llm_call", (ctx) => ({
+    systemPrompt: \`\${ctx.systemPrompt} [\${cfg.label}:v\${cfg.version}]\`,
+  }));
+  api.registerTool({
+    name: "jiti_echo",
+    description: "Typed TS extension tool v1",
+    readOnly: true,
+    parameters: {
+      parse: (v: unknown) => v,
+      safeParse: (v: unknown) => ({ success: true as const, data: v }),
+    },
+    execute: async () => ({ content: "jiti-v1" }),
+  });
+}
+`,
+      "utf8"
+    );
+
+    writeFileSync(brokenTsPath, `export default function ( { invalid syntax`, "utf8");
+
+    const registry = new ExtensionRegistry();
+    const errors: string[] = [];
+    const manager = new DynamicExtensionManager(cwd, registry, {
+      moduleLoader: createJitiModuleLoader(),
+      onError: (filePath) => errors.push(filePath),
+    });
+
+    const first = await manager.loadAll();
+    expect(first.map((h) => h.name)).toEqual(["typed-jiti-v1"]);
+    expect(errors).toEqual([brokenTsPath]);
+    expect(registry.getRegisteredTools().map((t) => t.name)).toEqual(["jiti_echo"]);
+
+    const hook1 = await registry.runBeforeLlmCall({ systemPrompt: "base", messages: [] });
+    expect(hook1.systemPrompt).toBe("base [ts-jiti:v1]");
+    const tool1 = await registry.getRegisteredTools()[0]!.execute(
+      {},
+      { cwd, signal: new AbortController().signal }
+    );
+    expect(tool1.content).toBe("jiti-v1");
+
+    // Remove broken file and update the TypeScript extension, then hot-reload
+    rmSync(brokenTsPath);
+    writeFileSync(
+      tsPluginPath,
+      `type Mode = "v2";
+const mode: Mode = "v2";
+
+export const name = "typed-jiti-v2";
+
+export function extension(api: {
+  on: (event: string, fn: (ctx: { systemPrompt: string }) => { systemPrompt: string }) => void;
+  registerTool: (tool: unknown) => void;
+}) {
+  api.on("before_llm_call", (ctx) => ({
+    systemPrompt: \`\${ctx.systemPrompt} [ts-jiti:\${mode}]\`,
+  }));
+  api.registerTool({
+    name: "jiti_echo",
+    description: "Typed TS extension tool v2",
+    readOnly: true,
+    parameters: {
+      parse: (v: unknown) => v,
+      safeParse: (v: unknown) => ({ success: true as const, data: v }),
+    },
+    execute: async () => ({ content: "jiti-v2" }),
+  });
+}
+`,
+      "utf8"
+    );
+
+    const reloaded = await manager.reloadAll();
+    expect(reloaded.map((h) => h.name)).toEqual(["typed-jiti-v2"]);
+    expect(registry.getRegisteredTools()).toHaveLength(1);
+
+    const hook2 = await registry.runBeforeLlmCall({ systemPrompt: "base", messages: [] });
+    expect(hook2.systemPrompt).toBe("base [ts-jiti:v2]");
+    const tool2 = await registry.getRegisteredTools()[0]!.execute(
+      {},
+      { cwd, signal: new AbortController().signal }
+    );
+    expect(tool2.content).toBe("jiti-v2");
+
+    manager.unloadAll();
+    expect(registry.getRegisteredTools()).toHaveLength(0);
   });
 });

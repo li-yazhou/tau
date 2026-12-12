@@ -18,6 +18,10 @@ import { startTauHttpServer, type StartTauHttpServerOptions } from "./surfaces/s
 export interface EvalCommandOptions {
   readonly mode: "mock" | "live";
   readonly filter?: string;
+  readonly profiles?: string;
+  readonly outputMd?: string;
+  readonly outputJson?: string;
+  readonly verbose?: boolean;
 }
 
 export interface CliCommandHandlers {
@@ -68,6 +72,18 @@ async function runEvalSubcommand(options: EvalCommandOptions): Promise<number> {
   const args = [runnerPath, options.mode === "live" ? "--live" : "--mock"];
   if (options.filter) {
     args.push(`--filter=${options.filter}`);
+  }
+  if (options.profiles) {
+    args.push(`--profiles=${options.profiles}`);
+  }
+  if (options.outputMd) {
+    args.push(`--output-md=${options.outputMd}`);
+  }
+  if (options.outputJson) {
+    args.push(`--output-json=${options.outputJson}`);
+  }
+  if (options.verbose) {
+    args.push("--verbose");
   }
 
   return await new Promise<number>((resolveExit) => {
@@ -175,20 +191,38 @@ export function createCliProgram(handlers: CliCommandHandlers = {}): Command {
 
   program
     .command("eval")
-    .description("Run Tau trajectory evaluation suite")
+    .description("Run Tau trajectory evaluation suite or multi-model profile matrix")
     .option("--mock", "Run deterministic offline replay evaluations (default)", false)
     .option("--live", "Run live LLM evaluations using configured provider", false)
     .option("--filter <substring>", "Filter eval cases by case id substring")
-    .action(async (opts: { mock: boolean; live: boolean; filter?: string }) => {
-      const mode: "mock" | "live" = opts.live ? "live" : "mock";
-      const exitCode = await onEval({
-        mode,
-        ...(opts.filter ? { filter: opts.filter } : {}),
-      });
-      if (!handlers.eval && exitCode !== 0) {
-        process.exitCode = exitCode;
+    .option("--profiles <list>", "Comma-separated model profiles for multi-model matrix comparison")
+    .option("--output-md <path>", "Write Markdown evaluation report to file")
+    .option("--output-json <path>", "Write JSON evaluation report to file")
+    .option("-v, --verbose", "Print detailed tool call traces", false)
+    .action(
+      async (opts: {
+        mock: boolean;
+        live: boolean;
+        filter?: string;
+        profiles?: string;
+        outputMd?: string;
+        outputJson?: string;
+        verbose: boolean;
+      }) => {
+        const mode: "mock" | "live" = opts.live ? "live" : "mock";
+        const exitCode = await onEval({
+          mode,
+          ...(opts.filter ? { filter: opts.filter } : {}),
+          ...(opts.profiles ? { profiles: opts.profiles } : {}),
+          ...(opts.outputMd ? { outputMd: opts.outputMd } : {}),
+          ...(opts.outputJson ? { outputJson: opts.outputJson } : {}),
+          ...(opts.verbose ? { verbose: true } : {}),
+        });
+        if (!handlers.eval && exitCode !== 0) {
+          process.exitCode = exitCode;
+        }
       }
-    });
+    );
 
   return program;
 }

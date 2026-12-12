@@ -1,17 +1,42 @@
-export { codingBasicCases } from "./cases/coding-basic.js";
-export { formatEvalReport, runEvalSuite, type RunEvalSuiteOptions } from "./runner.js";
+export { allEvalCases, codingBasicCases, v030SuiteCases } from "./cases/index.js";
+export {
+  formatEvalMarkdownReport,
+  formatMatrixMarkdownReport,
+  parseEvalCliArgs,
+  summarizeEvalResults,
+  type ParsedEvalCliArgs,
+} from "./matrix.js";
+export {
+  formatEvalReport,
+  runEvalCase,
+  runEvalMatrix,
+  runEvalSuite,
+  type MatrixProfileTarget,
+  type RunEvalMatrixOptions,
+  type RunEvalSuiteOptions,
+} from "./runner.js";
 export {
   expectEventType,
   expectFileContains,
   expectFileExists,
+  expectFinalTextContains,
   expectMaxTurns,
   expectNoToolError,
+  expectPrunerSavedTokens,
+  expectStopErrorCode,
   expectStopReason,
+  expectToolCalled,
+  expectToolErrorCode,
   expectToolErrorContaining,
+  expectToolNotCalled,
   expectToolOrder,
   type EvalCase,
   type EvalCaseResult,
+  type EvalCaseSetupContext,
+  type EvalCaseSetupResult,
   type EvalReport,
+  type EvalReportSummary,
+  type MatrixEvalReport,
   type RecordedToolCall,
   type TrajectoryAssertion,
   type TrajectoryAssertionResult,

@@ -1,23 +1,37 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Message } from "@tau/ai";
-import type { AgentEvent, SessionStats } from "@tau/core";
+import type { LLMProvider, Message, TauErrorCode } from "@tau/ai";
+import type {
+  AgentEvent,
+  AgentTool,
+  ApprovalHandler,
+  DoomLoopConfig,
+  ExecutionMode,
+  PrunerStats,
+  SessionCompactor,
+  SessionStats,
+  ToolResultPrunerOptions,
+} from "@tau/core";
 
 export interface RecordedToolCall {
   readonly name: string;
   readonly input: Record<string, unknown>;
   readonly content: string;
   readonly isError: boolean;
+  readonly errorCode?: TauErrorCode;
   readonly durationMs: number;
 }
 
 export interface TrajectoryContext {
+  readonly mode: "mock" | "live";
   readonly cwd: string;
   readonly events: readonly AgentEvent[];
   readonly toolCalls: readonly RecordedToolCall[];
   readonly finalText: string;
   readonly stopReason: string;
+  readonly stopErrorCode?: TauErrorCode;
   readonly stats: SessionStats;
+  readonly prunerStats?: PrunerStats;
 }
 
 export interface TrajectoryAssertionResult {
@@ -28,13 +42,34 @@ export interface TrajectoryAssertionResult {
 
 export type TrajectoryAssertion = (ctx: TrajectoryContext) => TrajectoryAssertionResult;
 
+export interface EvalCaseSetupContext {
+  readonly cwd: string;
+  readonly mode: "mock" | "live";
+  readonly provider?: LLMProvider;
+  readonly model: string;
+}
+
+export interface EvalCaseSetupResult {
+  readonly extraTools?: readonly AgentTool[];
+  readonly compactor?: SessionCompactor;
+  readonly teardown?: () => void | Promise<void>;
+}
+
 export interface EvalCase {
   readonly id: string;
   readonly description: string;
   readonly prompt: string;
   readonly maxTurns?: number;
+  readonly executionMode?: ExecutionMode;
   readonly approvalPolicy?: "allow_once" | "deny";
-  readonly setup: (cwd: string) => void | Promise<void>;
+  readonly onApproval?: ApprovalHandler;
+  readonly pruner?: ToolResultPrunerOptions | false;
+  readonly doomLoop?: DoomLoopConfig | false;
+  readonly systemPrompt?: string;
+  readonly setup: (
+    cwd: string,
+    ctx?: EvalCaseSetupContext
+  ) => void | EvalCaseSetupResult | Promise<void | EvalCaseSetupResult>;
   /** Recorded assistant turns used by ReplayProvider in deterministic `--mock` mode */
   readonly mockTurns: ReadonlyArray<Extract<Message, { role: "assistant" }>>;
   /** Optional mid-run steering trigger when a specific tool starts */
@@ -52,19 +87,40 @@ export interface EvalCaseResult {
   readonly durationMs: number;
   readonly stats: SessionStats;
   readonly stopReason: string;
+  readonly stopErrorCode?: TauErrorCode;
+  readonly failureCodes: readonly TauErrorCode[];
   readonly assertions: readonly TrajectoryAssertionResult[];
   readonly toolCalls?: readonly RecordedToolCall[];
   readonly error?: string;
 }
 
+export interface EvalReportSummary {
+  readonly passRate: number;
+  readonly avgTtftMs: number | null;
+  readonly totalInputTokens: number;
+  readonly totalOutputTokens: number;
+  readonly totalCacheReadTokens: number;
+  readonly cacheHitRate: number;
+  readonly avgToolSteps: number;
+}
+
 export interface EvalReport {
   readonly mode: "mock" | "live";
+  readonly profile?: string;
   readonly model: string;
   readonly totalCases: number;
   readonly passedCases: number;
   readonly failedCases: number;
   readonly durationMs: number;
+  readonly summary: EvalReportSummary;
   readonly results: readonly EvalCaseResult[];
+}
+
+export interface MatrixEvalReport {
+  readonly mode: "mock" | "live";
+  readonly generatedAt: string;
+  readonly caseIds: readonly string[];
+  readonly runs: readonly EvalReport[];
 }
 
 /**
@@ -88,6 +144,32 @@ export function expectToolOrder(expectedOrder: readonly string[]): TrajectoryAss
       message: passed
         ? `Matched sequence in [${actualNames.join(" -> ")}]`
         : `Expected subsequence [${expectedOrder.join(" -> ")}], actual [${actualNames.join(" -> ")}]`,
+    };
+  };
+}
+
+export function expectToolCalled(toolName: string, minCount = 1): TrajectoryAssertion {
+  return (ctx) => {
+    const count = ctx.toolCalls.filter((t) => t.name === toolName).length;
+    const passed = count >= minCount;
+    return {
+      name: `expectToolCalled("${toolName}", >=${minCount})`,
+      passed,
+      message: `Tool "${toolName}" called ${count} time(s) (expected >=${minCount})`,
+    };
+  };
+}
+
+export function expectToolNotCalled(toolName: string): TrajectoryAssertion {
+  return (ctx) => {
+    const count = ctx.toolCalls.filter((t) => t.name === toolName).length;
+    return {
+      name: `expectToolNotCalled("${toolName}")`,
+      passed: count === 0,
+      message:
+        count === 0
+          ? `Tool "${toolName}" was not invoked`
+          : `Expected "${toolName}" not to be invoked, but it ran ${count} time(s)`,
     };
   };
 }
@@ -117,6 +199,40 @@ export function expectToolErrorContaining(toolName: string, substring: string): 
       message: hit
         ? `Matched error on ${toolName}: ${hit.content.slice(0, 100)}`
         : `No failing "${toolName}" call containing "${substring}"`,
+    };
+  };
+}
+
+export function expectToolErrorCode(
+  toolName: string,
+  expectedCode: TauErrorCode
+): TrajectoryAssertion {
+  return (ctx) => {
+    const hit = ctx.toolCalls.find(
+      (t) => t.name === toolName && t.isError && t.errorCode === expectedCode
+    );
+    return {
+      name: `expectToolErrorCode(${toolName}, "${expectedCode}")`,
+      passed: Boolean(hit),
+      message: hit
+        ? `Observed ${expectedCode} on "${toolName}"`
+        : `No failing "${toolName}" call with errorCode "${expectedCode}" (seen: ${
+            ctx.toolCalls
+              .filter((t) => t.name === toolName && t.isError)
+              .map((t) => t.errorCode ?? "none")
+              .join(", ") || "none"
+          })`,
+    };
+  };
+}
+
+export function expectStopErrorCode(expectedCode: TauErrorCode): TrajectoryAssertion {
+  return (ctx) => {
+    const passed = ctx.stopErrorCode === expectedCode;
+    return {
+      name: `expectStopErrorCode("${expectedCode}")`,
+      passed,
+      message: `stopErrorCode="${ctx.stopErrorCode ?? "none"}" (expected "${expectedCode}")`,
     };
   };
 }
@@ -166,6 +282,24 @@ export function expectFileExists(relPath: string, shouldExist = true): Trajector
   };
 }
 
+export function expectFinalTextContains(
+  substring: string,
+  caseInsensitive = true
+): TrajectoryAssertion {
+  return (ctx) => {
+    const haystack = caseInsensitive ? ctx.finalText.toLowerCase() : ctx.finalText;
+    const needle = caseInsensitive ? substring.toLowerCase() : substring;
+    const passed = haystack.includes(needle);
+    return {
+      name: `expectFinalTextContains("${substring}")`,
+      passed,
+      message: passed
+        ? `Final response contains "${substring}"`
+        : `Final response did not contain "${substring}" (got: "${ctx.finalText.slice(0, 100)}")`,
+    };
+  };
+}
+
 export function expectEventType(eventType: AgentEvent["type"]): TrajectoryAssertion {
   return (ctx) => {
     const count = ctx.events.filter((e) => e.type === eventType).length;
@@ -184,6 +318,18 @@ export function expectStopReason(expected: string): TrajectoryAssertion {
       name: `expectStopReason("${expected}")`,
       passed,
       message: `stopReason="${ctx.stopReason}" (expected "${expected}")`,
+    };
+  };
+}
+
+export function expectPrunerSavedTokens(minTokens = 1): TrajectoryAssertion {
+  return (ctx) => {
+    const saved = ctx.prunerStats?.savedEstimatedTokens ?? 0;
+    const passed = saved >= minTokens;
+    return {
+      name: `expectPrunerSavedTokens(>=${minTokens})`,
+      passed,
+      message: `ToolResultPruner saved ${saved} estimated token(s) (expected >=${minTokens})`,
     };
   };
 }

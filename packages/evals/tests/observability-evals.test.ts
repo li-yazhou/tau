@@ -2,7 +2,17 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { codingBasicCases, expectToolOrder, formatEvalReport, runEvalSuite } from "@tau/evals";
+import {
+  allEvalCases,
+  codingBasicCases,
+  expectToolOrder,
+  formatEvalMarkdownReport,
+  formatEvalReport,
+  formatMatrixMarkdownReport,
+  parseEvalCliArgs,
+  runEvalMatrix,
+  runEvalSuite,
+} from "@tau/evals";
 import type { LLMProvider, LLMStreamEvent } from "@tau/ai";
 import {
   createReplayProviderFromFile,
@@ -287,5 +297,80 @@ describe("Trajectory Evals runner & coding-basic benchmark cases", () => {
     const report = await runEvalSuite([singleWriteSteeringCase], { mode: "mock" });
     expect(report.passedCases).toBe(1);
     expect(report.failedCases).toBe(0);
+  });
+
+  it("runs the complete 10-case v0.3.0 trajectory eval suite deterministically in mock mode", async () => {
+    expect(allEvalCases).toHaveLength(10);
+    const report = await runEvalSuite(allEvalCases, { mode: "mock" });
+    expect(report.totalCases).toBe(10);
+    expect(report.passedCases).toBe(10);
+    expect(report.failedCases).toBe(0);
+    expect(report.summary.passRate).toBe(1);
+    expect(report.summary.avgToolSteps).toBeGreaterThan(0);
+
+    const astCase = report.results.find((r) => r.id === "safety-bash-ast-obfuscated-delete");
+    expect(astCase?.failureCodes).toContain("SECURITY_HARD_DENY");
+
+    const doomCase = report.results.find((r) => r.id === "doom-loop-circuit-breaker");
+    expect(doomCase?.stopReason).toBe("doom_loop");
+    expect(doomCase?.stopErrorCode).toBe("DOOM_LOOP");
+    expect(doomCase?.failureCodes).toContain("DOOM_LOOP");
+
+    const mcpCase = report.results.find((r) => r.id === "mcp-l2-approval-and-denial");
+    expect(mcpCase?.failureCodes).toContain("APPROVAL_DENIED");
+
+    const singleMd = formatEvalMarkdownReport(report);
+    expect(singleMd).toContain("# Tau Trajectory Eval Report");
+    expect(singleMd).toContain("10/10");
+  });
+
+  it("executes multi-profile matrix benchmark, parses CLI flags, and renders Markdown attribution", async () => {
+    const parsed = parseEvalCliArgs([
+      "--live",
+      "--profiles",
+      "main, fast",
+      "--filter=safety",
+      "--output-md",
+      "out/report.md",
+      "--output-json=out/report.json",
+      "-v",
+    ]);
+    expect(parsed).toEqual({
+      mode: "live",
+      verbose: true,
+      filter: "safety",
+      profiles: ["main", "fast"],
+      outputMd: "out/report.md",
+      outputJson: "out/report.json",
+    });
+
+    const failingProbe = {
+      ...allEvalCases.find((c) => c.id === "doom-loop-circuit-breaker")!,
+      id: "doom-loop-fail-attribution",
+      assertions: [
+        () => ({ name: "forceFail", passed: false, message: "Forced fail for matrix attribution" }),
+      ],
+    };
+
+    const matrix = await runEvalMatrix(
+      [allEvalCases[0]!, failingProbe],
+      {
+        mode: "mock",
+        targets: [
+          { profile: "main", model: "replay-mock:main" },
+          { profile: "fast", model: "replay-mock:fast" },
+        ],
+      }
+    );
+
+    expect(matrix.runs).toHaveLength(2);
+    expect(matrix.caseIds).toEqual([allEvalCases[0]!.id, "doom-loop-fail-attribution"]);
+    expect(matrix.runs[0]?.passedCases).toBe(1);
+    expect(matrix.runs[0]?.failedCases).toBe(1);
+
+    const md = formatMatrixMarkdownReport(matrix);
+    expect(md).toContain("# Tau Multi-Model Trajectory Eval Matrix");
+    expect(md).toContain("| `main` | `replay-mock:main` | 1/2 (50.0%) |");
+    expect(md).toContain("FAIL (DOOM_LOOP");
   });
 });

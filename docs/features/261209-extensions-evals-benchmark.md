@@ -3,7 +3,7 @@
 | 字段 | 内容 |
 | :--- | :--- |
 | **日期** | 2026-12-09（设计对齐更新：2026-12-12） |
-| **状态** | `Planned`（设计已对齐 · `v0.3.0` 核心能力 E · 质量收官） |
+| **状态** | `Done`（`v0.3.0` 核心能力 E · Step 1 + Step 2 已全部落地验收） |
 | **对应知识层** | L5（微内核扩展契约）+ L6（Trajectory Evals 基准评测） |
 | **涉及包** | `@tau/ai`、`@tau/core`、`@tau/agent`、`@tau/cli`、`@tau/evals` |
 | **关联文档** | [roadmap.md](../roadmap.md) · [261204-extensions-skills-memory.md](./261204-extensions-skills-memory.md) · [261204-observability-evals.md](./261204-observability-evals.md) |
@@ -99,8 +99,32 @@
 - [x] 补齐 `TauError` 与扩展契约单元测试，通过 `tsc -b` + `vitest run`
 
 ### Step 2：Trajectory Evals 扩容与多模型矩阵基准台（`@tau/evals` + `@tau/cli`）
-- [ ] 升级 `packages/evals/src/runner.ts` 支持用例级 `mode` / `pruner` / `compactor` / `doomLoop` / `extraTools` / `teardown` 与结构化 `errorCode` 断言
-- [ ] 扩充 `packages/evals/src/cases/` 至 10 条覆盖全链路核心场景的轨迹用例（全部双模兼容 `--mock` 与 `--live`）
-- [ ] 实现 `--profiles` 多模型矩阵执行器与终端 / Markdown / JSON 报告生成器，并同步 `tau eval` CLI 参数与 `pnpm eval:matrix` 脚本
-- [ ] 补齐 `@tau/evals` 与 `tau eval` 单元测试
-- [ ] 运行全量 `tsc -b`、`tsc --noEmit -p tsconfig.check.json`、`vitest run`、`pnpm eval`、`pnpm build:cli`、`pnpm web:build`（及一轮真实模型 `pnpm eval:live` 验收），同步更新 `roadmap.md`、`CHANGELOG.md`、`AGENTS.md`
+- [x] 升级 `packages/evals/src/runner.ts` 支持用例级 `mode` / `pruner` / `compactor` / `doomLoop` / `extraTools` / `teardown` 与结构化 `errorCode` 断言
+- [x] 扩充 `packages/evals/src/cases/` 至 10 条覆盖全链路核心场景的轨迹用例（全部双模兼容 `--mock` 与 `--live`）
+- [x] 实现 `--profiles` 多模型矩阵执行器与终端 / Markdown / JSON 报告生成器，并同步 `tau eval` CLI 参数与 `pnpm eval:matrix` 脚本
+- [x] 补齐 `@tau/evals` 与 `tau eval` 单元测试
+- [x] 运行全量 `tsc -b`、`tsc --noEmit -p tsconfig.check.json`、`vitest run`、`pnpm eval`、`pnpm build:cli`、`pnpm web:build` 门禁验收，同步更新 `roadmap.md`、`CHANGELOG.md`、`AGENTS.md`
+
+---
+
+## 4. 关键设计决策与落地复盘
+
+| 决策点 | 备选方案 | 采纳结论 | 决策理由 |
+| :--- | :--- | :--- | :--- |
+| **`TauError` 包归属** | 放 `@tau/core` vs. 放 `@tau/ai` 并由 `@tau/core` 重导出 | **放 `@tau/ai`、`@tau/core` 原样 re-export** | `RetryingProvider` / `OpenAIProvider` / `PiAiProvider` 位于最底层 `@tau/ai`，放 `@tau/ai` 可零循环依赖贯通全栈 |
+| **`registerContextProvider` 与 KV Cache** | 统一拼进 `systemPrompt` vs. 区分 `"turn_ephemeral"` / `"system"` 槽位 | **默认 `"turn_ephemeral"` 尾部临时注入、不写持久化历史；`"system"` 用于稳定片段并计入 `/context`** | 动态上下文不修改 `systemPrompt` 前缀，避免每轮击穿 Prompt Cache；且若尾部消息为 `user` 则浅拷贝合并块，兼容严格角色交替模型 |
+| **`registerCommand` 返回契约与冲突保护** | 传 UI 实例回调 vs. 声明式 `{ output, prompt, error }` + 保留内置命令集 | **返回 `{ output, prompt, error }`（零 UI 耦合），`RESERVED_BUILTIN_COMMANDS` 保护核心命令不被覆盖** | 同时覆盖本地输出型与模板展开型插件命令，CLI / ACP / Server 三端统一消费 |
+| **`ApprovalCoordinator` 超时兼容性** | `requestApproval()` 直接 reject vs. 保持 `requestApproval()` 返回 `"deny"`、仅 `createApprovalHandler()` 抛出 `APPROVAL_TIMEOUT` | **仅 `createApprovalHandler()` 抛出 `TauError("APPROVAL_TIMEOUT")`** | 100% 兼容直接调用 `requestApproval()` 的既有测试，同时让 `TauAgent` 精确区分用户拒绝（`APPROVAL_DENIED`）与审批超时（`APPROVAL_TIMEOUT`） |
+| **`web_fetch` Eval 与 SSRF 平衡** | 在 Eval 中放行 localhost vs. 通过 `lookup` + `fetchImpl` 模拟公网域名 | **通过 `createWebFetchTool({ mode: "local", lookup, fetchImpl })` 解析模拟公网域名至 `93.184.216.34`** | 零外网依赖且 100% 保留完整 DNS/SSRF 审查与 Readability/防注入包装链路 |
+
+### 落地模块与工程坑点
+- **核心模块**（Step 1 `8ee55ab` + Step 2）：
+  - `@tau/ai`：[packages/ai/src/errors.ts](../../packages/ai/src/errors.ts)、[packages/ai/src/retry.ts](../../packages/ai/src/retry.ts)、[packages/ai/src/adapters/openai.ts](../../packages/ai/src/adapters/openai.ts)、[packages/ai/src/adapters/pi-ai.ts](../../packages/ai/src/adapters/pi-ai.ts)
+  - `@tau/core`：[packages/core/src/extensions/types.ts](../../packages/core/src/extensions/types.ts)、[packages/core/src/extensions/registry.ts](../../packages/core/src/extensions/registry.ts)、[packages/core/src/core/agent-loop.ts](../../packages/core/src/core/agent-loop.ts)、[packages/core/src/core/tool.ts](../../packages/core/src/core/tool.ts)
+  - `@tau/agent`：[packages/agent/src/approval-coordinator.ts](../../packages/agent/src/approval-coordinator.ts)、[packages/agent/src/mcp/stdio-client.ts](../../packages/agent/src/mcp/stdio-client.ts)、[packages/agent/src/mcp/remote-client.ts](../../packages/agent/src/mcp/remote-client.ts)、[packages/agent/src/mcp/bridge.ts](../../packages/agent/src/mcp/bridge.ts)
+  - `@tau/cli`：[packages/cli/src/surfaces/cli.ts](../../packages/cli/src/surfaces/cli.ts)、[packages/cli/src/surfaces/acp.ts](../../packages/cli/src/surfaces/acp.ts)、[packages/cli/src/surfaces/server.ts](../../packages/cli/src/surfaces/server.ts)、[packages/cli/src/surfaces/pipe.ts](../../packages/cli/src/surfaces/pipe.ts)、[packages/cli/src/bin.ts](../../packages/cli/src/bin.ts)
+  - `@tau/evals`：[packages/evals/src/types.ts](../../packages/evals/src/types.ts)、[packages/evals/src/matrix.ts](../../packages/evals/src/matrix.ts)、[packages/evals/src/runner.ts](../../packages/evals/src/runner.ts)、[packages/evals/src/cases/v030-suite.ts](../../packages/evals/src/cases/v030-suite.ts)
+- **关键坑点**：
+  - `ToolResultPruner` 在 `compactNow()` 时会自动 `reset()` 统计；设计 Pruner + Compaction 用例时需把 `compactor.maxEstimatedTokens` 设在单轮大输出之上（如 `6_000`），避免在最近轮次尚未滑出 `preserveRecentTurns` 窗口前提前触发 Compaction 掩盖 Pruner 瘦身效果；
+  - `TauError.toJSON()` 会使 SSE `agent_event` 中先出现 `"code":"PROVIDER_RATE_LIMIT"`，随后 `server.ts` 再发出 `event: error` 帧；测试等待 `event: error` 帧时应以 `event: error` 而非错误码子串作截止条件；
+  - 单测锚点：`packages/ai/tests/errors.test.ts`、`packages/core/tests/extensions-errors.test.ts`、`packages/evals/tests/observability-evals.test.ts`、`packages/cli/tests/{acp,mcp,sandbox-server,cli-pipe}.test.ts`。

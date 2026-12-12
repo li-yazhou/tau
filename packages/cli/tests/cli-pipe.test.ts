@@ -187,9 +187,29 @@ describe("Commander CLI subcommands and option parsing", () => {
 
     await makeProgram().parseAsync(["node", "tau", "eval", "--mock"]);
     await makeProgram().parseAsync(["node", "tau", "eval", "--live", "--filter", "safety"]);
+    await makeProgram().parseAsync([
+      "node",
+      "tau",
+      "eval",
+      "--live",
+      "--profiles",
+      "main,fast",
+      "--output-md",
+      "report.md",
+      "--output-json",
+      "report.json",
+      "--verbose",
+    ]);
     expect(evalCalls).toEqual([
       { mode: "mock" },
       { mode: "live", filter: "safety" },
+      {
+        mode: "live",
+        profiles: "main,fast",
+        outputMd: "report.md",
+        outputJson: "report.json",
+        verbose: true,
+      },
     ]);
   });
 

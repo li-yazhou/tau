@@ -14,12 +14,14 @@
   "scripts": {
     "eval": "tsx src/runner.ts --mock",
     "eval:live": "tsx src/runner.ts --live",
+    "eval:matrix": "tsx src/runner.ts --live",
     "typecheck": "tsc --noEmit",
     "test": "vitest run --config ../../vitest.config.ts tests"
   },
   "dependencies": {
     "@tau/agent": "workspace:*",
     "@tau/ai": "workspace:*",
-    "@tau/core": "workspace:*"
+    "@tau/core": "workspace:*",
+    "zod": "^3.24.2"
   }
 }

@@ -1,6 +1,6 @@
 {
   "name": "@tau/agent",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "Tau programmable agent SDK: built-in tools, sandboxes, skills, MCP client, session manager, and approval coordinator.",
   "private": true,
   "license": "MIT",

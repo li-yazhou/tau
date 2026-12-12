@@ -1,6 +1,6 @@
 {
   "name": "@tau/core",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "Tau agent loop, session tree, compaction, Fail-Closed security policy, extensions, and observability.",
   "private": true,
   "license": "MIT",

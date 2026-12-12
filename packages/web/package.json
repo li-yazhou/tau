@@ -1,6 +1,6 @@
 {
   "name": "@tau/web",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "Lightweight local WebUI for Tau control plane (Vite + React + Tailwind + streamdown).",
   "private": true,
   "license": "MIT",

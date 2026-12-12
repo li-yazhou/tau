@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-12
+
 ### Added
 - **扩展契约精炼与 Evals 多模型基准台（`v0.3.0` 质量收官）**（[docs/features/261209-extensions-evals-benchmark.md](docs/features/261209-extensions-evals-benchmark.md)）：
   - **结构化错误体系 `TauError` 全链路贯通（`@tau/ai`、`@tau/core`、`@tau/agent`、`@tau/cli`）**：在 `@tau/ai` 定义 `TauError` / `TauErrorCode` / `isTauError` / `classifyProviderError` 并由 `@tau/core` 重导出；贯通 `RetryingProvider`、`OpenAIProvider`、`PiAiProvider`、`TauAgent`（安全拦截 `SECURITY_HARD_DENY`、审批拒绝 `APPROVAL_DENIED` / 超时 `APPROVAL_TIMEOUT`、熔断 `DOOM_LOOP`、中断 `ABORTED`、状态校验 `INVALID_STATE`）、`executeToolSafely`（`TOOL_VALIDATION` / `TOOL_EXECUTION`）、`ApprovalCoordinator`、MCP 客户端（`MCP_DISCONNECTED`）与 CLI / Pipe / SSE 控制面错误帧。

@@ -6,7 +6,7 @@
 | **状态** | `Done`（安全护栏二期迭代 · 已落地并通过 31 项单测与严格类型检查） |
 | **对应知识层** | L3（内核授权记忆）+ L5（只读策略精准度）+ L6（CLI / ACP 审批交互） |
 | **预计增量** | ~160 行 |
-| **关联文档** | [261204-safety-guardrails.md](./261204-safety-guardrails.md) · [261204-paseo-acp-integration.md](./261204-paseo-acp-integration.md) · [261204-safety-guardrails-test-report.md](../archive/261204-safety-guardrails-test-report.md) · [roadmap.md](../roadmap.md) |
+| **关联文档** | [261204-safety-guardrails.md](./261204-safety-guardrails.md) · [261204-paseo-acp-integration.md](./261204-paseo-acp-integration.md) · [261204-safety-guardrails-test-report.md](../archive/261204-safety-guardrails-test-report.md) · [审批链路全景](../notes/261206-approval-interception-chain.md) · [261209-security-v2-plan-mode.md](./261209-security-v2-plan-mode.md) · [roadmap.md](../roadmap.md) |
 
 ---
 
@@ -100,7 +100,30 @@ src/
 
 ---
 
-## 5. 实现清单
+## 5. 关键设计决策与取舍
+
+| 决策点 | 备选方案 | 采纳结论 | 决策理由 |
+| :--- | :--- | :--- | :--- |
+| **会话授权存储方式：纯内存 vs. 持久化落盘** | 写入 `.tau/grants.json` 跨会话生效 vs. 驻留在单个 `TauAgent` 实例内存 `Set` | **纯内存 `SessionGrantStore`（重启自动清零，不跨会话持久化）** | 会话级授权定位为消除单次任务中的重复确认疲劳，绝不能演变为跨会话永久提权；且各 `TauAgent` 独立持有，多会话场景下授权严格隔离 |
+| **高自由度命令是否允许 `[s]` 会话级免密授权** | 所有非复合 `bash` 均生成 `bash:<cmd>` 授权键 vs. 显式排除高自由度网络/Shell/解释器命令 | **实机验收加固（`0e1f6ec`）：排除 `curl`/`wget`/`nc`/`ssh`/`scp`/`rsync`/`sh`/`bash`/`zsh`/`python*`/`perl`/`ruby`/`osascript`/`sudo`/`xargs` 及 `node`/`tsx`/`bun`/`deno` 的 `-e`/`--eval`/`-p`/`--require`/`--import`，强制单次 `[y/N]`** | 实测抓取内网地址被拒后模型改走 `bash` 调 `curl`，若放开 `bash:curl` 会话授权等价于签发任意外网/内网空白支票；复合命令或含不安全控制符时直接省略 `grantKey`，杜绝“批 A 拼 B 搭便车” |
+| **L0 只读 `bash` 精准扩容边界** | 仅允许单条简单命令 vs. 支持引号感知的纯只读管道（`|`）、复合语句（`;`/`&&`）、无害 stderr 重定向（`2>/dev/null`/`2>&1`）与同目录 `cd <cwd>` | **分两步精准扩容（`f38a166` → `3c76b2b`），并在 `bash` 工具描述中从源头提醒无需冗余 `cd`** | 真实模型（DeepSeek）在只读调研时高频输出 `cd <cwd> && git status 2>/dev/null \| head`；仅当每一段独立通过 L0 校验且不含真实写盘参数（如 `sort -o`、`find -exec`、`tsc` 无 `--noEmit`）才放行，从根本上把 30+ 次无效弹窗降为仅高信号变更确认 |
+| **`ApprovalHandler` 接口演化策略** | 破坏性改为仅返回 `ApprovalOutcome` vs. 联合兼容 `boolean \| ApprovalOutcome` | **采纳联合类型并向后兼容（`true`=`allow_once`、`false`=`deny`），语义直接对齐 ACP `session/request_permission`** | 零成本兼容已有单测与自定义审批器，同时让 CLI `[y/s/N]`、ACP `allow_always` 与后续 Web 控制面共享同一套授权模型 |
+| **用户拒绝审批后的模型行为护栏** | 仅返回通用错误 `isError: true` vs. 在 `[APPROVAL DENIED]` 中内嵌明确停手指令 | **在 `agent-loop.ts` 拒绝文本中明确要求停止换命令绕路并先向用户确认（`0e1f6ec`）** | 实测发现模型被拒绝后会自动换等价命令继续试探（如 `web_fetch` → `lsof` → `curl`）；语义级行为指引能显著切断模型自发绕路行为 |
+
+### 落地模块与工程坑点
+- **核心模块**（分阶段落地：`f38a166` → `3c76b2b` → `0e1f6ec`；当前 Monorepo 路径）：
+  - `@tau/core`：[packages/core/src/security/grants.ts](../../packages/core/src/security/grants.ts)、[packages/core/src/security/policy.ts](../../packages/core/src/security/policy.ts)、[packages/core/src/security/types.ts](../../packages/core/src/security/types.ts)、[packages/core/src/core/agent-loop.ts](../../packages/core/src/core/agent-loop.ts)
+  - `@tau/agent`：[packages/agent/src/tools/bash.ts](../../packages/agent/src/tools/bash.ts)
+  - `@tau/cli`：[packages/cli/src/surfaces/cli.ts](../../packages/cli/src/surfaces/cli.ts)
+- **关键坑点与演进校准**：
+  - **`deriveBashGrantKey` 前导 `cd` 剥离边界**：剥离 `cd <same-cwd> && <cmd>` 时必须确认右侧 `<cmd>` 本身不含二次控制符或重定向，否则整条退回无 `grantKey`（仅单次审批）；
+  - **L3 不可绕过的结构保证**：`SessionGrantStore` 仅在 `decision.action === "ask"` 分支内查询，L3 `action === "deny"` 在代码控制流上永远不会触达 grant；
+  - **后续演进校准**：`v0.3.0` 已在 [261209-security-v2-plan-mode.md](./261209-security-v2-plan-mode.md) 中以纯 WASM `tree-sitter-bash` AST 替代手写引号/管道词法扫描，完整继承本特性确立的 `SessionGrantStore` 与高自由度命令排除规则；
+  - **单测锚点**：[packages/agent/tests/security.test.ts](../../packages/agent/tests/security.test.ts)。
+
+---
+
+## 6. 实现清单
 
 - [x] 在 `src/security/types.ts` 扩展 `ApprovalOutcome`（`"allow_once" | "allow_session" | "deny"`）与 `ApprovalRequest.grantKey`
 - [x] 实现 `src/security/grants.ts`（`SessionGrantStore`：`has` / `grant` / `list` / `clear`）

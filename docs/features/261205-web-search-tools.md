@@ -6,7 +6,7 @@
 | **状态** | `Done`（已完整落地并通过 40 项单测与严格类型检查） |
 | **对应知识层** | L5（工具契约与外部检索能力）+ L3（L2 出网审批与防注入护栏） |
 | **预计增量** | ~240 行 |
-| **关联文档** | [roadmap.md](../roadmap.md) · [architecture.md](../architecture.md) · [261204-safety-guardrails.md](./261204-safety-guardrails.md) · [261204-approval-ux-session-grants.md](./261204-approval-ux-session-grants.md) |
+| **关联文档** | [roadmap.md](../roadmap.md) · [architecture.md](../architecture.md) · [261204-safety-guardrails.md](./261204-safety-guardrails.md) · [261204-approval-ux-session-grants.md](./261204-approval-ux-session-grants.md) · [v0.2.0 实机验收](../notes/261205-v0.2.0-feature-verification.md) · [261209-context-engineering-v2.md](./261209-context-engineering-v2.md) |
 
 ---
 
@@ -119,7 +119,30 @@ export interface WebSearchProvider {
 
 ---
 
-## 6. 实现清单
+## 6. 关键设计决策与取舍
+
+| 决策点 | 备选方案 | 采纳结论 | 决策理由 |
+| :--- | :--- | :--- | :--- |
+| **联网搜索接入形态** | 使用 DeepSeek 聊天端点的服务端黑盒 `deepseek_web_search` vs. 独立 REST `WebSearchProvider` 抽象 | **采纳独立 REST `WebSearchProvider`（零新增第三方依赖，直调原生 `fetch`）** | 彻底解耦对话模型与搜索引擎（Ollama Cloud / OpenAI / 本地模型均可复用），且每次搜索与抓取在 CLI / ACP / WebUI Timeline 全程白盒可见、可审批、可中断 |
+| **默认路由优先级（`TAU_SEARCH_PROVIDER=auto`）** | 优先 Ollama vs. 有 `DEEPSEEK_API_KEY` 时优先 DeepSeek、否则回退 Ollama | **优先 DeepSeek，其次 Ollama，均无 Key 时按需不注册** | 实机验收（见 [v0.2.0 实机验收 §1.2](../notes/261205-v0.2.0-feature-verification.md)）测得 DeepSeek 搜索延迟 `550–687ms` / 抓取 `87ms` 且带结构化摘要日期，显著优于 Ollama（`916–1,107ms` / `476ms` 且单条直接吐 5–15KB 整页）；无 Key 不注册工具，零上下文 Token 浪费 |
+| **联网工具权限分级** | 视为“只读查询”归入 L0 自动放行 vs. 视为外网出站归入 L2 审批（支持会话授权） | **归入 L2 审批（`tool:web_search` / `tool:web_fetch`），同时对 `web_fetch` SSRF URL 在审批前直接 L3 硬拒** | 外网请求存在信息外泄（把本地敏感片段拼进 query/URL）与外部内容 Prompt Injection 风险；L2 + 会话授权兼顾安全边界与连续调研体验 |
+| **单条搜索结果截断与 `needContent` 优先级** | 仅对整个输出做 32KB 总截断 vs. 增加单条摘录上限 + 按需优先取 `content` | **实机验收加固（`0e1f6ec`）：单条摘录默认限 `1,500` 字符（`needContent: true` 时 `4,000` 字符），且 `needContent: true` 优先取 `content` 而非 `summary`** | Ollama `web_search` 每条返回 5–15KB 完整正文，默认 `count=5` 时仅前 2 条就会撑爆 32KB 上限把第 3–5 条连标题带 URL 一起切丢；同时修复 DeepSeek `summary` 字段遮蔽 `content` 的问题 |
+
+### 落地模块与工程坑点
+- **核心模块**（初版 `6e0daa2` → 实机加固 `0e1f6ec`；当前 Monorepo 路径）：
+  - `@tau/core`：[packages/core/src/security/url-guard.ts](../../packages/core/src/security/url-guard.ts)、[packages/core/src/security/policy.ts](../../packages/core/src/security/policy.ts)
+  - `@tau/agent`：[packages/agent/src/tools/web-search-provider.ts](../../packages/agent/src/tools/web-search-provider.ts)、[packages/agent/src/tools/web-search.ts](../../packages/agent/src/tools/web-search.ts)
+  - `@tau/cli`：[packages/cli/src/surfaces/cli.ts](../../packages/cli/src/surfaces/cli.ts)、[packages/cli/src/surfaces/acp.ts](../../packages/cli/src/surfaces/acp.ts)、[packages/cli/src/surfaces/server.ts](../../packages/cli/src/surfaces/server.ts)
+- **关键坑点与演进校准**：
+  - **Ollama 限额耗尽返回 HTTP 200 空响应体**：须先 `res.text()` 判空并给出明确错误，避免 `JSON.parse("")` 抛语法异常；
+  - **SSRF 拦截先于审批触发**：`127.0.0.1`、`localhost`、`file://`、`169.254.169.254`、`[::1]`、`user:pass@` 等 6 类向量全部在进入 L2 审批前即被 L3 硬拒；
+  - **被拒后模型转走 `bash` 调 `curl` 绕路**：实机测出后同步收紧了 `deriveBashGrantKey`（禁 `curl`/`wget` 会话授权）并在 `[APPROVAL DENIED]` 中注入停手提示（`0e1f6ec`）；
+  - **后续演进校准**：`v0.3.0` 在 [261209-context-engineering-v2.md](./261209-context-engineering-v2.md) 中进一步将 `web_fetch` 升级为 `local-first` 本地 Readability/Markdown 清洗（无搜索 Key 也独立注册）、DNS/3xx 重定向纵深 SSRF 防护与 `.tau/outputs/` 外部化落盘；
+  - **单测锚点**：[packages/agent/tests/web-search.test.ts](../../packages/agent/tests/web-search.test.ts)。
+
+---
+
+## 7. 实现清单
 
 - [x] 实现 `src/tools/web-search-provider.ts`（`WebSearchProvider` 接口、`DeepSeekSearchProvider`、`OllamaSearchProvider`、`createWebSearchProvider` 工厂，含空 body 与超时处理）
 - [x] 实现 `src/security/url-guard.ts` 与 `src/tools/web-search.ts`（`createWebTools`：`web_search` 与 `web_fetch`、URL SSRF 校验、32KB 截断、防 Prompt Injection 边界包装）

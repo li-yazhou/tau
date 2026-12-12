@@ -6,7 +6,7 @@
 | **状态** | `Done`（P0 生命线 · 已完整落地并通过 29 项单元测试与严格类型检查） |
 | **对应知识层** | L3（内核级强制拦截）+ L5（路径守卫、策略引擎、写前备份与 Seatbelt 沙箱） |
 | **预计增量** | ~420 行 |
-| **关联文档** | [roadmap.md](../roadmap.md) · [architecture.md](../architecture.md) · [测试报告](../archive/261204-safety-guardrails-test-report.md) · [261204-approval-ux-session-grants.md](./261204-approval-ux-session-grants.md) · [261204-paseo-acp-integration.md](./261204-paseo-acp-integration.md) · [261204-control-plane-sandbox.md](./261204-control-plane-sandbox.md) |
+| **关联文档** | [roadmap.md](../roadmap.md) · [architecture.md](../architecture.md) · [测试报告](../archive/261204-safety-guardrails-test-report.md) · [审批链路全景](../notes/261206-approval-interception-chain.md) · [261204-approval-ux-session-grants.md](./261204-approval-ux-session-grants.md) · [261204-paseo-acp-integration.md](./261204-paseo-acp-integration.md) · [261204-control-plane-sandbox.md](./261204-control-plane-sandbox.md) · [261209-security-v2-plan-mode.md](./261209-security-v2-plan-mode.md) |
 
 ---
 
@@ -199,7 +199,31 @@ export interface CommandExecutor {
 
 ---
 
-## 6. 实现清单
+## 6. 关键设计决策与取舍
+
+| 决策点 | 备选方案 | 采纳结论 | 决策理由 |
+| :--- | :--- | :--- | :--- |
+| **策略范式：黑名单放行 vs. 白名单 + Fail-Closed** | 沿用 `v0.1.0` `approval.ts` 仅靠 7 条黑名单正则拦截 `bash` vs. 切换为 L0/L1/L2/L3 分级策略（白名单放行 + 默认审批 + 红线硬禁） | **采纳分级白名单 + Fail-Closed** | 黑名单天然防不住命令拼接、解释器间接调用与新型破坏命令；未注入 `ApprovalHandler` 或审批器抛错一律拒绝，消除新 Surface（如早期 `server.ts`）漏配回调即裸奔的系统性风险 |
+| **物理删除是否开放人工审批放行** | 归入 L2 走人工二次确认 vs. 归入 L3 永久硬拒绝 | **采纳 L3 绝对红线硬禁（不弹审批、不给绕过入口）** | 防止审批疲劳下的误触 `y` 造成未提交代码或个人资料永久丢失；所有物理删除由用户本人执行，安全策略在控制流结构上隔离 `action === "deny"` 与任何审批/授权分支 |
+| **安全守卫挂载层级：外部扩展 vs. 内核一等公民** | 继续放在 `extensions/builtin/approval.ts` 作为可选插件 vs. 下沉为 `TauAgent` 内核必选防线 | **下沉到 `TauAgent` 内核并在 `extensions.runBeforeToolCall` 之前执行** | 外部插件或 Surface 无法跳过或覆盖 L3 红线；只读子 Agent（不注入 `onApproval`）在结构上自动失去 L1/L2 执行能力，无需额外守卫 |
+| **OS 级写边界何时引入** | 留待后续多会话/Docker 阶段再做沙箱 vs. 将 `CommandExecutor` + macOS 原生 `SeatbeltExecutor` 提前并入 P0 | **提前并入 P0（macOS 默认开启 `seatbelt`）** | 应用层静态策略挡不住 `python -c` / `node -e` 等脚本在 `bash` 内间接越界写删；引入 `CommandExecutor` 抽象既用零第三方依赖的 `sandbox-exec` 立刻锁死 `cwd` + `/tmp` 写边界，又为后续 `DockerExecutor` 铺平接口 |
+| **路径守卫与敏感文件边界** | 仅做 `path.resolve` 词法校验 vs. `realpath` 祖先追溯 + 凭据/内部目录硬保护 | **词法 + `realpath`（含新建文件的最近存在祖先目录）双校验，同时为 `.env.example`/`.sample`/`.template` 留白名单** | 阻断工作区内 symlink 指向外部目录的逃逸写操作，并保护 `.env*`、私钥（`id_rsa` / `*.pem` / `*.key` 等）、`.git/`、`.tau/backups/` 与会话日志，兼顾常见模板文件可读 |
+
+### 落地模块与工程坑点
+- **核心模块**（原 `src/` 路径在 `v0.3.0` Monorepo 迁移后对应如下，`df54ba9`）：
+  - `@tau/core`：[packages/core/src/security/types.ts](../../packages/core/src/security/types.ts)、[packages/core/src/security/policy.ts](../../packages/core/src/security/policy.ts)、[packages/core/src/security/path-guard.ts](../../packages/core/src/security/path-guard.ts)、[packages/core/src/security/backup.ts](../../packages/core/src/security/backup.ts)、[packages/core/src/core/agent-loop.ts](../../packages/core/src/core/agent-loop.ts)
+  - `@tau/agent`：[packages/agent/src/tools/executor.ts](../../packages/agent/src/tools/executor.ts)、[packages/agent/src/tools/path-guard.ts](../../packages/agent/src/tools/path-guard.ts)（薄重导出）、[packages/agent/src/tools/write.ts](../../packages/agent/src/tools/write.ts)、[packages/agent/src/tools/edit.ts](../../packages/agent/src/tools/edit.ts)、[packages/agent/src/tools/bash.ts](../../packages/agent/src/tools/bash.ts)
+  - `@tau/cli`：[packages/cli/src/surfaces/cli.ts](../../packages/cli/src/surfaces/cli.ts)、[packages/cli/src/surfaces/server.ts](../../packages/cli/src/surfaces/server.ts)
+- **关键坑点与边界**：
+  - **macOS 嵌套沙箱自检误报**（见 [测试报告 §5](../archive/261204-safety-guardrails-test-report.md)）：`tau` 在自身的 `bash`（已处于 `SeatbeltExecutor` 中）内调用 `probeSeatbeltAvailable()` 时，macOS 禁止嵌套 `sandbox_apply` 导致误报“Seatbelt 不可用”；通过子进程注入 `TAU_IN_SEATBELT=1` 标记与 CLI Banner 显式展示 `sandbox: seatbelt` 消除歧义，同时在 SBPL profile 放行 `$TMPDIR` 确保 `tsc`/`node` 等工具链正常运行；
+  - **`tool_start` 先于 `evaluate()` 产出**（见 [审批链路全景 §3.1](../notes/261206-approval-interception-chain.md)）：确保被 L3 硬拒或审批拒绝的工具调用仍能被可观测系统记录，不凭空消失；
+  - **已知快照盲区**：`backupBeforeWrite` 仅包裹 `write` / `edit` 工具，经人工批准的 `bash` 重定向（`>`）覆写文件不会触发 `.tau/backups/` 快照；
+  - **后续演进校准**：`v0.3.0` 已在 [261209-security-v2-plan-mode.md](./261209-security-v2-plan-mode.md) 中将 `policy.ts` 的词法扫描升级为纯 WASM Bash AST 语义审查，并基于 `backup.ts` 补齐 Unified Diff 预览与可逆 `/undo`；
+  - **单测锚点**：[packages/agent/tests/security.test.ts](../../packages/agent/tests/security.test.ts)。
+
+---
+
+## 7. 实现清单
 
 - [x] 实现 `src/security/types.ts`、`src/security/policy.ts`（L0 只读白名单、L1 写修改审批、L2 命令审批、L3 物理删除与敏感路径绝对硬禁）
 - [x] 实现 `src/security/backup.ts`（覆写前自动快照至 `.tau/backups/` 与旧快照清理）

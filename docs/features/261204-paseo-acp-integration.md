@@ -6,7 +6,7 @@
 | **状态** | `Done (MVP)`（标准 ACP Surface 与 Paseo Provider 插件已落地，通过 34 项单测与本机 Paseo `0.19.1` 实机加载及诊断 `Status: Ready` 验证） |
 | **选型结论** | 为 Tau 新增标准 **ACP（Agent Client Protocol）** Surface，通过 Paseo `runAcpProvider()` 插件接入 |
 | **执行节奏** | **安全底线先行，紧接 ACP MVP**：先完成 Fail-Closed 策略引擎、写前备份与 Seatbelt 物理边界，再打通 ACP Surface + Paseo 插件，复用统一 `ApprovalHandler` 对接 `session/request_permission` |
-| **关联文档** | [安全底线与纵深防御](./261204-safety-guardrails.md) · [审批体验优化与会话级授权](./261204-approval-ux-session-grants.md) · [Electron 桌面端评估](./261203-electron-desktop-surface.md) · [architecture.md](../architecture.md) · [roadmap.md](../roadmap.md) |
+| **关联文档** | [安全底线与纵深防御](./261204-safety-guardrails.md) · [审批体验优化与会话级授权](./261204-approval-ux-session-grants.md) · [ACP 二期与全局 CLI](./261209-cli-acp-remote-mcp.md) · [Electron 桌面端评估](./261203-electron-desktop-surface.md) · [architecture.md](../architecture.md) · [roadmap.md](../roadmap.md) |
 
 ---
 
@@ -144,11 +144,32 @@ graph TB
 - [x] 将 [安全底线](./261204-safety-guardrails.md) 与 [会话授权](./261204-approval-ux-session-grants.md) 的统一 `ApprovalHandler` 桥接到 ACP `session/request_permission`（`allow_once` / `allow_always` / `reject_once`，L3 红线仍由内核硬拒绝）
 - [x] 在 `integrations/paseo-provider-tau/` 编写 Paseo Provider 插件（基于 `@getpaseo/plugin@0.19.1` 的 `runAcpProvider`），通过 `tsc --noEmit`、真实 Paseo `session.opened` 握手，并已安装到本机 Paseo `0.19.1` 达到 `STATUS: running` / `Status: Ready`
 - [x] 编写单元测试 `tests/acp.test.ts` 覆盖 ACP 协议交互、权限审批（含 `allow_always` 与 L3 硬禁）与 `session/cancel` 异常中止场景
-- [ ] （后续增量）支持 `session/load` 历史会话回放，并在 Skills / MCP 特性落地后承接 `appendSystemPrompt` 与 `mcpServers` 透传
+- [x] （后续增量，已分别于 `v0.2.0` `d402e8f` 与 `v0.3.0` [261209-cli-acp-remote-mcp.md](./261209-cli-acp-remote-mcp.md) 落地）支持 `session/load` 历史会话回放，承接 `appendSystemPrompt` / `mcpServers`（含 Remote HTTP/SSE）、`set_mode`、`set_model`、`available_commands_update` 与图片多模态透传
 
 ---
 
-## 6. 对既有路线图的影响
+## 6. 关键设计决策与取舍
+
+| 决策点 | 备选方案 | 采纳结论 | 决策理由 |
+| :--- | :--- | :--- | :--- |
+| **接入 Paseo 的技术路径** | 方案 A：自定义 JSONL RPC Direct Plugin；方案 B：标准 ACP + `runAcpProvider`；方案 C：伪装 `pi --mode rpc` | **采纳方案 B（详见 §2.2）** | 一次实现同时兼容 Paseo、Zed、JetBrains、Orca 等所有 ACP 客户端，且 Paseo 插件侧仅需极简封装，不锁定单一宿主 |
+| **ACP 协议栈实现：零重型依赖自研 vs. 官方 SDK** | 引入 `@agentclientprotocol/sdk` vs. 直接基于 Node `stdio` 手写轻量 JSON-RPC 2.0 `AcpStdioServer` | **采纳自研轻量 `AcpStdioServer`（零新增运行时依赖，严格对齐 ACP v1 schema）** | 与后续手写 stdio MCP 共享同构的 NDJSON JSON-RPC 2.0 范式，完全白盒可控且规避额外传递依赖；该选型在 `v0.3.0` ACP 二期继续沿用 |
+| **工具执行权归属** | 委托宿主客户端（Paseo）执行文件读写与终端 vs. 由 Tau 自身工具与沙箱执行 | **坚持 Tau 自执行，仅通过 `session/update` 汇报进度、通过 `session/request_permission` 委派人工审批** | 完整保留 Tau 的 `PathGuard`、写前自动快照、L3 物理删除硬禁与 Seatbelt/Docker 沙箱不变量，避免不同宿主实现差异击穿安全底线 |
+| **Paseo 插件启动定位方式** | 硬编码本机仓库绝对路径 vs. 基于 `import.meta.url` 自动推导仓库根路径 + 环境变量覆写 | **开源清理（`e3739dd`）改为自动推导 `DEFAULT_TAU_ROOT` 并支持 `TAU_ACP_BIN` / `TAU_ROOT`；`v0.3.0`（`d230d6a`）进一步升级为优先调用打包后的 `dist-bin/tau.mjs acp` 再回退本地 `tsx` / 全局 `tau`** | 彻底消除公开仓库中的本机绝对路径泄露，并减少 `tsx` 冷启动开销，保证跨机器开箱即用 |
+
+### 落地模块与工程坑点
+- **核心模块**（MVP `4dbb1f0` → 开源路径清理 `e3739dd` → `v0.3.0` Monorepo & ACP v2 `1ac9269` / `d230d6a`）：
+  - `@tau/cli`：[packages/cli/src/surfaces/acp.ts](../../packages/cli/src/surfaces/acp.ts)（原 `src/surfaces/acp.ts`）
+  - Paseo 插件：[integrations/paseo-provider-tau/server/provider.ts](../../integrations/paseo-provider-tau/server/provider.ts)、[integrations/paseo-provider-tau/index.server.ts](../../integrations/paseo-provider-tau/index.server.ts)、[integrations/paseo-provider-tau/paseo-plugin.json](../../integrations/paseo-provider-tau/paseo-plugin.json)
+- **关键坑点与演进校准**：
+  - **`stdout` 纯净性红线**：ACP `stdio` 通道下 `stdout` 专供 JSON-RPC 2.0 帧使用，任何 Banner、调试日志与告警必须强制输出到 `stderr`；
+  - **跨工作区 `.env` 加载**：Paseo 启动子进程时传入的 `cwd` 通常是用户目标项目或独立 Git Worktree（不含 Tau 自身的 `.env`），`acp.ts` 需支持回退加载 Tau 仓库根目录的 `.env`；
+  - **权限双向映射与取消语义**：`session/request_permission` 的 `allow_always` 直接写入当前会话的 `SessionGrantStore`（L3 硬禁仍不触发弹窗）；`session/cancel` 映射到 `agent.abort()` 并返回 `stopReason: "cancelled"`，依赖内核自动补齐合成 `tool_result` 保持下轮协议自洽；
+  - **单测锚点**：[packages/cli/tests/acp.test.ts](../../packages/cli/tests/acp.test.ts)。
+
+---
+
+## 7. 对既有路线图的影响
 
 - **[Electron 桌面端评估 RFP](./261203-electron-desktop-surface.md)**：保持 `Deferred`，在接入 Paseo 后短期与中期内基本消除自研桌面端的必要性。
 - **[roadmap.md](../roadmap.md)**：作为优先推进特性落地；后续“多会话控制面与轻量沙箱”特性届时可更聚焦于 `CommandExecutor` 沙箱与通用异步审批能力，减少在自研 Web 多会话前端上的重复投入。

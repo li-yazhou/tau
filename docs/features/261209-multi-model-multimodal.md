@@ -62,7 +62,30 @@
 
 ---
 
-## 3. 实现清单
+## 3. 关键设计决策与取舍
+
+| 决策点 | 备选方案 | 采纳结论 | 决策理由 |
+| :--- | :--- | :--- | :--- |
+| **`pi-ai` 接入节奏与双轨策略** | 一步直接全量切 `pi-ai` vs. 分两步先打通配置/多模态再接入 `pi-ai` | **分两步交付（Step 1 `9978c94` → Step 2 `407e934`），保留手写 `OpenAIProvider` 为默认零 SDK 基线，`PiAiProvider` 作为 `adapter: "pi-ai"` 可选多厂商引擎** | Ollama Cloud / DeepSeek 原生兼容 OpenAI 协议，先闭环配置与看图能力再隔离验证 `pi-ai` 事件映射；保留手写适配器便于学习与排障对照 |
+| **配置模块分层位置** | 放 `@tau/core` vs. 放 `@tau/agent/src/config/` | **集中于 `@tau/agent/src/config/`，提供统一 `resolveRuntimeConfig()`** | 保持 `@tau/core` 零文件系统/环境变量耦合，同时一次性消除 CLI / Server / ACP / Evals 四处重复的 `TAU_PROVIDER`/`TAU_MODEL` 构造代码 |
+| **图片附件存储方式** | Base64 直接内联写进 JSONL vs. 内容寻址外部化 | **内容寻址落盘 `.tau/attachments/<sha256>.<ext>`**（魔数校验 + 5 MB 上限 + 单条最多 4 张 + `PathGuard` 边界校验） | JSONL 与 HTTP Snapshot 仅存轻量引用，调用 LLM 前才按需水合 base64，避免撑爆会话文件与 SSE 帧 |
+| **视觉能力默认判定** | 默认禁止图片（要求显式 `vision: true`）vs. 默认允许（仅显式 `vision: false` 拦截） | **未声明 `vision` 时默认允许，仅显式 `vision: false` 在发请求前拦截** | 实测默认联调模型 `deepseek-v4.1-flash:1017` 支持看图，默认允许减少配置心智负担，显式 `vision: false` 仍可精准拦截纯文本模型 |
+| **运行时切换边界与压缩兼容** | 允许运行中热切 vs. 仅轮次间隙切换；`read` 工具支持图片 vs. 纯文本 | **仅允许轮次间隙切换（运行中拒绝，WebUI 切换不回写配置文件），落盘 `model_change` 节点；`read` 保持纯文本、`SessionCompactor` 将图片转为 `[image: ...]` 占位文本** | 避免单轮对话中途切模型造成协议不一致；OpenAI `tool` 消息仅接受字符串；占位符保证纯文本轻量 `compact` 模型也能无报错压缩多模态会话 |
+| **`reasoningEffort` 透传策略** | 全局默认透传 vs. 仅在 Profile 显式配置时透传 | **仅在 Profile 显式配置时透传** | 避免向不支持 `reasoning_effort` 字段的 OpenAI-compatible 接口发送多余参数导致 400 |
+
+### 落地模块与工程坑点
+- **核心模块**：
+  - `@tau/ai`：[packages/ai/src/types.ts](../../packages/ai/src/types.ts)、[packages/ai/src/adapters/openai.ts](../../packages/ai/src/adapters/openai.ts)、[packages/ai/src/adapters/pi-ai.ts](../../packages/ai/src/adapters/pi-ai.ts)
+  - `@tau/core`：[packages/core/src/session/attachments.ts](../../packages/core/src/session/attachments.ts)、[packages/core/src/session/jsonl-store.ts](../../packages/core/src/session/jsonl-store.ts)、[packages/core/src/core/agent-loop.ts](../../packages/core/src/core/agent-loop.ts)
+  - `@tau/agent`：[packages/agent/src/config/](../../packages/agent/src/config/)（`schema.ts` / `loader.ts` / `models.ts` / `runtime.ts` / `images.ts`）
+- **关键坑点**：
+  - `pi-ai` 间接依赖 `protobufjs`，需在 `pnpm-workspace.yaml` 保持 `allowBuilds.protobufjs: false` 以禁用不必要的构建脚本；
+  - `OpenAICompatibleProvider` 必须同时兼容 `delta.reasoning_content` 与 `delta.reasoning`（Ollama Cloud 思考链字段差异）；
+  - 多模态验收已通过 Ollama Cloud `deepseek-v4.1-flash:1017` 实机看图回归，单测覆盖见 `packages/ai/tests/pi-ai.test.ts`、`packages/core/tests/multimodal-model.test.ts`、`packages/agent/tests/config-models.test.ts`。
+
+---
+
+## 4. 实现清单
 
 - [x] 在 `@tau/ai` 扩展 `ImageBlock` 与 `reasoningEffort` 类型，更新 `OpenAIProvider` 支持 `image_url`（base64 data URI）与推理强度参数
 - [x] （Step 2）在 `@tau/ai` 接入 `@earendil-works/pi-ai` 适配器 `PiAiProvider`（含 `toPiContext` / `fromPiAssistantMessage`、多厂商目录查找与自定义 OpenAI-compatible 端点合成），并在配置体系新增 `adapter: "pi-ai"` 与常用厂商预设（`google` / `groq` / `xai` / `mistral`），补齐单测与 Ollama Cloud 实机流式验证

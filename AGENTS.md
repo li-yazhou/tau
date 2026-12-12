@@ -84,5 +84,7 @@
 ## 5. 开发与提交流程
 
 - **文档组织约定**：路线图以特性为单位组织（不预设版本号或 Phase 编号）；中大型特性的详细设计、技术选型与暂缓评估均以 `YYMMDD-<slug>.md` 写入 `docs/features/` 并由 [docs/roadmap.md](docs/roadmap.md) 引用；学习笔记、架构调研与决策备忘放 `docs/notes/`；历史设计基线放 `docs/archive/`。
-- **工作节奏**：每完成一个特性，先跑通 `tsc --noEmit` + `vitest run`，并同步更新 [docs/roadmap.md](docs/roadmap.md) 状态与对应 `docs/features/` 文档的实现清单、在 [CHANGELOG.md](CHANGELOG.md) 的 `[Unreleased]` 区块记录摘要。
+- **工作节奏**：
+  1. **设计先落盘**：启动中大型特性前，先对齐待讨论项与取舍，并将采纳方案写入对应 `docs/features/YYMMDD-<slug>.md`（含备选对比与理由，便于日后追溯）；
+  2. **实现后复盘**：每完成一个特性，先跑通类型检查与测试，再同步更新 [docs/roadmap.md](docs/roadmap.md) 状态、在对应 `docs/features/` 文档中勾选实现清单并补齐「关键设计决策与取舍 / 落地模块与工程坑点」、在 [CHANGELOG.md](CHANGELOG.md) 的 `[Unreleased]` 区块记录摘要。
 - **Git 提交**：采用 Conventional Commits（如 `feat(acp): ...`、`fix:`、`docs:`），除非用户明确要求，不要擅自 `git commit` 或 `git push`。

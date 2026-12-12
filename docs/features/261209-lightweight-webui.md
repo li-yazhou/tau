@@ -41,7 +41,7 @@
 2. **吸收 Snapshot-First + Delta 同步范式**：
    - 客户端订阅 `GET /sessions/:id/events` 时，**首帧立即下发完整 `snapshot`**（消息列表、会话树、挂起审批、运行状态、Trace 统计），后续只推增量事件；
    - 断线重连、页面刷新或切换会话时，先保持旧视图不闪烁清空，收到新 `snapshot` 后原子替换，彻底消除“先拉 REST 再连流”的时间窗竞态与挂起审批丢失问题。
-3. **平滑兼容现有架构**：复用并升级现有 [server.ts](../../src/surfaces/server.ts)、[session-manager.ts](../../src/surfaces/session-manager.ts) 与 [approval-coordinator.ts](../../src/surfaces/approval-coordinator.ts)，同时保持已有 `tests/sandbox-server.test.ts` 全绿兼容。
+3. **平滑兼容现有架构**：复用并升级现有 [server.ts](../../packages/cli/src/surfaces/server.ts)、[session-manager.ts](../../packages/agent/src/session-manager.ts) 与 [approval-coordinator.ts](../../packages/agent/src/approval-coordinator.ts)，同时保持已有 `packages/cli/tests/sandbox-server.test.ts` 全绿兼容。
 
 ### 2.3 整体链路拓扑
 
@@ -222,7 +222,34 @@ export type SessionSseEnvelope =
 
 ---
 
-## 6. 验收标准与实现清单
+## 6. 关键设计决策与优化复盘
+
+### 6.1 开发前核心取舍
+
+| 决策点 | 备选方案 | 采纳结论 | 决策理由 |
+| :--- | :--- | :--- | :--- |
+| **前端投入与 Paseo 关系** | 保留 330 行内嵌 HTML / Fork 魔改 Paseo / 独立重型 Web 应用 / 自建轻量 WebUI + ACP 接 Paseo | **自建轻量 WebUI（~600–800 行核心代码）+ 标准 ACP 对接 Paseo/Orca** | 既亲手打通「浏览器 ↔ 控制面 ↔ Agent 内核」全栈并补齐树状分支/Trace 白盒观测，又避免重型前端维护债 |
+| **实时传输协议** | 方案 A：REST + Snapshot-First 持久 SSE；方案 B：全双工多路复用 WebSocket | **方案 A（Hono REST + 持久 SSE）** | 贴合低频指令 POST + 高频流式下行特征，HTTP 状态码语义清晰，无需手写 WS 心跳/请求关联表，平滑演进现有 `server.ts` |
+| **审批 Diff 计算位置** | 后端 `DefaultSecurityPolicy` 统一计算 vs. 前端拉原始新旧文本自行计算 | **后端统一生成 `ApprovalRequest.diff`（单侧 64 KB 上限）** | CLI / ACP / WebUI 共享同一份精简 Unified Diff，避免前端大文件计算卡顿 |
+| **视觉主题与文案** | 深色极简 / 浅色极简 / 跟随系统；英文 / 中文为主 | **Light-first 浅色极简 + 中文为主、技术术语保留英文**（不做主题切换与 i18n） | 满足日常阅读清晰度，同时严格控制 WebUI 复杂度 |
+| **旧 330 行内嵌 HTML** | 保留作降级页面 vs. 删除并替换为 15 行构建引导页 | **删除旧内嵌 HTML，保留极简引导页**（同时保持全部旧 REST 与同步 `POST /run` 兼容） | 消除双份前端维护负担，且不破坏既有测试与脚本调用 |
+| **刷新断连与审批超时** | 刷新即 abort vs. 后台继续跑；60s vs. 300s 审批超时 | **异步模式下刷新不杀后台 Agent（重连靠 `snapshot` + `LiveActivitySnapshot` 接续）；`pnpm serve` 审批超时放宽至 300s** | 防止误刷新中断长任务或看 Diff 时审批过快超时 |
+
+### 6.2 MVP 实机验收后的 P0–P1 优化落地（commit `ae1916e`）
+- **P0 体验与正确性修复**：
+  - `turn_start` 时重置 `liveActivity.tools`，修复跨轮次工具状态重复累加问题；
+  - 将同一用户轮次下连续多步助手工具调用折叠为单一 `Worked · N tool calls` 活动块，显著提升长对话可读性；
+  - `Session Tree` 默认隐藏内部 `tool_result` 节点（支持切换显示），防止误点 checkout 到孤立工具结果节点；
+  - 侧边栏增加折叠开关，适配窄屏/分屏调试。
+- **P1 实用性增强**：
+  - 基于首条用户消息摘要派生可读会话标题与 `updatedAt`；
+  - 补齐 `GET/DELETE /sessions/:id/grants` 并在 `TraceDrawer` 展示与撤销会话授权（对齐 CLI `/grants`）；
+  - 新增欢迎态快捷提示词、Diff `+N -M` 变更统计与超过 25 行折叠展开、回复一键复制 Markdown、`window.focus` 自动刷新会话列表。
+- **P2 明确暂缓**：`packages/web/dist/assets/` 构建产物约 15 MB（主要由 `streamdown` 内置 Shiki 全量语法与 KaTeX 字体造成，均按需懒加载，不影响本地首屏）；待未来若需打包进 npm 发行版时再评估替换为 `react-markdown` + 轻量高亮器。
+
+---
+
+## 7. 验收标准与实现清单
 
 ### 验收标准
 - 根工程 `./node_modules/.bin/tsc --noEmit`、`./node_modules/.bin/vitest run`（含原有 `tests/sandbox-server.test.ts` 与新增 Snapshot-First 持久流/Follow-up/Stats 单测）全绿；

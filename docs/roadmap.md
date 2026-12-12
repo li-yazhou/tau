@@ -33,7 +33,7 @@
 | **上下文工程深化（Pruner / `/context` / 工具提质）** | ✅ 已完成 (`v0.3.0`) | L3 + L4 | Cache 友好的 Tool Result Pruner、`/context` 预算透视（CLI + Server + WebUI）、`tinyglobby` + `ignore` 嵌套 `.gitignore` 与 `web_fetch` 本地 Readability/Markdown 正文清洗（含 DNS/重定向 SSRF 加固与 `.tau/outputs/` 外部化）；见 [261209-context-engineering-v2.md](./features/261209-context-engineering-v2.md) | ~750 行 |
 | **全局 CLI 产品化、ACP 二期与 Remote MCP** | ✅ 已完成 (`v0.3.0`) | L5 + L6 | `commander`/`tsup` 全局 `tau` 与 `tau -p` 管道模式、`jiti` 扩展热加载、ACP `session/load`/`set_mode`/`set_model`/`available_commands_update` 与 `@modelcontextprotocol/sdk` Streamable HTTP Remote MCP（含 `resources`/`prompts`）；见 [261209-cli-acp-remote-mcp.md](./features/261209-cli-acp-remote-mcp.md) | ~1,400 行 |
 | **基于 `pi-tui` 的交互式终端界面（TUI Surface）** | ⏸️ 暂缓（单主前端策略） | L6 Surface | 已完成方案设计留档；为避免与 WebUI 双端维护债，优先聚焦内核、扩展契约、Evals 与 WebUI 体验迭代；见 [261209-pi-tui-surface.md](./features/261209-pi-tui-surface.md) | — |
-| **扩展契约精炼与 Evals 多模型基准台** | 📋 规划中 (`v0.3.0`) | L5 + L6 质量门禁 | `TauError` 结构化错误、扩展斜杠命令与上下文贡献者、8–10 场景 Trajectory Evals 与多模型横向对比报表；见 [261209-extensions-evals-benchmark.md](./features/261209-extensions-evals-benchmark.md) | ~400 行 |
+| **扩展契约精炼与 Evals 多模型基准台** | 📋 规划中 (`v0.3.0`) | L5 + L6 质量门禁 | `TauError` 结构化错误、Prompt-Cache 友好上下文贡献者、跨 Surface 扩展斜杠命令、10 场景 Trajectory Evals 与 `--profiles` 多模型对比报表；见 [261209-extensions-evals-benchmark.md](./features/261209-extensions-evals-benchmark.md) | ~600 行 |
 | **Electron 桌面端界面** | ⏸️ 暂缓（P3） | L6 Surface | 评估决策与触发条件；见 [261203-electron-desktop-surface.md](./features/261203-electron-desktop-surface.md) | — |
 
 ---

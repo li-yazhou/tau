@@ -101,12 +101,29 @@ flowchart TB
 
 ---
 
-## 5. 验收标准与实现清单
+## 5. 关键设计决策与取舍
+
+| 决策点 | 备选方案 | 采纳结论 | 决策理由 |
+| :--- | :--- | :--- | :--- |
+| **分包粒度与执行时机** | 方案 1：对齐 `pi-mono` 的 5 包粗粒度；方案 2：合并 `ai` 进 `core` 为 4 包；超细粒度（如 `deepseek-harness` 80+ 包） | **方案 1（≤5 核心包）+ 作为 `v0.3.0` 第 0 步前置执行** | 在引入 WebUI / 多模型前先用 `tsc -b` 物理锁死单向分层与 Node/DOM 运行时隔离，同时避免超细粒度带来的 workspace 样板负担 |
+| **测试目录归属** | 方案 A：15 个旧测试留在根 `tests/`；方案 B：立刻拆碎并增建 `tests/integration/`；参考 `pi` / `deepseek-harness` 按包就近归位 | **不拆碎文件，按真实单向依赖全部归位 `packages/*/tests/` + 根 `vitest.config.ts` 统一调度** | 实测全部 15 个测试天然契合单向依赖（`ai` 1 / `core` 3 / `agent` 6 / `cli` 4 / `evals` 1），兼顾按包单跑与全量一键回归 |
+| **`evals/` 归属** | 留在仓库根目录 `evals/` + `tests/observability-evals.test.ts` | **迁入私有包 `packages/evals`（`@tau/evals`）** | 对标最新 `pi` 的 `pi-evals`，消除根目录散落的 `evals/` 与 `tests/`，隔离后续多模型评测依赖 |
+| **`SessionManager` / `ApprovalCoordinator` 位置** | 留在 `@tau/cli` vs. 下沉至 `@tau/agent` | **下沉至 `@tau/agent`** | 两者零 HTTP/CLI 依赖，下沉后 `@tau/agent` 成为完整可编程 Agent SDK，`@tau/cli` 保持纯薄壳 |
+| **开发期跨包解析** | 每次改动预构建 `dist/` vs. 源码直读 | **`exports` 指向 `./src/index.ts` + 根 `vitest.config.ts` 源码别名** | 借鉴 `deepseek-harness`，消除跨包改动重构建摩擦，且杜绝 `src/` 与 `dist/` 并存造成的双份模块单例 Bug |
+| **`packages/web` 初始化时机** | Step 0 建空壳 vs. 紧随下一步 WebUI 特性初始化 | **延后至下一步「轻量自建 WebUI」特性初始化** | 避免空目录与闲置前端依赖，并将 WebUI 调整为 Monorepo 之后紧接落地的特性 |
+
+### 落地现状校准
+- 最终工作区包含 6 个私有包：`packages/{ai,core,agent,cli,evals,web}`（其中 `@tau/web` 已在紧随其后的 WebUI 特性中初始化完成）；
+- 类型校验统一收敛为 `tsc -b && tsc --noEmit -p tsconfig.check.json`（覆盖 `src/` 与全部 `packages/*/tests/`），`packages/core/src/version.ts` 在后续全局 CLI 打包时升级为向上查找最近 `package.json` 以兼容 `dist-bin/tau.mjs` 单文件产物。
+
+---
+
+## 6. 验收标准与实现清单
 
 ### 验收标准
-- `./node_modules/.bin/tsc -b --noEmit`（或根 `pnpm typecheck` 覆盖全包 + `evals` + 根 `tests`）零报错；
-- `./node_modules/.bin/vitest run` 全量测试（4 个包内 `tests/` + 根 `tests/`）100% 通过，且支持按单包过滤运行；
-- `./node_modules/.bin/tsx evals/runner.ts --mock` 3/3 全绿；
+- `./node_modules/.bin/tsc -b && ./node_modules/.bin/tsc --noEmit -p tsconfig.check.json`（覆盖全包源码与测试）零报错；
+- `./node_modules/.bin/vitest run` 全量包内测试（`packages/*/tests/`）100% 通过，且支持按单包过滤运行；
+- `./node_modules/.bin/tsx packages/evals/src/runner.ts --mock` 离线回归全绿；
 - `integrations/paseo-provider-tau` 的 `tsc --noEmit` 通过且指向新 ACP 入口。
 
 ### 实现清单

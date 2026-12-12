@@ -19,6 +19,7 @@ const DEFAULT_IGNORED_GLOBS = [
 ];
 
 const TAU_RUNTIME_IGNORED_DIRS = new Set([
+  ".tau/attachments",
   ".tau/backups",
   ".tau/outputs",
   ".tau/sessions",
@@ -26,6 +27,7 @@ const TAU_RUNTIME_IGNORED_DIRS = new Set([
 ]);
 
 const TAU_RUNTIME_IGNORED_GLOBS = [
+  ".tau/attachments/**",
   ".tau/backups/**",
   ".tau/outputs/**",
   ".tau/sessions/**",

@@ -174,11 +174,12 @@ export function createCliProgram(handlers: CliCommandHandlers = {}): Command {
     .option("--port <number>", "Port to bind (default: TAU_PORT or 3030)", parsePortOption)
     .option("--host <host>", "Host address to bind", "127.0.0.1")
     .option("--cwd <dir>", "Working directory override")
-    .action(async (opts: { port?: number; host: string; cwd?: string }) => {
+    .action(async (opts: { port?: number; host: string; cwd?: string }, cmd: Command) => {
+      const resolvedCwd = opts.cwd ?? cmd.optsWithGlobals<{ cwd?: string }>().cwd;
       await onServe({
         ...(opts.port !== undefined ? { port: opts.port } : {}),
         host: opts.host,
-        ...(opts.cwd ? { cwd: opts.cwd } : {}),
+        ...(resolvedCwd ? { cwd: resolvedCwd } : {}),
       });
     });
 

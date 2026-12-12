@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough, Readable } from "node:stream";
@@ -179,8 +179,29 @@ describe("Commander CLI subcommands and option parsing", () => {
       return p;
     };
 
-    await makeProgram().parseAsync(["node", "tau", "serve", "--port", "4040", "--host", "0.0.0.0"]);
-    expect(serveOpts).toEqual({ port: 4040, host: "0.0.0.0" });
+    await makeProgram().parseAsync([
+      "node",
+      "tau",
+      "serve",
+      "--port",
+      "4040",
+      "--host",
+      "0.0.0.0",
+      "--cwd",
+      "/tmp/tau-serve-sub",
+    ]);
+    expect(serveOpts).toEqual({ port: 4040, host: "0.0.0.0", cwd: "/tmp/tau-serve-sub" });
+
+    await makeProgram().parseAsync([
+      "node",
+      "tau",
+      "--cwd",
+      "/tmp/tau-serve-global",
+      "serve",
+      "--port",
+      "4041",
+    ]);
+    expect(serveOpts).toEqual({ port: 4041, host: "127.0.0.1", cwd: "/tmp/tau-serve-global" });
 
     await makeProgram().parseAsync(["node", "tau", "acp"]);
     expect(acpCalled).toBe(true);
@@ -472,5 +493,43 @@ describe("Runtime path resolution and bundled CLI binary", () => {
     expect(proc.status).toBe(0);
     expect(proc.stdout.trim()).toBe(TAU_VERSION);
     expect(proc.stderr.trim()).toBe("");
+  });
+
+  it("loads TypeScript `.tau/extensions/*.ts` cleanly from bundled `dist-bin/tau.mjs acp` via sibling jiti-babel.cjs", () => {
+    const root = resolveTauRepoRoot()!;
+    const binPath = join(root, "packages", "cli", "dist-bin", "tau.mjs");
+    if (!existsSync(binPath)) {
+      return;
+    }
+    const cwd = makeTempDir("tau-bundled-jiti-");
+    mkdirSync(join(cwd, ".tau", "extensions"), { recursive: true });
+    writeFileSync(
+      join(cwd, ".tau", "extensions", "bundled-ext.ts"),
+      `export default function(api: any) {
+  api.registerCommand({
+    name: "bundleping",
+    description: "Verify bundled jiti TS loader",
+    handler: (args: string) => ({ output: "BUNDLED_OK:" + args }),
+  });
+}\n`,
+      "utf8"
+    );
+
+    const input =
+      JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: 1 } }) +
+      "\n" +
+      JSON.stringify({ jsonrpc: "2.0", id: 2, method: "session/new", params: { cwd } }) +
+      "\n";
+
+    const proc = spawnSync(process.execPath, [binPath, "acp"], {
+      cwd,
+      input,
+      encoding: "utf8",
+      timeout: 15_000,
+    });
+    expect(proc.status).toBe(0);
+    expect(proc.stderr).not.toContain("Cannot find module");
+    expect(proc.stderr).not.toContain("extension load failed");
+    expect(proc.stdout).toContain('"bundleping"');
   });
 });

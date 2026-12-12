@@ -172,12 +172,12 @@ export function TraceDrawer({
 
   return (
     <header className="border-b border-slate-200 bg-white">
-      <div className="flex items-center justify-between gap-3 px-4 py-2.5 text-xs">
-        <div className="flex min-w-0 items-center gap-2.5">
+      <div className="flex items-center justify-between gap-2.5 px-4 py-2.5 text-xs">
+        <div className="flex min-w-0 flex-1 items-center gap-2">
           <button
             type="button"
             onClick={onToggleSidebar}
-            className="inline-flex items-center justify-center rounded-md border border-slate-200 bg-white p-1.5 text-slate-600 transition hover:bg-slate-50 hover:text-slate-900"
+            className="inline-flex shrink-0 items-center justify-center rounded-md border border-slate-200 bg-white p-1.5 text-slate-600 transition hover:bg-slate-50 hover:text-slate-900"
             title={sidebarOpen ? "收起侧边栏" : "展开侧边栏"}
           >
             {sidebarOpen ? (
@@ -188,16 +188,16 @@ export function TraceDrawer({
           </button>
 
           <span
-            className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 font-medium ${
+            className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2 py-0.5 font-medium ${
               status === "connected"
                 ? "bg-emerald-50 text-emerald-700"
                 : "bg-amber-50 text-amber-700"
             }`}
           >
             {status === "connected" ? (
-              <Wifi className="h-3 w-3" />
+              <Wifi className="h-3 w-3 shrink-0" />
             ) : (
-              <WifiOff className="h-3 w-3 animate-pulse" />
+              <WifiOff className="h-3 w-3 shrink-0 animate-pulse" />
             )}
             {status === "connected"
               ? "已连接"
@@ -207,7 +207,7 @@ export function TraceDrawer({
           </span>
 
           <div
-            className="inline-flex items-center rounded-md border border-slate-200 bg-slate-50 p-0.5"
+            className="inline-flex shrink-0 items-center whitespace-nowrap rounded-md border border-slate-200 bg-slate-50 p-0.5"
             title={running ? "运行期间暂不可切换执行模式" : "切换 Code（读写执行）/ Plan（只读规划）模式"}
           >
             <button
@@ -216,13 +216,13 @@ export function TraceDrawer({
               onClick={() => {
                 if (mode !== "code") onSwitchMode("code");
               }}
-              className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-medium transition disabled:cursor-not-allowed disabled:opacity-60 ${
+              className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded px-2 py-0.5 text-[11px] font-medium transition disabled:cursor-not-allowed disabled:opacity-60 ${
                 mode === "code"
                   ? "bg-white text-slate-900 shadow-2xs"
                   : "text-slate-500 hover:text-slate-800"
               }`}
             >
-              <Code2 className="h-3 w-3 text-blue-600" />
+              <Code2 className="h-3 w-3 shrink-0 text-blue-600" />
               Code
             </button>
             <button
@@ -231,19 +231,19 @@ export function TraceDrawer({
               onClick={() => {
                 if (mode !== "plan") onSwitchMode("plan");
               }}
-              className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-medium transition disabled:cursor-not-allowed disabled:opacity-60 ${
+              className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded px-2 py-0.5 text-[11px] font-medium transition disabled:cursor-not-allowed disabled:opacity-60 ${
                 mode === "plan"
                   ? "bg-amber-100 text-amber-900 shadow-2xs"
                   : "text-slate-500 hover:text-slate-800"
               }`}
             >
-              <Compass className="h-3 w-3 text-amber-600" />
+              <Compass className="h-3 w-3 shrink-0 text-amber-600" />
               Plan
             </button>
           </div>
 
           {profiles && profiles.length > 1 ? (
-            <label className="hidden items-center gap-1.5 text-slate-600 sm:inline-flex">
+            <label className="hidden min-w-0 flex-1 max-w-[240px] items-center gap-1.5 text-slate-600 sm:flex">
               <Cpu className="h-3.5 w-3.5 shrink-0 text-slate-400" />
               <select
                 aria-label="切换模型 Profile"
@@ -255,7 +255,7 @@ export function TraceDrawer({
                     onSwitchModel(next);
                   }
                 }}
-                className="max-w-[260px] truncate rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-xs font-medium text-slate-800 transition hover:border-slate-300 focus:border-blue-500 focus:bg-white focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
+                className="w-full min-w-0 truncate rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-xs font-medium text-slate-800 transition hover:border-slate-300 focus:border-blue-500 focus:bg-white focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
                 title={running ? "运行期间暂不可切换模型" : "切换当前会话模型 Profile"}
               >
                 {!profile && <option value="">{model}</option>}
@@ -269,15 +269,15 @@ export function TraceDrawer({
               </select>
             </label>
           ) : (
-            <span className="hidden items-center gap-1 truncate text-slate-600 sm:inline-flex">
-              <Cpu className="h-3.5 w-3.5 text-slate-400" />
-              <span className="font-mono font-medium text-slate-800">{model}</span>
-              {profile && <span className="text-slate-400">[{profile}]</span>}
+            <span className="hidden min-w-0 items-center gap-1 truncate text-slate-600 sm:inline-flex">
+              <Cpu className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+              <span className="truncate font-mono font-medium text-slate-800">{model}</span>
+              {profile && <span className="shrink-0 text-slate-400">[{profile}]</span>}
               {provider && provider !== "unknown" && (
-                <span className="text-slate-400">({provider})</span>
+                <span className="hidden shrink-0 text-slate-400 xl:inline">({provider})</span>
               )}
               {reasoningEffort && (
-                <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-600">
+                <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-600">
                   {reasoningEffort}
                 </span>
               )}
@@ -285,15 +285,15 @@ export function TraceDrawer({
           )}
         </div>
 
-        <div className="flex shrink-0 items-center gap-3 text-slate-600">
+        <div className="flex shrink-0 items-center gap-2 text-slate-600">
           {todos.length > 0 && (
             <button
               type="button"
               onClick={() => setOpen(true)}
-              className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 font-medium text-emerald-700 transition hover:bg-emerald-100"
+              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-emerald-50 px-2 py-0.5 font-medium text-emerald-700 transition hover:bg-emerald-100"
               title="查看会话任务清单进度"
             >
-              <ListTodo className="h-3 w-3" />
+              <ListTodo className="h-3 w-3 shrink-0" />
               Tasks {doneTodoCount}/{todos.length}
             </button>
           )}
@@ -301,10 +301,10 @@ export function TraceDrawer({
             <button
               type="button"
               onClick={() => setOpen(true)}
-              className="inline-flex items-center gap-1 rounded-full bg-blue-50 px-2 py-0.5 font-medium text-blue-700 transition hover:bg-blue-100"
+              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-blue-50 px-2 py-0.5 font-medium text-blue-700 transition hover:bg-blue-100"
               title="查看或撤销当前会话授权"
             >
-              <ShieldCheck className="h-3 w-3" />
+              <ShieldCheck className="h-3 w-3 shrink-0" />
               授权 {grants.length}
             </button>
           )}
@@ -312,30 +312,30 @@ export function TraceDrawer({
             <button
               type="button"
               onClick={() => setOpen(true)}
-              className="hidden items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-medium text-slate-700 transition hover:bg-slate-200 lg:inline-flex"
+              className="hidden shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-medium text-slate-700 transition hover:bg-slate-200 xl:inline-flex"
               title={`上下文估算：${formatTokens(contextBudget.totalEstimatedTokens)} / ${formatTokens(contextBudget.contextWindow)} tokens`}
             >
-              <Layers className="h-3 w-3 text-indigo-600" />
+              <Layers className="h-3 w-3 shrink-0 text-indigo-600" />
               Ctx {(contextBudget.usageRatio * 100).toFixed(1)}%
             </button>
           )}
-          <span className="hidden font-mono md:inline">
+          <span className="hidden shrink-0 whitespace-nowrap font-mono xl:inline">
             TTFT <strong className="text-slate-900">{avgTtft}</strong>
           </span>
-          <span className="hidden font-mono md:inline">
+          <span className="hidden shrink-0 whitespace-nowrap font-mono xl:inline">
             Tokens <strong className="text-slate-900">{formatTokens(totalTokens)}</strong>
           </span>
-          <span className="hidden font-mono lg:inline">
+          <span className="hidden shrink-0 whitespace-nowrap font-mono 2xl:inline">
             Cache <strong className="text-emerald-700">{cachePct}</strong>
           </span>
           <button
             type="button"
             onClick={() => setOpen((v) => !v)}
-            className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 font-medium text-slate-700 transition hover:bg-slate-100"
+            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 font-medium text-slate-700 transition hover:bg-slate-100"
           >
-            <Activity className="h-3.5 w-3.5 text-blue-600" />
+            <Activity className="h-3.5 w-3.5 shrink-0 text-blue-600" />
             Trace
-            {open ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+            {open ? <ChevronUp className="h-3.5 w-3.5 shrink-0" /> : <ChevronDown className="h-3.5 w-3.5 shrink-0" />}
           </button>
         </div>
       </div>

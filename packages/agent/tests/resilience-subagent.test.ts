@@ -85,6 +85,8 @@ describe("Read-only retrieval (glob, grep) and output externalization", () => {
     mkdirSync(join(cwd, ".git", "info"), { recursive: true });
     mkdirSync(join(cwd, "generated", "deep"), { recursive: true });
     mkdirSync(join(cwd, "packages", "sub"), { recursive: true });
+    mkdirSync(join(cwd, ".tau", "attachments"), { recursive: true });
+    mkdirSync(join(cwd, ".tau", "backups"), { recursive: true });
 
     // Root .gitignore + .git/info/exclude
     writeFileSync(
@@ -109,6 +111,8 @@ describe("Read-only retrieval (glob, grep) and output externalization", () => {
     writeFileSync(join(cwd, "packages", "sub", "drop.tmp"), "const FINDME = 'sub-drop';\n", "utf8");
     writeFileSync(join(cwd, "packages", "sub", "keep.tmp"), "const FINDME = 'sub-keep';\n", "utf8");
     writeFileSync(join(cwd, "packages", "sub", "index.ts"), "const FINDME = 'sub-index';\n", "utf8");
+    writeFileSync(join(cwd, ".tau", "attachments", "cached.png"), "FINDME", "utf8");
+    writeFileSync(join(cwd, ".tau", "backups", "snap.txt"), "FINDME", "utf8");
 
     const signal = new AbortController().signal;
     const globAll = await executeToolSafely(globTool, { pattern: "**/*" }, { cwd, signal });
@@ -121,6 +125,8 @@ describe("Read-only retrieval (glob, grep) and output externalization", () => {
     expect(globAll.content).not.toContain("local-only.txt");
     expect(globAll.content).not.toContain("generated/deep/gen.ts");
     expect(globAll.content).not.toContain("packages/sub/drop.tmp");
+    expect(globAll.content).not.toContain(".tau/attachments/cached.png");
+    expect(globAll.content).not.toContain(".tau/backups/snap.txt");
 
     // Explicit subdirectory targeting into an ignored folder still works
     const explicitIgnored = await executeToolSafely(
@@ -143,6 +149,8 @@ describe("Read-only retrieval (glob, grep) and output externalization", () => {
       expect(res.content).not.toContain("local-only.txt");
       expect(res.content).not.toContain("generated/deep/gen.ts");
       expect(res.content).not.toContain("packages/sub/drop.tmp");
+      expect(res.content).not.toContain(".tau/attachments/cached.png");
+      expect(res.content).not.toContain(".tau/backups/snap.txt");
     }
   });
 

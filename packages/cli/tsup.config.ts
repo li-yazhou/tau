@@ -1,4 +1,4 @@
-import { chmodSync, copyFileSync, existsSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -6,6 +6,7 @@ import { defineConfig } from "tsup";
 
 const cliDir = dirname(fileURLToPath(import.meta.url));
 const corePkgPath = resolve(cliDir, "../core/package.json");
+const agentPkgPath = resolve(cliDir, "../agent/package.json");
 const outDir = resolve(cliDir, "dist-bin");
 
 const CJS_SHIM_BANNER = `#!/usr/bin/env node
@@ -37,6 +38,20 @@ export default defineConfig({
   banner: {
     js: CJS_SHIM_BANNER,
   },
+  esbuildPlugins: [
+    {
+      name: "tau-jiti-babel-sibling",
+      setup(build) {
+        // When `jiti` is inlined into `dist-bin/tau.mjs`, its dynamic `require("../dist/babel.cjs")`
+        // would look outside `dist-bin/`. Rewrite it to load the sibling `jiti-babel.cjs` copied in onSuccess.
+        build.onLoad({ filter: /[\\/]jiti[\\/]lib[\\/]jiti\.mjs$/ }, (args) => {
+          const source = readFileSync(args.path, "utf8");
+          const patched = source.replace("../dist/babel.cjs", "./jiti-babel.cjs");
+          return { contents: patched, loader: "js" };
+        });
+      },
+    },
+  ],
   async onSuccess() {
     const binFile = join(outDir, "tau.mjs");
     if (existsSync(binFile)) {
@@ -48,6 +63,14 @@ export default defineConfig({
       const bashWasm = coreReq.resolve("tree-sitter-bash/tree-sitter-bash.wasm");
       copyFileSync(coreWasm, join(outDir, "web-tree-sitter.wasm"));
       copyFileSync(bashWasm, join(outDir, "tree-sitter-bash.wasm"));
+    }
+    if (existsSync(agentPkgPath)) {
+      const agentReq = createRequire(agentPkgPath);
+      const jitiPkg = agentReq.resolve("jiti/package.json");
+      const jitiBabel = join(dirname(jitiPkg), "dist", "babel.cjs");
+      if (existsSync(jitiBabel)) {
+        copyFileSync(jitiBabel, join(outDir, "jiti-babel.cjs"));
+      }
     }
   },
 });

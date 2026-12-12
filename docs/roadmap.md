@@ -14,18 +14,19 @@
 
 ## 1. 进行中与下一步规划（In Progress & Planned）
 
-> 当前 `v0.3.0` 规划的全部核心特性已完成开发、实机验收与发现项修复，暂无进行中特性；待切 `v0.3.0` Tag 发版后，将在此按需排入下一阶段特性（如 WebUI 交互体验深化、滑动窗口 Doom-Loop 演进、插件化 UI 实践等）。
+> 当前 `v0.3.0` 规划的全部核心特性及 WebUI 布局改版升级均已完成开发、实机验收与发现项修复，暂无进行中特性；待切 `v0.3.0` Tag 发版后，将按需排入下一阶段特性（如滑动窗口 Doom-Loop 演进、插件化 UI 实践等）。
 
 ---
 
 ## 2. 已完成（Completed）
 
-### `v0.3.0`（Monorepo、轻量 WebUI、多模型与质量闭环 · 7 项）
+### `v0.3.0`（Monorepo、轻量 WebUI、多模型与质量闭环 · 8 项）
 
 | 特性（Feature） | 状态 | 对应知识层 | 详细设计与清单 | 预计增量 |
 | :--- | :--- | :--- | :--- | :--- |
 | **`pi` 风格 Monorepo 架构演进** | ✅ 已完成 | 工程基建 | 拆分为 `@tau/ai` / `@tau/core` / `@tau/agent` / `@tau/cli` / `@tau/evals` / `@tau/web` pnpm Workspace、TS Project References 与全包分层测试；见 [261209-monorepo-workspace.md](./features/261209-monorepo-workspace.md) | 结构迁移 |
 | **轻量自建 WebUI 与 Snapshot-First 控制面** | ✅ 已完成 | L6 全栈与控制面 | Hono 控制面重构、Snapshot-First 持久 SSE、后端统一 Unified Diff 审批与浅色系 `@tau/web` 轻量 SPA（流式渲染 / Diff 审批 / 树状分支 / 双队列输入 / Trace 抽屉）；见 [261209-lightweight-webui.md](./features/261209-lightweight-webui.md) | 后端 ~250 行 + 前端 ~700 行 |
+| **WebUI 布局与交互体验改版升级** | ✅ 已完成 | L6 Web 主前端 | 对齐 DeepSeek Harness 三栏范式与表面层级：纯白画布 + 浅灰可折叠图标轨侧栏（支持边缘拖拽调宽）、极简顶栏 + 右侧三 Tab Inspector（概览/分支/安全）、悬浮 Composer（内置模式/模型 + `TodoDock` + `StatusDock` + Hero 居中态）、审批 Takeover 与 `DisclosureRow` 过程流；见 [261212-webui-layout-redesign.md](./features/261212-webui-layout-redesign.md) | 纯前端重构（0 后端改动） |
 | **多模型底座、配置体系与多模态输入** | ✅ 已完成 | L2 + L6 | `@earendil-works/pi-ai` 多厂商适配器（保留手写 `OpenAIProvider`）、分层 `tau.config.json` 多 Profile、`/model` 切换、轻重模型路由与内容寻址图片多模态输入（CLI + WebUI）；见 [261209-multi-model-multimodal.md](./features/261209-multi-model-multimodal.md) | ~380 行 |
 | **安全护栏二期与交互模式（Bash AST / Diff & Undo / Plan Mode）** | ✅ 已完成 | L3 + L5 | `web-tree-sitter` Bash AST 语义审查、CLI 彩色 Diff 预览、`/backups` & `/undo` 可逆恢复、`code`/`plan` 模式与 `todo_write` / `ask_user`（CLI + Server + WebUI）；见 [261209-security-v2-plan-mode.md](./features/261209-security-v2-plan-mode.md) | ~680 行 |
 | **上下文工程深化（Pruner / `/context` / 工具提质）** | ✅ 已完成 | L3 + L4 | Cache 友好的 Tool Result Pruner、`/context` 预算透视（CLI + Server + WebUI）、`tinyglobby` + `ignore` 嵌套 `.gitignore` 与 `web_fetch` 本地 Readability/Markdown 正文清洗（含 DNS/重定向 SSRF 加固与 `.tau/outputs/` 外部化）；见 [261209-context-engineering-v2.md](./features/261209-context-engineering-v2.md) | ~750 行 |

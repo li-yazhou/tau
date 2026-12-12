@@ -44,6 +44,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **测试与实机验收**：补齐 Unified Diff 审批预览、Snapshot-First 多订阅者广播、断线刷新恢复、Follow-up、Stats、LLM 错误 SSE 透传与静态托管单测（全库 15 文件 79 测试全绿）。
 
 ### Changed
+- **WebUI 布局与交互体验改版升级（`@tau/web`）**（[docs/features/261212-webui-layout-redesign.md](docs/features/261212-webui-layout-redesign.md)）：
+  - **三栏布局与视觉层级焕新**：纯白主画布 + `#F9FAFB` 浅灰侧栏 + 语义 CSS 变量与极轻分割线；左侧栏支持 `240–380px` 边缘拖拽调宽、`56px` 窄图标轨折叠与窄屏抽屉模式，聚焦全高会话列表与工作区/版本 Footer；新增极简 `TopBar` 与右侧三 Tab `InspectorPanel`（概览 Context Budget + 一键 Compact / 分支 Tree + Checkout / 安全 Grants + Backups Undo），移除原顶部挤压式 `TraceDrawer`。
+  - **悬浮 Composer、Hero 空闲态与审批 Takeover**：重构 `Composer` 为带顶部渐隐遮罩的悬浮大圆角卡片，将 `Code/Plan` 模式切换与多 Profile 模型选择器收归卡片底部工具条，上方挂可折叠 `TodoDock`、下方挂微型环形 `ContextMeter` + `StatusDock`；无消息时切换为 Hero 居中态；待审批与 `ask_user` 卡片以 Takeover 形态接管输入区（支持 `Esc` 快捷拒绝，并保留切回 Steering / Abort 入口）。
+  - **去框化对话流与 `DisclosureRow`**：助手回复去框直排于纯白画布，用户消息切换为柔和浅蓝灰气泡（`#EDF3FE`），思考链与工具调用收紧为 `28px` 级单行可展开 `DisclosureRow`，并新增滚动回底按钮；完成 `1440×900` / `1024×768` / `640×800` 三视口实机浏览器验收。
 - **文档同步 `v0.3.0` 进展**：`README.md` / `README.zh-CN.md` 移除过时的运行时依赖数量与测试数量徽章，更新 CLI 启动横幅示例、补齐 `@tau/web` 与 WebUI 脚本及 `PiAiProvider` / Bash AST / Plan Mode / `/undo` / 分层配置等能力并修正中英差异；`AGENTS.md` 与 `CONTRIBUTING.md` 统一更新为 Monorepo 包路径与聚焦依赖策略。
 - **`pi` 风格 pnpm Workspace Monorepo 架构演进**（[docs/features/261209-monorepo-workspace.md](docs/features/261209-monorepo-workspace.md)）：
   - 将原单包 `src/` 与根 `evals/` 无损重构为严格单向依赖的工作区包（`@tau/ai` → `@tau/core` → `@tau/agent` → `@tau/cli` + 私有评测包 `@tau/evals`，预留 `@tau/web` 给轻量 WebUI），通过 `tsconfig.base.json` + TypeScript Project References（`tsc -b`）在编译期锁死分层边界。

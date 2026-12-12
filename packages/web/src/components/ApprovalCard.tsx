@@ -1,12 +1,22 @@
-import { Check, ChevronDown, ChevronUp, Clock, ShieldAlert, ShieldCheck, X } from "lucide-react";
+import {
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Clock,
+  MessageSquarePlus,
+  ShieldAlert,
+  ShieldCheck,
+  X,
+} from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import type { ApprovalOutcome, PendingApprovalSnapshot } from "../api/types";
 
-const COLLAPSED_DIFF_LINES = 25;
+const COLLAPSED_DIFF_LINES = 22;
 
 interface ApprovalCardProps {
   readonly approvals: readonly PendingApprovalSnapshot[];
   readonly onDecision: (approvalId: string, outcome: ApprovalOutcome) => Promise<void>;
+  readonly onSwitchToComposer?: () => void;
 }
 
 function formatRemaining(expiresAt: number, now: number): string {
@@ -34,18 +44,18 @@ function UnifiedDiffView({ diff }: { readonly diff: string }) {
   const visibleLines = isLong && !expanded ? lines.slice(0, COLLAPSED_DIFF_LINES) : lines;
 
   return (
-    <div className="overflow-hidden rounded-lg border border-slate-200 bg-white">
-      <div className="max-h-72 overflow-auto font-mono text-[11.5px] leading-5">
+    <div className="overflow-hidden rounded-xl border border-slate-200/80 bg-[#fafafa]">
+      <div className="max-h-64 overflow-auto font-mono text-[11.5px] leading-5">
         {visibleLines.map((line, i) => {
           let cls = "text-slate-700";
           if (line.startsWith("@@")) {
-            cls = "bg-blue-50 text-blue-700 font-medium";
+            cls = "bg-blue-50/80 text-blue-700 font-medium";
           } else if (line.startsWith("+++") || line.startsWith("---")) {
-            cls = "bg-slate-50 text-slate-500 font-medium";
+            cls = "bg-slate-100/80 text-slate-500 font-medium";
           } else if (line.startsWith("+")) {
-            cls = "bg-emerald-50 text-emerald-900";
+            cls = "bg-emerald-50/90 text-emerald-900";
           } else if (line.startsWith("-")) {
-            cls = "bg-rose-50 text-rose-900";
+            cls = "bg-rose-50/90 text-rose-900";
           }
           return (
             <div key={i} className={`px-3 whitespace-pre ${cls}`}>
@@ -58,7 +68,7 @@ function UnifiedDiffView({ diff }: { readonly diff: string }) {
         <button
           type="button"
           onClick={() => setExpanded((v) => !v)}
-          className="flex w-full items-center justify-center gap-1 border-t border-slate-200 bg-slate-50 py-1.5 text-[11px] font-medium text-slate-600 transition hover:bg-slate-100 hover:text-slate-900"
+          className="flex w-full items-center justify-center gap-1 border-t border-slate-200/80 bg-white py-1.5 text-[11px] font-medium text-slate-600 transition hover:bg-slate-50 hover:text-slate-900"
         >
           {expanded ? (
             <>
@@ -77,7 +87,11 @@ function UnifiedDiffView({ diff }: { readonly diff: string }) {
   );
 }
 
-export function ApprovalCard({ approvals, onDecision }: ApprovalCardProps) {
+export function ApprovalCard({
+  approvals,
+  onDecision,
+  onSwitchToComposer,
+}: ApprovalCardProps) {
   const [submittingId, setSubmittingId] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
 
@@ -86,8 +100,6 @@ export function ApprovalCard({ approvals, onDecision }: ApprovalCardProps) {
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, [approvals.length]);
-
-  if (approvals.length === 0) return null;
 
   const handleClick = async (approvalId: string, outcome: ApprovalOutcome): Promise<void> => {
     setSubmittingId(approvalId);
@@ -98,95 +110,130 @@ export function ApprovalCard({ approvals, onDecision }: ApprovalCardProps) {
     }
   };
 
+  // Esc shortcut to deny the first pending approval when focus is not in an input
+  useEffect(() => {
+    const first = approvals[0];
+    if (!first || submittingId !== null) return;
+    const onKeyDown = (e: KeyboardEvent): void => {
+      if (e.key !== "Escape") return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      e.preventDefault();
+      void handleClick(first.approvalId, "deny");
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [approvals, submittingId]);
+
+  if (approvals.length === 0) return null;
+
   return (
-    <div className="border-t border-slate-200 bg-slate-50/90 px-6 py-3">
-      <div className="mx-auto max-w-3xl space-y-2.5">
-        {approvals.map((item) => {
-          const isExec = item.riskLevel === "exec";
-          const busy = submittingId === item.approvalId;
-          const diffStats = item.diff ? countDiffChanges(item.diff) : null;
-          return (
+    <div className="mx-auto w-full max-w-[792px] space-y-2.5">
+      {approvals.map((item, idx) => {
+        const isExec = item.riskLevel === "exec";
+        const busy = submittingId === item.approvalId;
+        const diffStats = item.diff ? countDiffChanges(item.diff) : null;
+
+        return (
+          <div
+            key={item.approvalId}
+            className={`overflow-hidden rounded-[20px] bg-white shadow-[0_8px_28px_rgba(15,23,42,0.08)] ring-1 ${
+              isExec ? "ring-rose-300/90" : "ring-amber-300/90"
+            }`}
+          >
+            {/* Status header bar */}
             <div
-              key={item.approvalId}
-              className={`rounded-xl border p-3.5 shadow-xs ${
-                isExec
-                  ? "border-rose-200 bg-rose-50/60"
-                  : "border-amber-200 bg-amber-50/60"
+              className={`flex flex-wrap items-center gap-2 px-4 py-2.5 ${
+                isExec ? "bg-rose-50/75" : "bg-amber-50/75"
               }`}
             >
-              <div className="flex flex-wrap items-center gap-2">
-                <span
-                  className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-semibold uppercase ${
-                    isExec
-                      ? "bg-rose-100 text-rose-700"
-                      : "bg-amber-100 text-amber-800"
-                  }`}
-                >
-                  <ShieldAlert className="h-3.5 w-3.5" />
-                  {isExec ? "L2 Exec" : "L1 Write"}
+              <span
+                className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-semibold uppercase ${
+                  isExec ? "bg-rose-100 text-rose-700" : "bg-amber-100 text-amber-800"
+                }`}
+              >
+                <ShieldAlert className="h-3.5 w-3.5" />
+                {isExec ? "L2 Exec" : "L1 Write"}
+              </span>
+              <span className="min-w-0 flex-1 truncate font-mono text-xs font-semibold text-slate-900">
+                {item.summary}
+              </span>
+              {diffStats && (
+                <span className="inline-flex items-center gap-1 rounded-md border border-slate-200/80 bg-white px-1.5 py-0.5 font-mono text-[10.5px]">
+                  <span className="font-semibold text-emerald-700">+{diffStats.added}</span>
+                  <span className="font-semibold text-rose-700">-{diffStats.removed}</span>
                 </span>
-                <span className="font-mono text-xs font-semibold text-slate-900">
-                  {item.summary}
-                </span>
-                {diffStats && (
-                  <span className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-1.5 py-0.5 font-mono text-[10.5px]">
-                    <span className="font-semibold text-emerald-700">+{diffStats.added}</span>
-                    <span className="font-semibold text-rose-700">-{diffStats.removed}</span>
-                  </span>
-                )}
-                <span className="ml-auto inline-flex items-center gap-1 font-mono text-[11px] text-slate-500">
-                  <Clock className="h-3 w-3" />
-                  剩余 {formatRemaining(item.expiresAt, now)}
-                </span>
-              </div>
+              )}
+              <span className="inline-flex shrink-0 items-center gap-1 font-mono text-[11px] text-slate-500">
+                <Clock className="h-3 w-3" />
+                {formatRemaining(item.expiresAt, now)}
+              </span>
+            </div>
 
-              <p className="mt-1 text-xs text-slate-600">{item.reason}</p>
+            {/* Body */}
+            <div className="px-4 py-3">
+              <p className="text-xs leading-relaxed text-slate-600">{item.reason}</p>
 
               <div className="mt-2.5">
                 {item.diff ? (
                   <UnifiedDiffView diff={item.diff} />
                 ) : (
-                  <pre className="max-h-40 overflow-auto rounded-lg border border-slate-200 bg-white p-2.5 font-mono text-[11.5px] whitespace-pre-wrap text-slate-800">
+                  <pre className="max-h-40 overflow-auto rounded-xl border border-slate-200/80 bg-[#fafafa] p-3 font-mono text-[11.5px] whitespace-pre-wrap text-slate-800">
                     {item.command ?? item.details}
                   </pre>
                 )}
               </div>
 
-              <div className="mt-3 flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => void handleClick(item.approvalId, "allow_once")}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-emerald-700 disabled:opacity-50"
-                >
-                  <Check className="h-3.5 w-3.5" />
-                  Allow once
-                </button>
-                {item.grantKey && (
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     disabled={busy}
-                    onClick={() => void handleClick(item.approvalId, "allow_session")}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-50 disabled:opacity-50"
+                    onClick={() => void handleClick(item.approvalId, "allow_once")}
+                    className="inline-flex items-center gap-1.5 rounded-full bg-slate-950 px-3.5 py-1.5 text-xs font-medium text-white transition hover:bg-slate-800 disabled:opacity-50"
                   >
-                    <ShieldCheck className="h-3.5 w-3.5 text-blue-600" />
-                    Allow session ({item.grantKey})
+                    <Check className="h-3.5 w-3.5" />
+                    Allow once
+                  </button>
+                  {item.grantKey && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void handleClick(item.approvalId, "allow_session")}
+                      className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-50 disabled:opacity-50"
+                    >
+                      <ShieldCheck className="h-3.5 w-3.5 text-blue-600" />
+                      Allow session ({item.grantKey})
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void handleClick(item.approvalId, "deny")}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-rose-200 bg-white px-3 py-1.5 text-xs font-medium text-rose-700 transition hover:bg-rose-50 disabled:opacity-50"
+                    title={idx === 0 ? "拒绝本次操作 (Esc)" : "拒绝本次操作"}
+                  >
+                    <X className="h-3.5 w-3.5" />
+                    Deny
+                  </button>
+                </div>
+
+                {onSwitchToComposer && idx === approvals.length - 1 && (
+                  <button
+                    type="button"
+                    onClick={onSwitchToComposer}
+                    className="inline-flex items-center gap-1 text-[11.5px] text-slate-400 transition hover:text-slate-700"
+                    title="临时切回输入框以发送 Steering 纠偏或中止运行"
+                  >
+                    <MessageSquarePlus className="h-3.5 w-3.5" />
+                    改为 Steering / 中止
                   </button>
                 )}
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => void handleClick(item.approvalId, "deny")}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-white px-3 py-1.5 text-xs font-medium text-rose-700 transition hover:bg-rose-50 disabled:opacity-50"
-                >
-                  <X className="h-3.5 w-3.5" />
-                  Deny
-                </button>
               </div>
             </div>
-          );
-        })}
-      </div>
+          </div>
+        );
+      })}
     </div>
   );
 }

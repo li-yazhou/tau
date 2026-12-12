@@ -1,16 +1,48 @@
 @import "tailwindcss";
 @source "../node_modules/streamdown/dist/*.js";
 
+:root {
+  --tau-bg-canvas: #ffffff;
+  --tau-bg-sidebar: #f9fafb;
+  --tau-bg-surface: #ffffff;
+  --tau-bg-subtle: #f4f6f8;
+  --tau-bg-hover: rgba(15, 23, 42, 0.045);
+  --tau-bg-active: rgba(15, 23, 42, 0.075);
+  --tau-bg-user-bubble: #edf3fe;
+  --tau-border-hairline: rgba(15, 23, 42, 0.08);
+  --tau-border-strong: rgba(15, 23, 42, 0.14);
+  --tau-text-primary: #0f172a;
+  --tau-text-secondary: #475569;
+  --tau-text-muted: #94a3b8;
+  --tau-accent-blue: #3b6fe0;
+  --tau-shadow-composer:
+    0 2px 14px rgba(15, 23, 42, 0.055),
+    0 0 0 1px rgba(15, 23, 42, 0.085);
+  --tau-shadow-composer-focus:
+    0 4px 20px rgba(59, 111, 224, 0.1),
+    0 0 0 1.5px rgba(59, 111, 224, 0.42);
+  --tau-shadow-panel:
+    0 12px 32px rgba(15, 23, 42, 0.09),
+    0 0 0 1px rgba(15, 23, 42, 0.08);
+  --tau-shadow-subtle:
+    0 1px 2px rgba(15, 23, 42, 0.04),
+    0 0 0 1px rgba(15, 23, 42, 0.07);
+}
+
 @layer base {
   html,
   body,
   #root {
     height: 100%;
+    background: var(--tau-bg-canvas);
+    color: var(--tau-text-primary);
   }
 
   body {
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB",
       "Microsoft YaHei", sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
   }
 
   code,
@@ -20,20 +52,95 @@
   }
 }
 
+.tau-composer-card {
+  background: var(--tau-bg-surface);
+  box-shadow: var(--tau-shadow-composer);
+  transition: box-shadow 160ms ease, background-color 160ms ease;
+}
+
+.tau-composer-card:focus-within {
+  box-shadow: var(--tau-shadow-composer-focus);
+}
+
+.tau-panel-float {
+  background: var(--tau-bg-surface);
+  box-shadow: var(--tau-shadow-panel);
+}
+
+.tau-hairline-b {
+  border-bottom: 1px solid var(--tau-border-hairline);
+}
+
+.tau-hairline-r {
+  border-right: 1px solid var(--tau-border-hairline);
+}
+
+.tau-hairline-l {
+  border-left: 1px solid var(--tau-border-hairline);
+}
+
+.tau-hairline-t {
+  border-top: 1px solid var(--tau-border-hairline);
+}
+
+/* Subtle scrollbars */
+*::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background: rgba(15, 23, 42, 0.14);
+  border-radius: 9999px;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: rgba(15, 23, 42, 0.26);
+}
+
 .tau-markdown {
-  font-size: 0.925rem;
-  line-height: 1.65;
-  color: #0f172a;
+  font-size: 0.915rem;
+  line-height: 1.72;
+  color: var(--tau-text-primary);
+  word-break: break-word;
+}
+
+.tau-markdown h1,
+.tau-markdown h2,
+.tau-markdown h3,
+.tau-markdown h4 {
+  font-weight: 600;
+  color: var(--tau-text-primary);
+  letter-spacing: -0.01em;
+}
+
+.tau-markdown h1 {
+  font-size: 1.3rem;
+  margin: 1.15rem 0 0.55rem;
+}
+
+.tau-markdown h2 {
+  font-size: 1.12rem;
+  margin: 1rem 0 0.5rem;
+}
+
+.tau-markdown h3 {
+  font-size: 1rem;
+  margin: 0.85rem 0 0.4rem;
 }
 
 .tau-markdown p + p {
-  margin-top: 0.65rem;
+  margin-top: 0.7rem;
 }
 
 .tau-markdown ul,
 .tau-markdown ol {
-  margin: 0.5rem 0;
-  padding-left: 1.4rem;
+  margin: 0.55rem 0;
+  padding-left: 1.45rem;
 }
 
 .tau-markdown ul {
@@ -44,20 +151,25 @@
   list-style-type: decimal;
 }
 
+.tau-markdown li + li {
+  margin-top: 0.22rem;
+}
+
 .tau-markdown pre {
-  margin: 0.75rem 0;
-  border-radius: 0.5rem;
-  border: 1px solid #e2e8f0;
-  background: #f8fafc;
-  padding: 0.75rem 0.9rem;
+  margin: 0.8rem 0;
+  border-radius: 0.75rem;
+  border: 1px solid var(--tau-border-hairline);
+  background: #f9fafb;
+  padding: 0.8rem 1rem;
   overflow-x: auto;
-  font-size: 0.8125rem;
+  font-size: 0.8rem;
+  line-height: 1.6;
 }
 
 .tau-markdown :not(pre) > code {
-  border-radius: 0.25rem;
-  background: #f1f5f9;
-  padding: 0.1rem 0.35rem;
+  border-radius: 0.35rem;
+  background: var(--tau-bg-subtle);
+  padding: 0.12rem 0.38rem;
   font-size: 0.84em;
   color: #0f172a;
 }
@@ -65,25 +177,25 @@
 .tau-markdown table {
   width: 100%;
   border-collapse: collapse;
-  margin: 0.75rem 0;
+  margin: 0.85rem 0;
   font-size: 0.84rem;
 }
 
 .tau-markdown th,
 .tau-markdown td {
-  border: 1px solid #e2e8f0;
-  padding: 0.4rem 0.6rem;
+  border: 1px solid var(--tau-border-hairline);
+  padding: 0.45rem 0.7rem;
   text-align: left;
 }
 
 .tau-markdown th {
-  background: #f8fafc;
+  background: #f9fafb;
   font-weight: 600;
 }
 
 .tau-markdown blockquote {
-  border-left: 3px solid #cbd5e1;
-  padding-left: 0.75rem;
-  color: #475569;
-  margin: 0.5rem 0;
+  border-left: 2.5px solid #cbd5e1;
+  padding-left: 0.85rem;
+  color: var(--tau-text-secondary);
+  margin: 0.65rem 0;
 }

@@ -526,6 +526,12 @@ describe("Runtime path resolution and bundled CLI binary", () => {
       input,
       encoding: "utf8",
       timeout: 15_000,
+      env: {
+        ...process.env,
+        TAU_PROVIDER: "openai",
+        TAU_MODEL: "gpt-4o-mini",
+        OPENAI_API_KEY: "test-dummy-key",
+      },
     });
     expect(proc.status).toBe(0);
     expect(proc.stderr).not.toContain("Cannot find module");

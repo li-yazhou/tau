@@ -8,16 +8,21 @@
 
 - **项目名称**：Tau（$\tau = 2\pi$，the full loop），由学习原型 `nano-pi` 演进而来，定位为**面向个人“学习沉淀 + 实战干活”的高度定制化 TypeScript Agent Harness**。
 - **已完成基线**：
-  - **核心 Harness 基座（Tag `v0.1.0`）**：OpenAI-compatible SSE 适配、核心 `TauAgent` 循环与队列控制面、四件套工具、JSONL 树状持久化与摘要压缩、插件钩子、终端 CLI 与 Headless HTTP/SSE 调试台。
+  - **核心 Harness 基座（`v0.1.0` 里程碑）**：OpenAI-compatible SSE 适配、核心 `TauAgent` 循环与队列控制面、四件套工具、JSONL 树状持久化与摘要压缩、插件钩子、终端 CLI 与 Headless HTTP/SSE 调试台。
   - **安全底线与纵深防御（P0 生命线）**：内核级 Fail-Closed 分级策略（L0/L1/L2/L3）、物理删除绝对红线、写前自动快照（`.tau/backups/`）、`realpath` 防符号链接逃逸与 macOS `SeatbeltExecutor`（见 [docs/features/261204-safety-guardrails.md](docs/features/261204-safety-guardrails.md)）。
   - **审批体验优化与会话级授权**：`[y/s/N]` 内存级 `SessionGrantStore`（对齐 ACP 权限语义，`/grants` 查看与撤销）+ 引号感知的 L0 纯只读管道精准扩容（见 [docs/features/261204-approval-ux-session-grants.md](docs/features/261204-approval-ux-session-grants.md)）。
-  - **ACP Surface 与 Paseo 接入（MVP）**：标准 JSON-RPC 2.0 ACP v1 stdio Surface（`src/surfaces/acp.ts`、`pnpm acp`）与 Paseo Provider 插件（`integrations/paseo-provider-tau/`，基于 `runAcpProvider`，见 [docs/features/261204-paseo-acp-integration.md](docs/features/261204-paseo-acp-integration.md)）。
+  - **ACP Surface 与 Paseo 接入（MVP）**：标准 JSON-RPC 2.0 ACP v1 stdio Surface（`packages/cli/src/surfaces/acp.ts`、`pnpm acp`）与 Paseo Provider 插件（`integrations/paseo-provider-tau/`，基于 `runAcpProvider`，见 [docs/features/261204-paseo-acp-integration.md](docs/features/261204-paseo-acp-integration.md)）。
   - **联网搜索与网页抓取工具**：可插拔 DeepSeek / Ollama `WebSearchProvider` 与 `web_search` / `web_fetch`（L2 审批、SSRF 拦截、防 Prompt Injection 包装，见 [docs/features/261205-web-search-tools.md](docs/features/261205-web-search-tools.md)）。
   - **动态插件加载、Skills 渐进式披露与项目记忆**：可逆热加载 `.tau/extensions/`、`SKILL.md` 渐进式披露与 `load_skill`（L0 只读）、`AGENTS.md`/`TAU.md` 自动发现与 `.tau/memory.md`（见 [docs/features/261204-extensions-skills-memory.md](docs/features/261204-extensions-skills-memory.md)）。
-  - **极简 stdio MCP 客户端**：零重型依赖 `stdio` JSON-RPC 2.0 MCP 客户端（`src/mcp/`）、`rawInputSchema` 透传、`.tau/mcp.json` 与 ACP `mcpServers` 桥接（L2 审批 + 优雅关闭，见 [docs/features/261204-stdio-mcp-client.md](docs/features/261204-stdio-mcp-client.md)）。
+  - **极简 stdio MCP 客户端**：零重型依赖 `stdio` JSON-RPC 2.0 MCP 客户端（`packages/agent/src/mcp/`）、`rawInputSchema` 透传、`.tau/mcp.json` 与 ACP `mcpServers` 桥接（L2 审批 + 优雅关闭，见 [docs/features/261204-stdio-mcp-client.md](docs/features/261204-stdio-mcp-client.md)）。
   - **只读检索、输出外部化、韧性护栏与子 Agent 并发**：`glob`/`grep` 只读检索、超长输出落盘 `.tau/outputs/`、`RetryingProvider` 指数退避重试、`DoomLoopDetector` 熔断、相邻只读并发批次与 `delegate_explore` 只读子 Agent（见 [docs/features/261204-retrieval-resilience-subagent.md](docs/features/261204-retrieval-resilience-subagent.md)）。
   - **多会话控制面、异步审批与 Docker 沙箱扩展**：跨平台 `DockerExecutor`（`TAU_SANDBOX=docker`）、`SessionManager` 多会话隔离、`ApprovalCoordinator` 异步审批挂起恢复与新版 Headless SSE Control Plane（见 [docs/features/261204-control-plane-sandbox.md](docs/features/261204-control-plane-sandbox.md)）。
-  - **可观测性、离线回放与 Trajectory Evals（`v0.2.0` 六层闭环收官）**：`SessionTracer`（TTFT/Token/Cache 命中率 + `.tau/traces.jsonl` + CLI `/stats`）、JSONL 时间线与确定性离线 `ReplayProvider`、`evals/` Trajectory Evals 框架（`pnpm eval` / `pnpm eval:live`，见 [docs/features/261204-observability-evals.md](docs/features/261204-observability-evals.md)），以及 `src/version.ts` 唯一版本号真相源与 `scripts/release.mjs` 发版脚本。
+  - **可观测性、离线回放与 Trajectory Evals（`v0.2.0` 六层闭环收官）**：`SessionTracer`（TTFT/Token/Cache 命中率 + `.tau/traces.jsonl` + CLI `/stats`）、JSONL 时间线与确定性离线 `ReplayProvider`、`packages/evals/` Trajectory Evals 框架（`pnpm eval` / `pnpm eval:live`，见 [docs/features/261204-observability-evals.md](docs/features/261204-observability-evals.md)），以及 `packages/core/src/version.ts`（读取根 `package.json`）版本号单源与 `scripts/release.mjs` 发版脚本。
+  - **`pi` 风格 Monorepo（`v0.3.0`）**：`@tau/ai` → `@tau/core` → `@tau/agent` → `@tau/cli` 严格单向依赖 + 私有 `@tau/evals` / `@tau/web`，TS Project References（`tsc -b`）编译期锁死分层（见 [docs/features/261209-monorepo-workspace.md](docs/features/261209-monorepo-workspace.md)）。
+  - **轻量 WebUI 与 Snapshot-First 控制面（`v0.3.0`）**：Hono 控制面、首帧 `snapshot` 持久 SSE、统一 Unified Diff 审批与 Vite + React 19 的 `@tau/web`（见 [docs/features/261209-lightweight-webui.md](docs/features/261209-lightweight-webui.md)）。
+  - **多模型底座、配置体系与多模态（`v0.3.0`）**：`PiAiProvider`（`pi-ai`）、分层 `.tau/config.json` 多 Profile 与 `/model` 切换、`explore`/`compact` 模型路由、内容寻址图片附件（见 [docs/features/261209-multi-model-multimodal.md](docs/features/261209-multi-model-multimodal.md)）。
+  - **安全护栏二期与交互模式（`v0.3.0`）**：WASM Bash AST 语义审查、Diff 预览与 `/undo`、`code`/`plan` 模式、`todo_write` / `ask_user`（见 [docs/features/261209-security-v2-plan-mode.md](docs/features/261209-security-v2-plan-mode.md)）。
+- **当前进行中**：上下文工程深化（Tool Result Pruner / `/context` / 工具提质，见 [docs/features/261209-context-engineering-v2.md](docs/features/261209-context-engineering-v2.md)）。
 - **特性路线图**：[docs/roadmap.md](docs/roadmap.md) 首轮规划的 L1–L6 全部核心特性已完成（`v0.2.1`）；新一轮 **`v0.3.0` 全景蓝图**已启动（8 项特性按序推进：**✅ 5 包 `pi` 风格 Monorepo 架构演进** → **✅ 轻量自建 WebUI 与 Snapshot-First 控制面** → **✅ 多模型底座（`pi-ai`）、配置体系与多模态输入** → **✅ 安全护栏二期与交互模式（Bash AST / Diff & Undo / Plan Mode / `todo_write` / `ask_user`）** → 上下文 Pruner 与工具提质 → 全局 `tau` CLI / ACP 二期 / Remote MCP → `pi-tui` 交互终端 → 扩展契约与 Evals 多模型基准台），远程与重型桌面工作台继续通过 ACP 对接 Paseo / Orca 等专业宿主（Electron 桌面端保持 `⏸️ 暂缓`，见 [docs/rfp/261203-electron-desktop-surface.md](docs/rfp/261203-electron-desktop-surface.md)）。
 
 ---
@@ -34,7 +39,7 @@
   ./node_modules/.bin/tsx packages/evals/src/runner.ts --mock
   pnpm web:build
   ```
-- **发版与版本号约定**：以根 `package.json` 为唯一版本号真相源（代码中统一引用 `src/version.ts` 的 `TAU_VERSION`），通过 `pnpm release <patch|minor|major|X.Y.Z>`（`scripts/release.mjs`）锁定同步主包与 `integrations/paseo-provider-tau/package.json` 并归档 `CHANGELOG.md`（详见 [docs/releasing.md](docs/releasing.md)）。
+- **发版与版本号约定**：以根 `package.json` 为唯一版本号真相源（代码中统一引用 `@tau/core` 导出的 `TAU_VERSION`，实现见 `packages/core/src/version.ts`），通过 `pnpm release <patch|minor|major|X.Y.Z>`（`scripts/release.mjs`）锁定同步根包、`packages/*/package.json` 与 `integrations/paseo-provider-tau/package.json` 并归档 `CHANGELOG.md`（详见 [docs/releasing.md](docs/releasing.md)）。
 - **实机启动**：
   - 交互式 CLI：`pnpm dev`
   - Headless 控制面 + 静态 WebUI：`pnpm web:build && pnpm serve`（默认监听 `http://127.0.0.1:3030`，可通过 `TAU_PORT` 覆盖）
@@ -44,7 +49,7 @@
 
 ## 3. 架构硬约束与 Non-Goals
 
-- **单向分层与聚焦依赖策略**：严格遵守 [docs/architecture.md](docs/architecture.md) 中的依赖方向表——核心层（`src/core/`、`src/security/`、`src/session/`）保持自研可控、只依赖抽象接口，不耦合具体厂商、存储、沙箱或 UI；外围层（协议适配、Web 控制面、轻量 WebUI、CLI/工具链）允许按需引入成熟、聚焦的轻量依赖，但禁止引入庞大第三方 Agent 编排框架。
+- **单向分层与聚焦依赖策略**：严格遵守 [docs/architecture.md](docs/architecture.md) 中的依赖方向表——核心层（`@tau/core`：`packages/core/src/{core,security,session}/`）保持自研可控、只依赖抽象接口，不耦合具体厂商、存储、沙箱或 UI；外围层（协议适配、Web 控制面、轻量 WebUI、CLI/工具链）允许按需引入成熟、聚焦的轻量依赖，但禁止引入庞大第三方 Agent 编排框架。
 - **内核生产级质量基线**：核心层（`@tau/core`）按接近生产级工程标准设计而非玩具原型——避免隐式全局初始化导致的时序耦合与静默退化、确保异步挂起与 WASM/子进程资源零泄漏；先做健壮抽象，待代码量显著膨胀时再做取舍。
 - **安全底线红线（不可回归）**：任何文件修改/命令执行默认走 Fail-Closed 审批（未注入审批器即拒绝）、覆写前强制自动备份、物理删除（`rm` / `unlink` / `git clean` 等）永久硬禁、macOS 下默认启用 `SeatbeltExecutor` 锁死工作区写边界（详见 [docs/features/261204-safety-guardrails.md](docs/features/261204-safety-guardrails.md)）。
 - **明确不做（Non-Goals）**：
@@ -58,17 +63,17 @@
 
 ## 4. 已验证的关键坑点（改动时切勿回归）
 
-1. **CLI 的 `Ctrl+C` 与 TTY Raw Mode**（`src/surfaces/cli.ts`）：
+1. **CLI 的 `Ctrl+C` 与 TTY Raw Mode**（`packages/cli/src/surfaces/cli.ts`）：
    - 通过 `pnpm dev` 启动时存在 `pnpm -> tsx -> node` 进程树；若轮次执行期间退出 raw mode，按 `Ctrl+C` 会向整个前台进程组发系统 `SIGINT`，导致外层 `pnpm/tsx` 直接杀掉会话。
    - 因此执行轮次期间必须保持 TTY `setRawMode(true)` 在进程内拦截 `\x03` 调用 `agent.abort()`；遇到危险命令交互审批时，必须通过 `suspendRawMode()` / `restoreRawMode()` 临时切回 `readline`。
-2. **中断 / Steering 时的 LLM 协议自洽**（`src/core/agent-loop.ts`）：
+2. **中断 / Steering 时的 LLM 协议自洽**（`packages/core/src/core/agent-loop.ts`）：
    - 任何被 `abort()` 或 `steer()` 跳过的 `tool_use` 都必须补齐合成 `tool_result(isError: true)`，否则下一轮 LLM 请求会因 `tool_use`/`tool_result` 不配对报 400。
-3. **Ollama Cloud 思考链字段兼容**（`src/ai/adapters/openai.ts`）：
+3. **Ollama Cloud 思考链字段兼容**（`packages/ai/src/adapters/openai.ts`）：
    - 必须同时解析 `delta.reasoning_content` 与 `delta.reasoning`。
 4. **WebStorm Mermaid 渲染兼容**（`docs/**/*.md`）：
    - 避免嵌套 `subgraph`、子图内 `direction` 指令与节点内联 `:::class` 简写；`sequenceDiagram` 中**禁止使用 `Loop` 作为 participant ID**（与保留关键字 `loop` 冲突）；配色统一使用浅底深字高对比柔和色系。
 5. **Bash Tree-sitter WASM 审查与策略异步契约**（`packages/core/src/security/bash-ast.ts`、`policy.ts`）：
-   - `tree-sitter-bash` 自带预编译 `tree-sitter-bash.wasm`，`pnpm-workspace.yaml` 须保持 `allowBuilds.tree-sitter-bash: false` 以禁用原生 `node-gyp-build`；
+   - `tree-sitter-bash` 自带预编译 `tree-sitter-bash.wasm`，`pnpm-workspace.yaml` 须保持 `allowBuilds.tree-sitter-bash: false` 以禁用原生 `node-gyp-build`（同文件的 `protobufjs: false` 为 `pi-ai` 间接依赖的构建脚本禁用项，同样勿删）；
    - `tree-sitter-bash` 解析 `cd ... && cmd 2>/dev/null | head` 时会将 `list` 挂在 `redirected_statement` 下再挂入 `pipeline`，遍历只读 AST 必须递归展开复合节点；
    - 每次 `parser.parse()` 后必须在 `finally` 中调用 `tree.delete()` 释放 WASM 堆内存；`SecurityPolicy.evaluate()` 采用 `PolicyDecision | Promise<PolicyDecision>` 单飞懒加载（入口可选 `warmupBashAstParser()`），切勿退回漏调即静默降级的隐式全局 `init()`。
 

@@ -27,6 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **测试与实机验收**：补齐 Unified Diff 审批预览、Snapshot-First 多订阅者广播、断线刷新恢复、Follow-up、Stats、LLM 错误 SSE 透传与静态托管单测（全库 15 文件 79 测试全绿）。
 
 ### Changed
+- **文档同步 `v0.3.0` 进展**：`README.md` / `README.zh-CN.md` 移除过时的运行时依赖数量与测试数量徽章，更新 CLI 启动横幅示例、补齐 `@tau/web` 与 WebUI 脚本及 `PiAiProvider` / Bash AST / Plan Mode / `/undo` / 分层配置等能力并修正中英差异；`AGENTS.md` 与 `CONTRIBUTING.md` 统一更新为 Monorepo 包路径与聚焦依赖策略。
 - **`pi` 风格 pnpm Workspace Monorepo 架构演进**（[docs/features/261209-monorepo-workspace.md](docs/features/261209-monorepo-workspace.md)）：
   - 将原单包 `src/` 与根 `evals/` 无损重构为严格单向依赖的工作区包（`@tau/ai` → `@tau/core` → `@tau/agent` → `@tau/cli` + 私有评测包 `@tau/evals`，预留 `@tau/web` 给轻量 WebUI），通过 `tsconfig.base.json` + TypeScript Project References（`tsc -b`）在编译期锁死分层边界。
   - 将 `SessionManager` 与 `ApprovalCoordinator` 归入 `@tau/agent` 作为完整可编程 SDK，`version.ts` 归入 `@tau/core` 直接读取本包版本；更新 `acp.ts` 回退加载根 `.env` 的相对路径与 `integrations/paseo-provider-tau` 的 ACP 启动入口路径（`packages/cli/src/surfaces/acp.ts`）。
@@ -101,6 +102,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - 新增零重型依赖的 JSON-RPC 2.0 ACP v1 stdio 入口（`src/surfaces/acp.ts`、`pnpm acp`），实现 `initialize`、`authenticate`、`session/new`、`session/prompt`、流式 `session/update`（`agent_thought_chunk` / `agent_message_chunk` / `tool_call` / `tool_call_update`）、`session/cancel` 与双向 `session/request_permission`（原生映射 `allow_once` / `allow_always` 会话授权 / `reject_once`，同时保留 L3 物理删除硬禁）。
   - 新增 Paseo Provider 插件（`integrations/paseo-provider-tau/`，基于 `@getpaseo/plugin@0.19.1` 的 `runAcpProvider` 与 `assets/tau.svg` 图标），通过 `tsc --noEmit`、真实 Paseo SDK `session.opened` 握手与本机 Paseo `0.19.1` 加载诊断（`Status: Ready`）。
   - 新增 ACP 协议全链路单测 `tests/acp.test.ts`。
+- **项目文档体系**：
+  - 新增 [AGENTS.md](AGENTS.md)，沉淀项目进度、架构约束、验证命令与历史踩坑经验，便于新会话无缝接续。
+  - 在 [README.md](README.md) 中记录 Tau 命名含义与设计理念。
+  - 新增按特性组织的开发路线图（[docs/roadmap.md](docs/roadmap.md)），覆盖核心基座、安全底线与纵深防御（[docs/features/261204-safety-guardrails.md](docs/features/261204-safety-guardrails.md)）、ACP / Paseo 接入（[docs/features/261204-paseo-acp-integration.md](docs/features/261204-paseo-acp-integration.md)）、动态插件与 Skills、项目记忆、stdio MCP 客户端、只读检索与输出外部化、重试与死循环熔断、子 Agent 与并发批次、多会话控制面与 Web/SSE 异步审批、Docker 沙箱扩展、可观测性与 Trajectory Evals、Electron 桌面端暂缓评估（[docs/rfp/261203-electron-desktop-surface.md](docs/rfp/261203-electron-desktop-surface.md)）及 Non-Goals 边界说明。
+  - 新增整体架构图文档（[docs/architecture.md](docs/architecture.md)），包含六层全景模块拓扑图、单轮任务与异步审批时序图、树状会话 Compaction 示意图及单向依赖约束表。
+  - 新增 [docs/archive/261204-safety-guardrails-test-report.md](docs/archive/261204-safety-guardrails-test-report.md)：记录安全特性实测环境、29 项用例分布、耗时、覆盖率口径与 Seatbelt 可用性局限。
 - **审批体验优化与会话级授权（安全护栏二期迭代）**（[docs/features/261204-approval-ux-session-grants.md](docs/features/261204-approval-ux-session-grants.md)）：
   - 新增 `ApprovalOutcome`（`"allow_once" | "allow_session" | "deny"`）与内存级 `SessionGrantStore`（`src/security/grants.ts`），对齐 ACP 权限语义；CLI 升级为 `[y/s/N]` 并新增 `/grants`、`/grants clear` 命令，且仅对简单命令提供 `grantKey` 防止复合命令搭便车，L3 红线永不可被会话授权绕过。
   - 升级 `DefaultSecurityPolicy`（`src/security/policy.ts`）：支持引号感知的纯只读管道、纯只读 `;`/`&&` 复合语句、无害 stderr 重定向（`2>/dev/null` / `2>&1`）与同目录无操作 `cd <cwd>`，补齐 `find`（严禁 `-delete`/`-exec`）、`sort`（严禁 `-o`）、`uniq`/`cut`/`tr`/`sw_vers`/`tsc --noEmit` 等零副作用只读白名单，并在 `bash` 工具描述中引导避免冗余 `cd`。
@@ -115,13 +122,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **项目正式定名为 Tau（$\tau = 2\pi$）**：寓意从 Pi（$\pi$，半圈）起步，进化为覆盖“学习沉淀 + 实战干活”完整一圈（one full turn）的个人定制化 Agent。
   - 核心类型与入口更名：`NanoPiAgent` → `TauAgent`、`NanoPiExtension` → `TauExtension`、`createNanoPiServer` → `createTauServer`。
   - 默认运行目录与环境变量切换为 `.tau/` 与 `TAU_*`（`TAU_PROVIDER`、`TAU_MODEL`、`TAU_SESSION_FILE`、`TAU_PORT`），同时保留对 `NANO_PI_*` 环境变量的向后兼容。
-
-### Docs
-- 新增 [AGENTS.md](AGENTS.md)，沉淀项目进度、架构约束、验证命令与历史踩坑经验，便于新会话无缝接续。
-- 在 [README.md](README.md) 中记录 Tau 命名含义与设计理念。
-- 新增按特性组织的开发路线图（[docs/roadmap.md](docs/roadmap.md)），覆盖核心基座、安全底线与纵深防御（[docs/features/261204-safety-guardrails.md](docs/features/261204-safety-guardrails.md)）、ACP / Paseo 接入（[docs/features/261204-paseo-acp-integration.md](docs/features/261204-paseo-acp-integration.md)）、动态插件与 Skills、项目记忆、stdio MCP 客户端、只读检索与输出外部化、重试与死循环熔断、子 Agent 与并发批次、多会话控制面与 Web/SSE 异步审批、Docker 沙箱扩展、可观测性与 Trajectory Evals、Electron 桌面端暂缓评估（[docs/rfp/261203-electron-desktop-surface.md](docs/rfp/261203-electron-desktop-surface.md)）及 Non-Goals 边界说明。
-- 新增整体架构图文档（[docs/architecture.md](docs/architecture.md)），包含六层全景模块拓扑图、单轮任务与异步审批时序图、树状会话 Compaction 示意图及单向依赖约束表。
-- 新增 [docs/archive/261204-safety-guardrails-test-report.md](docs/archive/261204-safety-guardrails-test-report.md)：记录安全特性实测环境、29 项用例分布、耗时、覆盖率口径与 Seatbelt 可用性局限。
 
 ## [0.1.0] - 2026-12-02
 
@@ -147,4 +147,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - 实现零依赖 Headless HTTP/SSE 服务（`src/surfaces/server.ts`）及内置网页 SSE 调试台（`GET /`、`/health`、`/messages`、`/run`、`/steer`、`/abort`）。
 - **测试与文档**
   - 编写 6 个 Vitest 测试文件（14 个用例）覆盖 SSE、Agent Loop、队列、四件套工具、树状会话/压缩与扩展审批。
-  - 整理设计文档与学习指南（`docs/nano-pi-design.md`、`docs/ts-agent-learning-guide.md`）。
+  - 整理设计文档与学习指南（`docs/nano-pi-design.md`、`docs/ts-agent-learning-guide.md`；现分别位于 [docs/archive/nano-pi-design.md](docs/archive/nano-pi-design.md) 与 [docs/notes/ts-agent-harness-guide.md](docs/notes/ts-agent-harness-guide.md)）。
+
+[Unreleased]: https://github.com/li-yazhou/tau/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/li-yazhou/tau/releases/tag/v0.2.1

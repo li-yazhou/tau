@@ -16,6 +16,7 @@
     "test": "vitest run --config ../../vitest.config.ts tests"
   },
   "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "@mozilla/readability": "^0.6.0",
     "@tau/ai": "workspace:*",
     "@tau/core": "workspace:*",

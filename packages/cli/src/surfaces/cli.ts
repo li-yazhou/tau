@@ -619,17 +619,24 @@ export async function runInteractiveCli(options: InteractiveCliOptions = {}): Pr
         const servers = mcpManager.list();
         if (servers.length === 0) {
           output.write(
-            `${DIM}(no MCP servers connected; configure stdio servers in .tau/mcp.json)${RESET}\n`
+            `${DIM}(no MCP servers connected; configure stdio or http servers in .tau/mcp.json)${RESET}\n`
           );
         } else {
           output.write(`${GREEN}Connected MCP servers (${servers.length}):${RESET}\n`);
           for (const srv of servers) {
             const ver = srv.serverInfo?.version ? ` v${srv.serverInfo.version}` : "";
+            const extras: string[] = [`${srv.tools.length} tool(s)`];
+            if (srv.resources.length > 0) extras.push(`${srv.resources.length} resource(s)`);
+            if (srv.prompts.length > 0) extras.push(`${srv.prompts.length} prompt(s)`);
             output.write(
-              `  - ${CYAN}${srv.name}${RESET}${DIM}${ver} (${srv.tools.length} tool(s))${RESET}\n`
+              `  - ${CYAN}${srv.name}${RESET}${DIM}${ver} [${srv.transport}: ${srv.endpoint}] (${extras.join(", ")})${RESET}\n`
             );
             for (const toolName of srv.tools) {
               output.write(`      • ${YELLOW}${toolName}${RESET}\n`);
+            }
+            for (const promptDef of srv.prompts) {
+              const desc = promptDef.description ? ` — ${promptDef.description}` : "";
+              output.write(`      ◇ prompt:${CYAN}${promptDef.name}${RESET}${DIM}${desc}${RESET}\n`);
             }
           }
         }

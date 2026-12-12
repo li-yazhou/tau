@@ -1,20 +1,33 @@
 import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import {
+  IMAGE_MIME_TYPES,
+  type ImageBlock,
+  type ImageMimeType,
+  type Message,
+  type UserInputBlock,
+} from "@tau/ai";
+import {
   composeSystemPromptWithSections,
   DynamicExtensionManager,
   ExtensionRegistry,
+  formatContextBudgetReport,
   JsonlSessionStore,
   loadProjectContext,
+  restoreBackup,
   SessionCompactor,
+  SessionTracer,
   TAU_VERSION,
   TauAgent,
   warmupBashAstParser,
+  type AgentPrompt,
   type ApprovalHandler,
   type ApprovalOutcome,
   type ApprovalRequest,
+  type ExecutionMode,
 } from "@tau/core";
 import {
   createBashTool,
@@ -29,16 +42,44 @@ import {
   editTool,
   globTool,
   grepTool,
+  isValidSessionId,
   McpManager,
   parseAcpMcpServers,
   readTool,
   resolveRuntimeConfig,
   writeTool,
   type MCPServerConfig,
+  type ModelRegistry,
 } from "@tau/agent";
 import { resolveTauRepoRoot } from "../runtime-paths.js";
 
 const ACP_PROTOCOL_VERSION = 1;
+
+const ACP_AVAILABLE_MODES = [
+  {
+    id: "code",
+    name: "Code",
+    description: "Standard coding mode with Fail-Closed L1/L2 approvals and L3 safety guardrails.",
+  },
+  {
+    id: "plan",
+    name: "Plan",
+    description: "Read-only planning mode. Writes, edits, mutating bash, and web tools are blocked.",
+  },
+] as const;
+
+const ACP_AVAILABLE_COMMANDS = [
+  { name: "plan", description: "Switch session to read-only Plan Mode" },
+  { name: "code", description: "Switch session back to Code Mode" },
+  { name: "compact", description: "Compact conversation history into a concise summary" },
+  {
+    name: "undo",
+    description: "Restore the latest pre-write backup snapshot (or pass a specific backup ID)",
+    input: { hint: "[backup_id]" },
+  },
+  { name: "context", description: "Inspect current context window budget breakdown" },
+  { name: "stats", description: "Show session token, cache hit rate, and tool latency stats" },
+] as const;
 
 interface JsonRpcRequest {
   readonly jsonrpc: "2.0";
@@ -62,10 +103,20 @@ export interface AcpSessionFactoryParams {
   readonly sessionId: string;
   readonly cwd: string;
   readonly onApproval: ApprovalHandler;
-  /** Stdio MCP servers injected by the ACP host (e.g. Paseo) in `session/new` */
+  /** True when invoked by `session/load` to resume an existing persisted session */
+  readonly isLoad?: boolean;
+  /** Stdio or remote HTTP/SSE MCP servers injected by the ACP host (e.g. Paseo) */
   readonly mcpServers?: readonly MCPServerConfig[];
   /** Register async cleanup hooks (e.g. closing MCP child processes) when the ACP server stops */
   readonly registerCleanup?: (cleanup: () => void | Promise<void>) => void;
+}
+
+export interface AcpSessionHandle {
+  readonly agent: TauAgent;
+  readonly models?: ModelRegistry;
+  readonly tracer?: SessionTracer;
+  /** When `isLoad` is true, indicates whether the persisted session existed on disk */
+  readonly persistedSessionExists?: boolean;
 }
 
 export interface AcpServerOptions {
@@ -73,13 +124,17 @@ export interface AcpServerOptions {
   readonly output?: Writable;
   readonly stderr?: Writable;
   readonly version?: string;
-  readonly createAgent: (params: AcpSessionFactoryParams) => TauAgent | Promise<TauAgent>;
+  readonly createAgent: (
+    params: AcpSessionFactoryParams
+  ) => TauAgent | AcpSessionHandle | Promise<TauAgent | AcpSessionHandle>;
 }
 
 interface ActiveSession {
   readonly sessionId: string;
   readonly cwd: string;
   readonly agent: TauAgent;
+  readonly models?: ModelRegistry;
+  readonly tracer: SessionTracer;
   readonly cleanups: Array<() => void | Promise<void>>;
   activeAbortController: AbortController | null;
   activeToolCallId: string | null;
@@ -152,18 +207,28 @@ function formatToolTitle(toolName: string, input: Record<string, unknown>): stri
   return toolName;
 }
 
-function extractPromptText(rawPrompt: unknown): string {
+function isSessionHandle(val: TauAgent | AcpSessionHandle): val is AcpSessionHandle {
+  return typeof val === "object" && val !== null && "agent" in val && val.agent instanceof TauAgent;
+}
+
+function extractPromptInput(rawPrompt: unknown): {
+  readonly prompt: AgentPrompt | null;
+  readonly plainText: string;
+} {
   if (typeof rawPrompt === "string") {
-    return rawPrompt;
+    const trimmed = rawPrompt.trim();
+    return { prompt: trimmed.length > 0 ? trimmed : null, plainText: trimmed };
   }
   if (!Array.isArray(rawPrompt)) {
-    return "";
+    return { prompt: null, plainText: "" };
   }
 
-  const parts: string[] = [];
+  const textParts: string[] = [];
+  const images: ImageBlock[] = [];
+
   for (const item of rawPrompt) {
     if (typeof item === "string") {
-      parts.push(item);
+      textParts.push(item);
       continue;
     }
     if (item === null || typeof item !== "object") {
@@ -171,20 +236,51 @@ function extractPromptText(rawPrompt: unknown): string {
     }
     const block = item as Record<string, unknown>;
     if (block["type"] === "text" && typeof block["text"] === "string") {
-      parts.push(block["text"]);
+      textParts.push(block["text"]);
+    } else if (
+      block["type"] === "image" &&
+      typeof block["data"] === "string" &&
+      block["data"].trim().length > 0
+    ) {
+      const rawMime =
+        typeof block["mimeType"] === "string" ? block["mimeType"].trim().toLowerCase() : "";
+      const normalizedMime = rawMime === "image/jpg" ? "image/jpeg" : rawMime;
+      const mimeType: ImageMimeType = (IMAGE_MIME_TYPES as readonly string[]).includes(
+        normalizedMime
+      )
+        ? (normalizedMime as ImageMimeType)
+        : "image/png";
+      images.push({
+        type: "image",
+        mimeType,
+        data: block["data"].trim(),
+      });
     } else if (block["type"] === "resource" && block["resource"] && typeof block["resource"] === "object") {
       const res = block["resource"] as Record<string, unknown>;
       const uri = typeof res["uri"] === "string" ? res["uri"] : "resource";
       if (typeof res["text"] === "string") {
-        parts.push(`[Context: ${uri}]\n${res["text"]}`);
+        textParts.push(`[Context: ${uri}]\n${res["text"]}`);
       }
     } else if (block["type"] === "resource_link" && typeof block["uri"] === "string") {
       const label = typeof block["name"] === "string" ? block["name"] : block["uri"];
-      parts.push(`[Resource: ${label} (${block["uri"]})]`);
+      textParts.push(`[Resource: ${label} (${block["uri"]})]`);
     }
   }
 
-  return parts.join("\n\n").trim();
+  const plainText = textParts.join("\n\n").trim();
+  if (!plainText && images.length === 0) {
+    return { prompt: null, plainText: "" };
+  }
+  if (images.length === 0) {
+    return { prompt: plainText, plainText };
+  }
+
+  const blocks: UserInputBlock[] = [];
+  if (plainText) {
+    blocks.push({ type: "text", text: plainText });
+  }
+  blocks.push(...images);
+  return { prompt: blocks, plainText };
 }
 
 function parsePermissionOutcome(result: unknown): ApprovalOutcome {
@@ -435,11 +531,15 @@ export class AcpStdioServer {
           const result = {
             protocolVersion: ACP_PROTOCOL_VERSION,
             agentCapabilities: {
-              loadSession: false,
+              loadSession: true,
               promptCapabilities: {
-                image: false,
+                image: true,
                 audio: false,
                 embeddedContext: true,
+              },
+              mcpCapabilities: {
+                http: true,
+                sse: true,
               },
             },
             agentInfo: {
@@ -469,34 +569,122 @@ export class AcpStdioServer {
               ? resolve(params["cwd"])
               : process.cwd();
           const sessionId = `sess_${randomUUID().replace(/-/g, "").slice(0, 16)}`;
-          const mcpServers = parseAcpMcpServers(params["mcpServers"], cwd, (msg) => {
-            this.logError(msg);
-          });
-          const cleanups: Array<() => void | Promise<void>> = [];
-
-          const onApproval: ApprovalHandler = async (approvalReq, signal) => {
-            return await this.requestClientPermission(sessionId, approvalReq, signal);
-          };
-
-          const agent = await this.createAgent({
+          const { session } = await this.initializeSession({
             sessionId,
             cwd,
-            onApproval,
-            ...(mcpServers.length > 0 ? { mcpServers } : {}),
-            registerCleanup: (fn) => {
-              cleanups.push(fn);
-            },
-          });
-          this.sessions.set(sessionId, {
-            sessionId,
-            cwd,
-            agent,
-            cleanups,
-            activeAbortController: null,
-            activeToolCallId: null,
+            rawMcpServers: params["mcpServers"],
+            isLoad: false,
           });
 
-          if (hasId) this.sendResult(req.id ?? null, { sessionId });
+          if (hasId) {
+            this.sendResult(req.id ?? null, {
+              sessionId,
+              modes: this.buildModesState(session),
+              models: this.buildModelsState(session),
+            });
+          }
+          this.sendAvailableCommandsUpdate(sessionId);
+          return;
+        }
+
+        case "session/load": {
+          const sessionId = typeof params["sessionId"] === "string" ? params["sessionId"].trim() : "";
+          if (!sessionId || !isValidSessionId(sessionId)) {
+            if (hasId) {
+              this.sendError(req.id ?? null, -32602, `Invalid sessionId: "${sessionId}"`);
+            }
+            return;
+          }
+          const cwd =
+            typeof params["cwd"] === "string" && params["cwd"].trim().length > 0
+              ? resolve(params["cwd"])
+              : process.cwd();
+
+          let session = this.sessions.get(sessionId);
+          if (!session) {
+            const loaded = await this.initializeSession({
+              sessionId,
+              cwd,
+              rawMcpServers: params["mcpServers"],
+              isLoad: true,
+            });
+            if (loaded.persistedSessionExists === false) {
+              await this.disposeSession(sessionId);
+              if (hasId) {
+                this.sendError(req.id ?? null, -32602, `Session not found: "${sessionId}"`);
+              }
+              return;
+            }
+            session = loaded.session;
+          }
+
+          this.replaySessionHistory(session);
+          this.sendAvailableCommandsUpdate(sessionId);
+          if (hasId) {
+            this.sendResult(req.id ?? null, {
+              modes: this.buildModesState(session),
+              models: this.buildModelsState(session),
+            });
+          }
+          return;
+        }
+
+        case "session/set_mode": {
+          const sessionId = typeof params["sessionId"] === "string" ? params["sessionId"] : "";
+          const modeId = typeof params["modeId"] === "string" ? params["modeId"].trim().toLowerCase() : "";
+          const session = this.sessions.get(sessionId);
+          if (!session) {
+            if (hasId) {
+              this.sendError(req.id ?? null, -32602, `Unknown sessionId: "${sessionId}"`);
+            }
+            return;
+          }
+          if (modeId !== "code" && modeId !== "plan") {
+            if (hasId) {
+              this.sendError(
+                req.id ?? null,
+                -32602,
+                `Unsupported modeId: "${modeId}". Expected "code" or "plan".`
+              );
+            }
+            return;
+          }
+
+          session.agent.setMode(modeId as ExecutionMode);
+          this.sendCurrentModeUpdate(sessionId, modeId as ExecutionMode);
+          if (hasId) this.sendResult(req.id ?? null, {});
+          return;
+        }
+
+        case "session/set_model": {
+          const sessionId = typeof params["sessionId"] === "string" ? params["sessionId"] : "";
+          const modelId = typeof params["modelId"] === "string" ? params["modelId"].trim() : "";
+          const session = this.sessions.get(sessionId);
+          if (!session) {
+            if (hasId) {
+              this.sendError(req.id ?? null, -32602, `Unknown sessionId: "${sessionId}"`);
+            }
+            return;
+          }
+          if (!modelId) {
+            if (hasId) {
+              this.sendError(req.id ?? null, -32602, "Field 'modelId' must be a non-empty string");
+            }
+            return;
+          }
+
+          try {
+            await this.switchSessionModel(session, modelId);
+            if (hasId) this.sendResult(req.id ?? null, {});
+          } catch (err) {
+            if (hasId) {
+              this.sendError(
+                req.id ?? null,
+                -32602,
+                err instanceof Error ? err.message : String(err)
+              );
+            }
+          }
           return;
         }
 
@@ -521,15 +709,28 @@ export class AcpStdioServer {
             return;
           }
 
-          const promptText = extractPromptText(params["prompt"]);
-          if (!promptText) {
+          const { prompt, plainText } = extractPromptInput(params["prompt"]);
+          if (!prompt) {
             if (hasId) {
-              this.sendError(req.id ?? null, -32602, "Field 'prompt' must contain non-empty text");
+              this.sendError(
+                req.id ?? null,
+                -32602,
+                "Field 'prompt' must contain non-empty text or image content"
+              );
             }
             return;
           }
 
-          const outcome = await this.runSessionPrompt(session, promptText);
+          // Intercept advertised slash commands when sent as plain text
+          if (typeof prompt === "string" && plainText.startsWith("/")) {
+            const handled = await this.tryHandleSlashCommand(session, plainText);
+            if (handled) {
+              if (hasId) this.sendResult(req.id ?? null, { stopReason: "end_turn" });
+              return;
+            }
+          }
+
+          const outcome = await this.runSessionPrompt(session, prompt);
           if (hasId) {
             if (outcome.errorMessage) {
               this.sendError(req.id ?? null, -32603, outcome.errorMessage);
@@ -615,9 +816,362 @@ export class AcpStdioServer {
     }
   }
 
+  private async initializeSession(params: {
+    readonly sessionId: string;
+    readonly cwd: string;
+    readonly rawMcpServers: unknown;
+    readonly isLoad: boolean;
+  }): Promise<{ readonly session: ActiveSession; readonly persistedSessionExists?: boolean }> {
+    const mcpServers = parseAcpMcpServers(params.rawMcpServers, params.cwd, (msg) => {
+      this.logError(msg);
+    });
+    const cleanups: Array<() => void | Promise<void>> = [];
+
+    const onApproval: ApprovalHandler = async (approvalReq, signal) => {
+      return await this.requestClientPermission(params.sessionId, approvalReq, signal);
+    };
+
+    const created = await this.createAgent({
+      sessionId: params.sessionId,
+      cwd: params.cwd,
+      onApproval,
+      isLoad: params.isLoad,
+      ...(mcpServers.length > 0 ? { mcpServers } : {}),
+      registerCleanup: (fn) => {
+        cleanups.push(fn);
+      },
+    });
+
+    const handle: AcpSessionHandle = isSessionHandle(created) ? created : { agent: created };
+    const modelState = handle.agent.getModelState();
+    const tracer =
+      handle.tracer ??
+      new SessionTracer({
+        sessionId: params.sessionId,
+        model: modelState.model,
+      });
+
+    if (params.isLoad) {
+      await handle.agent.loadSession();
+      if (handle.models) {
+        const recorded = await handle.agent.getRecordedModelChange();
+        if (recorded?.profile && handle.models.has(recorded.profile)) {
+          try {
+            const restored = handle.models.resolve(recorded.profile);
+            await handle.agent.switchModel({ ...restored, persist: false });
+            tracer.setModel(restored.model);
+          } catch {
+            // Keep default model if recorded profile is unavailable
+          }
+        }
+      }
+    }
+
+    const session: ActiveSession = {
+      sessionId: params.sessionId,
+      cwd: params.cwd,
+      agent: handle.agent,
+      ...(handle.models ? { models: handle.models } : {}),
+      tracer,
+      cleanups,
+      activeAbortController: null,
+      activeToolCallId: null,
+    };
+
+    this.sessions.set(params.sessionId, session);
+    return {
+      session,
+      ...(handle.persistedSessionExists !== undefined
+        ? { persistedSessionExists: handle.persistedSessionExists }
+        : {}),
+    };
+  }
+
+  private async disposeSession(sessionId: string): Promise<void> {
+    const session = this.sessions.get(sessionId);
+    if (!session) return;
+    this.sessions.delete(sessionId);
+    session.activeAbortController?.abort();
+    session.agent.abort();
+    for (const cleanup of session.cleanups) {
+      try {
+        await cleanup();
+      } catch {
+        // Ignore cleanup errors
+      }
+    }
+    session.cleanups.length = 0;
+  }
+
+  private buildModesState(session: ActiveSession): {
+    readonly currentModeId: ExecutionMode;
+    readonly availableModes: typeof ACP_AVAILABLE_MODES;
+  } {
+    return {
+      currentModeId: session.agent.getMode(),
+      availableModes: ACP_AVAILABLE_MODES,
+    };
+  }
+
+  private buildModelsState(session: ActiveSession): {
+    readonly currentModelId: string;
+    readonly availableModels: Array<{
+      readonly modelId: string;
+      readonly name: string;
+      readonly description?: string;
+    }>;
+  } {
+    const active = session.agent.getModelState();
+    if (session.models) {
+      const profiles = session.models.listProfiles();
+      const availableModels = profiles.map((p) => ({
+        modelId: p.name,
+        name: `${p.name} (${p.model})`,
+        description: `${p.provider}${p.reasoningEffort ? ` · reasoning=${p.reasoningEffort}` : ""}`,
+      }));
+      const currentModelId = active.profile ?? profiles[0]?.name ?? active.model;
+      return { currentModelId, availableModels };
+    }
+    const fallbackId = active.profile ?? active.model;
+    return {
+      currentModelId: fallbackId,
+      availableModels: [{ modelId: fallbackId, name: active.model }],
+    };
+  }
+
+  private async switchSessionModel(session: ActiveSession, modelId: string): Promise<void> {
+    if (!session.models) {
+      throw new Error(`Model switching is not configured for session "${session.sessionId}"`);
+    }
+    let targetProfile = modelId;
+    if (!session.models.has(targetProfile)) {
+      const matched = session.models.listProfiles().find((p) => p.model === modelId);
+      if (!matched) {
+        const available = session.models
+          .listProfiles()
+          .map((p) => p.name)
+          .join(", ");
+        throw new Error(
+          `Unknown modelId "${modelId}". Available profiles: ${available || "(none)"}`
+        );
+      }
+      targetProfile = matched.name;
+    }
+    const resolved = session.models.resolve(targetProfile);
+    await session.agent.switchModel({ ...resolved, persist: true });
+    session.tracer.setModel(resolved.model);
+  }
+
+  private sendCurrentModeUpdate(sessionId: string, modeId: ExecutionMode): void {
+    this.sendNotification("session/update", {
+      sessionId,
+      update: {
+        sessionUpdate: "current_mode_update",
+        currentModeId: modeId,
+      },
+    });
+  }
+
+  private sendAvailableCommandsUpdate(sessionId: string): void {
+    this.sendNotification("session/update", {
+      sessionId,
+      update: {
+        sessionUpdate: "available_commands_update",
+        availableCommands: ACP_AVAILABLE_COMMANDS,
+      },
+    });
+  }
+
+  private sendAgentTextChunk(sessionId: string, text: string): void {
+    this.sendNotification("session/update", {
+      sessionId,
+      update: {
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text },
+      },
+    });
+  }
+
+  private replaySessionHistory(session: ActiveSession): void {
+    const messages = session.agent.getMessages();
+    const toolResultsById = new Map<string, { content: string; isError: boolean }>();
+    for (const msg of messages) {
+      if (msg.role === "user") {
+        for (const block of msg.content) {
+          if (block.type === "tool_result") {
+            toolResultsById.set(block.toolUseId, {
+              content: block.content,
+              isError: Boolean(block.isError),
+            });
+          }
+        }
+      }
+    }
+
+    for (const msg of messages) {
+      this.replayMessage(session.sessionId, msg, toolResultsById);
+    }
+  }
+
+  private replayMessage(
+    sessionId: string,
+    msg: Message,
+    toolResultsById: ReadonlyMap<string, { content: string; isError: boolean }>
+  ): void {
+    if (msg.role === "user") {
+      for (const block of msg.content) {
+        if (block.type === "text" && block.text.length > 0) {
+          this.sendNotification("session/update", {
+            sessionId,
+            update: {
+              sessionUpdate: "user_message_chunk",
+              content: { type: "text", text: block.text },
+            },
+          });
+        } else if (block.type === "image") {
+          this.sendNotification("session/update", {
+            sessionId,
+            update: {
+              sessionUpdate: "user_message_chunk",
+              content: { type: "text", text: `[Image: ${block.mimeType}]` },
+            },
+          });
+        }
+      }
+      return;
+    }
+
+    if (msg.role === "assistant") {
+      for (const block of msg.content) {
+        if (block.type === "thinking" && block.thinking.length > 0) {
+          this.sendNotification("session/update", {
+            sessionId,
+            update: {
+              sessionUpdate: "agent_thought_chunk",
+              content: { type: "text", text: block.thinking },
+            },
+          });
+        } else if (block.type === "text" && block.text.length > 0) {
+          this.sendAgentTextChunk(sessionId, block.text);
+        } else if (block.type === "tool_use") {
+          const result = toolResultsById.get(block.id);
+          this.sendNotification("session/update", {
+            sessionId,
+            update: {
+              sessionUpdate: "tool_call",
+              toolCallId: block.id,
+              title: formatToolTitle(block.name, block.input),
+              kind: mapToolKind(block.name),
+              status: result ? (result.isError ? "failed" : "completed") : "completed",
+              rawInput: block.input,
+            },
+          });
+          if (result) {
+            this.sendNotification("session/update", {
+              sessionId,
+              update: {
+                sessionUpdate: "tool_call_update",
+                toolCallId: block.id,
+                status: result.isError ? "failed" : "completed",
+                content: [
+                  {
+                    type: "content",
+                    content: { type: "text", text: result.content },
+                  },
+                ],
+              },
+            });
+          }
+        }
+      }
+    }
+  }
+
+  private async tryHandleSlashCommand(session: ActiveSession, text: string): Promise<boolean> {
+    const trimmed = text.trim();
+    if (trimmed === "/plan") {
+      session.agent.setMode("plan");
+      this.sendCurrentModeUpdate(session.sessionId, "plan");
+      this.sendAgentTextChunk(
+        session.sessionId,
+        "Switched to Plan Mode (read-only). Writes, edits, mutating bash, and web tools are blocked. Use /code to resume editing."
+      );
+      return true;
+    }
+
+    if (trimmed === "/code") {
+      session.agent.setMode("code");
+      this.sendCurrentModeUpdate(session.sessionId, "code");
+      this.sendAgentTextChunk(
+        session.sessionId,
+        "Switched to Code Mode. Standard Fail-Closed L1/L2 approval workflow restored."
+      );
+      return true;
+    }
+
+    if (trimmed === "/compact") {
+      const outcome = await session.agent.compactNow();
+      if (!outcome) {
+        this.sendAgentTextChunk(
+          session.sessionId,
+          "Nothing to compact yet (conversation is too short or compactor is not configured)."
+        );
+      } else {
+        const preview = outcome.summary.trim().slice(0, 200);
+        this.sendAgentTextChunk(
+          session.sessionId,
+          `Session compacted up to entry ${outcome.compactedUpToId}.${preview ? `\nSummary: ${preview}` : ""}`
+        );
+      }
+      return true;
+    }
+
+    if (trimmed === "/undo" || trimmed.startsWith("/undo ")) {
+      const requestedId = trimmed.slice("/undo".length).trim() || undefined;
+      try {
+        const res = await restoreBackup(session.cwd, requestedId);
+        const safetyHint = res.safetyBackup ? ` (safety backup: ${res.safetyBackup.id})` : "";
+        this.sendAgentTextChunk(
+          session.sessionId,
+          `Restored ${res.targetPath} from ${res.restoredId}${safetyHint}.`
+        );
+      } catch (err) {
+        this.sendAgentTextChunk(
+          session.sessionId,
+          `Undo failed: ${err instanceof Error ? err.message : String(err)}`
+        );
+      }
+      return true;
+    }
+
+    if (trimmed === "/context") {
+      const report = session.agent.inspectContextBudget(session.tracer);
+      this.sendAgentTextChunk(session.sessionId, formatContextBudgetReport(report));
+      return true;
+    }
+
+    if (trimmed === "/stats") {
+      const stats = session.tracer.getStats();
+      const cachePct = `${Math.round(stats.cacheHitRate * 100)}%`;
+      const ttft = stats.avgTtftMs !== null ? `${Math.round(stats.avgTtftMs)}ms` : "n/a";
+      this.sendAgentTextChunk(
+        session.sessionId,
+        [
+          `Session stats (${session.sessionId})`,
+          `Model: ${session.agent.getModelState().model} · Mode: ${session.agent.getMode()}`,
+          `Turns: ${stats.turnCount} · Input: ${stats.inputTokens} · Output: ${stats.outputTokens} · Cache hit: ${cachePct} · Avg TTFT: ${ttft}`,
+          `Tools: ${stats.toolCallCount} call(s) (${stats.toolErrorCount} error(s))`,
+        ].join("\n")
+      );
+      return true;
+    }
+
+    return false;
+  }
+
   private async runSessionPrompt(
     session: ActiveSession,
-    promptText: string
+    prompt: AgentPrompt
   ): Promise<{ stopReason: "end_turn" | "cancelled" | "max_turn_requests"; errorMessage?: string }> {
     const controller = new AbortController();
     session.activeAbortController = controller;
@@ -626,7 +1180,8 @@ export class AcpStdioServer {
     let stopReason: "end_turn" | "cancelled" | "max_turn_requests" = "end_turn";
 
     try {
-      for await (const event of session.agent.run(promptText, controller.signal)) {
+      for await (const event of session.agent.run(prompt, controller.signal)) {
+        session.tracer.observe(event);
         switch (event.type) {
           case "llm_event": {
             const ev = event.event;
@@ -794,8 +1349,14 @@ function createDefaultAcpAgentFactory(stderr: Writable): AcpServerOptions["creat
         : {}),
     });
     const sessionPath = join(cwd, ".tau", "acp-sessions", `${sessionId}.jsonl`);
+    const persistedSessionExists = existsSync(sessionPath);
     const sessionStore = new JsonlSessionStore(sessionPath, {
       attachments: runtime.attachments,
+    });
+    const tracer = new SessionTracer({
+      sessionId,
+      model: runtime.defaultModel.model,
+      traceFilePath: join(cwd, ".tau", "traces.jsonl"),
     });
     const extensions = new ExtensionRegistry({
       onHookError: (event, err) => {
@@ -839,6 +1400,7 @@ function createDefaultAcpAgentFactory(stderr: Writable): AcpServerOptions["creat
     });
     await mcpManager.loadFromConfig(cwd, mcpServers ?? []);
     registerCleanup?.(async () => {
+      await tracer.flush();
       await mcpManager.closeAll();
       extensionManager.unloadAll();
     });
@@ -880,7 +1442,7 @@ function createDefaultAcpAgentFactory(stderr: Writable): AcpServerOptions["creat
       skillsIndex: skillRegistry.buildPromptIndex(),
     });
 
-    return new TauAgent({
+    const agent = new TauAgent({
       ...runtime.defaultModel,
       cwd,
       tools,
@@ -894,6 +1456,13 @@ function createDefaultAcpAgentFactory(stderr: Writable): AcpServerOptions["creat
       systemPrompt: composed.prompt,
       systemPromptSections: composed.sections,
     });
+
+    return {
+      agent,
+      models: runtime.models,
+      tracer,
+      persistedSessionExists,
+    };
   };
 }
 

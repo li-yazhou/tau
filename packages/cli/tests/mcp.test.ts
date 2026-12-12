@@ -14,9 +14,13 @@ import {
 } from "@tau/core";
 import {
   formatMcpCallResult,
+  interpolateEnvTemplate,
   loadMcpConfig,
   McpManager,
   parseAcpMcpServers,
+  RemoteMcpClient,
+  resolveMcpHeaders,
+  sanitizeMcpEndpointUrl,
   StdioMcpClient,
 } from "@tau/agent";
 import { createAcpServer } from "@tau/cli";
@@ -472,7 +476,7 @@ describe("McpManager, .tau/mcp.json, TauAgent Fail-Closed L2, and ACP mcpServers
     expect(manager.list()).toHaveLength(0);
   });
 
-  it("parses ACP session/new mcpServers and invokes session cleanups on transport stop", async () => {
+  it("parses ACP session/new mcpServers (stdio + http/sse) and invokes session cleanups on transport stop", async () => {
     const cwd = makeTempDir("tau-acp-mcp-");
     const warnings: string[] = [];
     const parsed = parseAcpMcpServers(
@@ -484,22 +488,44 @@ describe("McpManager, .tau/mcp.json, TauAgent Fail-Closed L2, and ACP mcpServers
           env: [{ name: "API_MODE", value: "test" }],
         },
         {
+          name: "remote-http",
+          type: "http",
+          url: "https://mcp.example.com/v1",
+          headers: [{ name: "Authorization", value: "Bearer ${MCP_TOKEN}" }],
+        },
+        {
           name: "remote-sse",
           type: "sse",
           url: "https://example.com/sse",
+        },
+        {
+          name: "broken-ws",
+          type: "websocket",
         },
       ],
       cwd,
       (w) => warnings.push(w)
     );
-    expect(parsed).toHaveLength(1);
-    expect(parsed[0]).toMatchObject({
+    expect(parsed).toHaveLength(3);
+    expect(parsed.find((s) => s.name === "local-fs")).toMatchObject({
+      type: "stdio",
       name: "local-fs",
       command: "node",
       args: ["server.mjs"],
       env: { API_MODE: "test" },
     });
-    expect(warnings[0]).toContain("not stdio");
+    expect(parsed.find((s) => s.name === "remote-http")).toMatchObject({
+      type: "http",
+      name: "remote-http",
+      url: "https://mcp.example.com/v1",
+      headers: { Authorization: "Bearer ${MCP_TOKEN}" },
+    });
+    expect(parsed.find((s) => s.name === "remote-sse")).toMatchObject({
+      type: "sse",
+      name: "remote-sse",
+      url: "https://example.com/sse",
+    });
+    expect(warnings[0]).toContain("unsupported transport");
 
     // Verify AcpStdioServer forwards parsed mcpServers and runs registerCleanup on stop()
     const input = new PassThrough();
@@ -559,5 +585,367 @@ describe("McpManager, .tau/mcp.json, TauAgent Fail-Closed L2, and ACP mcpServers
 
     acp.stop();
     expect(cleanupCalled).toBe(true);
+  });
+});
+
+/**
+ * In-memory Streamable HTTP MCP server fetch stub (compatible with `@modelcontextprotocol/sdk`
+ * `StreamableHTTPClientTransport`). Runs deterministically without binding OS TCP ports.
+ */
+function createMockStreamableHttpFetch(options: {
+  readonly expectedAuth?: string;
+  readonly onToolCall?: (name: string, args: Record<string, unknown>) => void;
+  readonly onDelete?: () => void;
+}): {
+  readonly fetch: typeof fetch;
+  readonly seenAuthHeaders: string[];
+} {
+  const seenAuthHeaders: string[] = [];
+  const sessionId = "mcp-sess-test-1";
+
+  const mockFetch: typeof fetch = async (input, init) => {
+    const method = (init?.method ?? "GET").toUpperCase();
+    const headers = new Headers(init?.headers);
+    const auth = headers.get("authorization");
+    if (auth) {
+      seenAuthHeaders.push(auth);
+    }
+
+    if (options.expectedAuth && auth !== options.expectedAuth) {
+      return new Response(JSON.stringify({ error: "Unauthorized" }), {
+        status: 401,
+        headers: { "content-type": "application/json" },
+      });
+    }
+
+    if (method === "DELETE") {
+      options.onDelete?.();
+      return new Response(null, { status: 204 });
+    }
+
+    if (method === "GET") {
+      // Optional standalone SSE stream probe: return 405 so StreamableHTTPClientTransport stays in POST mode
+      return new Response("Method Not Allowed", { status: 405 });
+    }
+
+    const bodyText = typeof init?.body === "string" ? init.body : "";
+    const msg = JSON.parse(bodyText) as {
+      id?: number | string;
+      method: string;
+      params?: Record<string, unknown>;
+    };
+
+    if (msg.method === "notifications/initialized" || msg.id === undefined) {
+      return new Response(null, {
+        status: 202,
+        headers: { "mcp-session-id": sessionId },
+      });
+    }
+
+    let result: unknown;
+    switch (msg.method) {
+      case "initialize":
+        result = {
+          protocolVersion: "2025-03-26",
+          capabilities: { tools: {}, resources: {}, prompts: {} },
+          serverInfo: { name: "remote-docs-mcp", version: "2.0.0" },
+        };
+        break;
+      case "tools/list":
+        result = {
+          tools: [
+            {
+              name: "search_docs",
+              description: "Search remote documentation",
+              inputSchema: {
+                type: "object",
+                properties: {
+                  query: { type: "string" },
+                },
+                required: ["query"],
+              },
+            },
+          ],
+        };
+        break;
+      case "tools/call": {
+        const name = String(msg.params?.["name"] ?? "");
+        const args = (msg.params?.["arguments"] ?? {}) as Record<string, unknown>;
+        options.onToolCall?.(name, args);
+        result = {
+          content: [{ type: "text", text: `remote-hit:${String(args["query"] ?? "")}` }],
+        };
+        break;
+      }
+      case "resources/list":
+        result = {
+          resources: [
+            {
+              uri: "docs://guide/getting-started",
+              name: "Getting Started",
+              description: "Quick start guide",
+              mimeType: "text/markdown",
+            },
+          ],
+        };
+        break;
+      case "resources/read":
+        result = {
+          contents: [
+            {
+              uri: String(msg.params?.["uri"] ?? ""),
+              mimeType: "text/markdown",
+              text: "# Getting Started\nWelcome to remote MCP docs.",
+            },
+          ],
+        };
+        break;
+      case "prompts/list":
+        result = {
+          prompts: [
+            {
+              name: "summarize_doc",
+              description: "Summarize a remote document",
+              arguments: [{ name: "topic", required: true }],
+            },
+          ],
+        };
+        break;
+      case "prompts/get":
+        result = {
+          description: "Summarize prompt",
+          messages: [
+            {
+              role: "user",
+              content: {
+                type: "text",
+                text: `Please summarize topic: ${String((msg.params?.["arguments"] as Record<string, string> | undefined)?.["topic"] ?? "general")}`,
+              },
+            },
+          ],
+        };
+        break;
+      default:
+        return new Response(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: msg.id,
+            error: { code: -32601, message: `Unknown method: ${msg.method}` },
+          }),
+          { status: 200, headers: { "content-type": "application/json", "mcp-session-id": sessionId } }
+        );
+    }
+
+    return new Response(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result }), {
+      status: 200,
+      headers: {
+        "content-type": "application/json",
+        "mcp-session-id": sessionId,
+      },
+    });
+  };
+
+  return { fetch: mockFetch, seenAuthHeaders };
+}
+
+describe("Remote MCP (Streamable HTTP, env header interpolation, resources/prompts, Fail-Closed L2)", () => {
+  it("interpolates `${ENV_VAR}` headers in memory and sanitizes endpoint URLs without leaking secrets", () => {
+    const res = interpolateEnvTemplate("Bearer ${SECRET_TOKEN}-${MISSING_VAR}", {
+      SECRET_TOKEN: "tok_12345",
+    });
+    expect(res.value).toBe("Bearer tok_12345-");
+    expect(res.missingVars).toEqual(["MISSING_VAR"]);
+
+    const missingLogs: string[] = [];
+    const headers = resolveMcpHeaders(
+      { Authorization: "Bearer ${SECRET_TOKEN}", "X-Opt": "${UNSET_KEY}" },
+      { SECRET_TOKEN: "tok_12345" },
+      (headerName, varName) => missingLogs.push(`${headerName}:${varName}`)
+    );
+    expect(headers["Authorization"]).toBe("Bearer tok_12345");
+    expect(headers["X-Opt"]).toBe("");
+    expect(missingLogs).toEqual(["X-Opt:UNSET_KEY"]);
+    expect(missingLogs.join(" ")).not.toContain("tok_12345");
+
+    expect(
+      sanitizeMcpEndpointUrl("https://user:pass@mcp.example.com/v1?api_key=secret#frag")
+    ).toBe("https://mcp.example.com/v1");
+  });
+
+  it("loads HTTP MCP from .tau/mcp.json, enforces L2 Fail-Closed approval, reads resources & prompts, and closes cleanly", async () => {
+    const cwd = makeTempDir("tau-remote-mcp-");
+    mkdirSync(join(cwd, ".tau"), { recursive: true });
+    writeFileSync(
+      join(cwd, ".tau", "mcp.json"),
+      JSON.stringify({
+        mcpServers: {
+          docs: {
+            type: "http",
+            url: "https://mcp.example.com/mcp?token=hidden-query",
+            headers: {
+              Authorization: "Bearer ${MCP_DOCS_TOKEN}",
+            },
+          },
+        },
+      }),
+      "utf8"
+    );
+
+    const toolCalls: Array<{ name: string; args: Record<string, unknown> }> = [];
+    const stub = createMockStreamableHttpFetch({
+      expectedAuth: "Bearer super-secret-token",
+      onToolCall: (name, args) => toolCalls.push({ name, args }),
+    });
+
+    const loadedConfigs = loadMcpConfig(cwd);
+    expect(loadedConfigs).toHaveLength(1);
+    expect(loadedConfigs[0]).toMatchObject({
+      type: "http",
+      name: "docs",
+      headers: { Authorization: "Bearer ${MCP_DOCS_TOKEN}" },
+    });
+
+    const extensions = new ExtensionRegistry();
+    const manager = new McpManager(extensions, {
+      env: { MCP_DOCS_TOKEN: "super-secret-token" },
+      fetch: stub.fetch,
+    });
+
+    const connected = await manager.loadFromConfig(cwd);
+    expect(connected).toHaveLength(1);
+    expect(connected[0]).toMatchObject({
+      name: "docs",
+      transport: "http",
+      endpoint: "https://mcp.example.com/mcp",
+      serverInfo: { name: "remote-docs-mcp", version: "2.0.0" },
+      tools: ["mcp__docs__search_docs"],
+    });
+    // Ensure query secret was stripped from reported endpoint
+    expect(connected[0]?.endpoint).not.toContain("hidden-query");
+    expect(stub.seenAuthHeaders.every((h) => h === "Bearer super-secret-token")).toBe(true);
+
+    // Discovered resources & prompts
+    expect(manager.listResources()).toHaveLength(1);
+    expect(manager.listPrompts().map((p) => p.prompt.name)).toEqual(["summarize_doc"]);
+    const promptRes = await manager.getPrompt("docs", "summarize_doc", { topic: "ACP" });
+    expect(promptRes.messages[0]?.content.text).toContain("ACP");
+
+    // Bridged remote tool + resource tools must ALL default to readOnly: false (Fail-Closed L2)
+    const registered = extensions.getRegisteredTools();
+    expect(registered.map((t) => t.name).sort()).toEqual([
+      "mcp__docs__search_docs",
+      "mcp_list_resources",
+      "mcp_read_resource",
+    ]);
+    for (const t of registered) {
+      expect(t.readOnly).toBe(false);
+    }
+
+    // 1. Deny via TauAgent Fail-Closed L2: remote server must NOT be invoked
+    const approvalRequests: ApprovalRequest[] = [];
+    const { provider: denyProvider } = createMockProvider([
+      () => ({
+        role: "assistant",
+        model: "mock",
+        timestamp: Date.now(),
+        content: [
+          {
+            type: "tool_use",
+            id: "tc_remote_1",
+            name: "mcp__docs__search_docs",
+            input: { query: "security" },
+          },
+        ],
+      }),
+      () => ({
+        role: "assistant",
+        model: "mock",
+        timestamp: Date.now(),
+        content: [{ type: "text", text: "Denied remote call." }],
+      }),
+    ]);
+
+    const denyAgent = new TauAgent({
+      provider: denyProvider,
+      model: "mock",
+      cwd,
+      extensions,
+      security: {
+        onApproval: async (req) => {
+          approvalRequests.push(req);
+          return "deny" as const;
+        },
+      },
+      systemPrompt: "test",
+    });
+
+    for await (const _ev of denyAgent.run("search remote docs")) {
+      // consume
+    }
+    expect(approvalRequests).toHaveLength(1);
+    expect(approvalRequests[0]?.toolName).toBe("mcp__docs__search_docs");
+    expect(toolCalls).toHaveLength(0);
+
+    // 2. Approve via TauAgent: both remote tool AND `mcp_read_resource` succeed
+    const { provider: allowProvider } = createMockProvider([
+      () => ({
+        role: "assistant",
+        model: "mock",
+        timestamp: Date.now(),
+        content: [
+          {
+            type: "tool_use",
+            id: "tc_remote_2",
+            name: "mcp__docs__search_docs",
+            input: { query: "streams" },
+          },
+          {
+            type: "tool_use",
+            id: "tc_res_1",
+            name: "mcp_read_resource",
+            input: { server: "docs", uri: "docs://guide/getting-started" },
+          },
+        ],
+      }),
+      () => ({
+        role: "assistant",
+        model: "mock",
+        timestamp: Date.now(),
+        content: [{ type: "text", text: "Remote search and resource read done." }],
+      }),
+    ]);
+
+    const allowAgent = new TauAgent({
+      provider: allowProvider,
+      model: "mock",
+      cwd,
+      extensions,
+      security: { onApproval: async () => "allow_once" as const },
+      systemPrompt: "test",
+    });
+
+    const toolOutputs: Record<string, string> = {};
+    for await (const ev of allowAgent.run("search and read resource")) {
+      if (ev.type === "tool_end") {
+        toolOutputs[ev.name] = ev.result.content;
+      }
+    }
+    expect(toolCalls).toEqual([{ name: "search_docs", args: { query: "streams" } }]);
+    expect(toolOutputs["mcp__docs__search_docs"]).toBe("remote-hit:streams");
+    expect(toolOutputs["mcp_read_resource"]).toContain("Welcome to remote MCP docs.");
+
+    // 3. Graceful shutdown removes all bridged + resource tools
+    await manager.closeAll();
+    expect(manager.list()).toHaveLength(0);
+    expect(extensions.getRegisteredTools()).toHaveLength(0);
+  });
+
+  it("rejects non-HTTP remote MCP URLs cleanly", async () => {
+    const client = new RemoteMcpClient({
+      type: "http",
+      name: "bad-proto",
+      url: "file:///etc/passwd",
+    });
+    await expect(client.connect()).rejects.toThrow(/Unsupported remote MCP URL protocol/);
   });
 });

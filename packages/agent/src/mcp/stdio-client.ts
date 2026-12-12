@@ -5,11 +5,16 @@ import type {
   JsonRpcRequest,
   JsonRpcResponse,
   MCPCallToolResult,
+  McpClient,
   MCPContentBlock,
+  MCPGetPromptResult,
   MCPInitializeResult,
-  MCPServerConfig,
+  MCPPromptDef,
+  MCPResourceContent,
+  MCPResourceDef,
   MCPServerInfo,
   MCPToolDef,
+  StdioMCPServerConfig,
 } from "./types.js";
 
 const DEFAULT_TIMEOUT_MS = 30_000;
@@ -36,8 +41,8 @@ interface PendingRequest {
  * - Guarantees zero hanging Promises: any child exit, spawn error, timeout, or AbortSignal
  *   immediately rejects all affected in-flight requests.
  */
-export class StdioMcpClient {
-  readonly config: MCPServerConfig;
+export class StdioMcpClient implements McpClient {
+  readonly config: StdioMCPServerConfig;
   private readonly options: StdioMcpClientOptions;
   private readonly defaultTimeoutMs: number;
   private child: ChildProcessWithoutNullStreams | null = null;
@@ -48,8 +53,9 @@ export class StdioMcpClient {
   private closed = false;
   private connected = false;
   private serverInfo?: MCPServerInfo;
+  private capabilities?: Record<string, unknown>;
 
-  constructor(config: MCPServerConfig, options: StdioMcpClientOptions = {}) {
+  constructor(config: StdioMCPServerConfig, options: StdioMcpClientOptions = {}) {
     this.config = config;
     this.options = options;
     this.defaultTimeoutMs =
@@ -60,6 +66,10 @@ export class StdioMcpClient {
 
   getServerInfo(): MCPServerInfo | undefined {
     return this.serverInfo;
+  }
+
+  getCapabilities(): Record<string, unknown> | undefined {
+    return this.capabilities;
   }
 
   isConnected(): boolean {
@@ -122,8 +132,13 @@ export class StdioMcpClient {
         signal
       );
 
-      if (result && typeof result === "object" && result.serverInfo) {
-        this.serverInfo = result.serverInfo;
+      if (result && typeof result === "object") {
+        if (result.serverInfo) {
+          this.serverInfo = result.serverInfo;
+        }
+        if (result.capabilities && typeof result.capabilities === "object") {
+          this.capabilities = result.capabilities;
+        }
       }
 
       this.notify("notifications/initialized");
@@ -207,6 +222,121 @@ export class StdioMcpClient {
       ...(raw && "structuredContent" in raw
         ? { structuredContent: raw["structuredContent"] }
         : {}),
+    };
+  }
+
+  async listResources(signal?: AbortSignal): Promise<MCPResourceDef[]> {
+    const resources: MCPResourceDef[] = [];
+    let cursor: string | undefined;
+    for (let page = 0; page < MAX_PAGINATION_PAGES; page++) {
+      const raw = await this.request<{ resources?: unknown[]; nextCursor?: unknown }>(
+        "resources/list",
+        cursor ? { cursor } : {},
+        signal
+      );
+      const items = Array.isArray(raw?.resources) ? raw.resources : [];
+      for (const item of items) {
+        if (!item || typeof item !== "object") continue;
+        const obj = item as Record<string, unknown>;
+        const uri = typeof obj["uri"] === "string" ? obj["uri"].trim() : "";
+        if (!uri) continue;
+        resources.push({
+          uri,
+          name: typeof obj["name"] === "string" && obj["name"].trim() ? obj["name"].trim() : uri,
+          ...(typeof obj["description"] === "string" ? { description: obj["description"] } : {}),
+          ...(typeof obj["mimeType"] === "string" ? { mimeType: obj["mimeType"] } : {}),
+        });
+      }
+      if (typeof raw?.nextCursor === "string" && raw.nextCursor.length > 0) {
+        cursor = raw.nextCursor;
+      } else {
+        break;
+      }
+    }
+    return resources;
+  }
+
+  async readResource(uri: string, signal?: AbortSignal): Promise<MCPResourceContent[]> {
+    const raw = await this.request<{ contents?: unknown[] }>("resources/read", { uri }, signal);
+    const items = Array.isArray(raw?.contents) ? raw.contents : [];
+    const results: MCPResourceContent[] = [];
+    for (const item of items) {
+      if (!item || typeof item !== "object") continue;
+      const obj = item as Record<string, unknown>;
+      results.push({
+        uri: typeof obj["uri"] === "string" ? obj["uri"] : uri,
+        ...(typeof obj["mimeType"] === "string" ? { mimeType: obj["mimeType"] } : {}),
+        ...(typeof obj["text"] === "string" ? { text: obj["text"] } : {}),
+        ...(typeof obj["blob"] === "string" ? { blob: obj["blob"] } : {}),
+      });
+    }
+    return results;
+  }
+
+  async listPrompts(signal?: AbortSignal): Promise<MCPPromptDef[]> {
+    const prompts: MCPPromptDef[] = [];
+    let cursor: string | undefined;
+    for (let page = 0; page < MAX_PAGINATION_PAGES; page++) {
+      const raw = await this.request<{ prompts?: unknown[]; nextCursor?: unknown }>(
+        "prompts/list",
+        cursor ? { cursor } : {},
+        signal
+      );
+      const items = Array.isArray(raw?.prompts) ? raw.prompts : [];
+      for (const item of items) {
+        if (!item || typeof item !== "object") continue;
+        const obj = item as Record<string, unknown>;
+        const name = typeof obj["name"] === "string" ? obj["name"].trim() : "";
+        if (!name) continue;
+        const rawArgs = Array.isArray(obj["arguments"]) ? obj["arguments"] : undefined;
+        prompts.push({
+          name,
+          ...(typeof obj["description"] === "string" ? { description: obj["description"] } : {}),
+          ...(rawArgs
+            ? {
+                arguments: rawArgs
+                  .filter((a): a is Record<string, unknown> => a !== null && typeof a === "object")
+                  .filter((a) => typeof a["name"] === "string")
+                  .map((a) => ({
+                    name: a["name"] as string,
+                    ...(typeof a["description"] === "string" ? { description: a["description"] } : {}),
+                    ...(typeof a["required"] === "boolean" ? { required: a["required"] } : {}),
+                  })),
+              }
+            : {}),
+        });
+      }
+      if (typeof raw?.nextCursor === "string" && raw.nextCursor.length > 0) {
+        cursor = raw.nextCursor;
+      } else {
+        break;
+      }
+    }
+    return prompts;
+  }
+
+  async getPrompt(
+    name: string,
+    args?: Record<string, string>,
+    signal?: AbortSignal
+  ): Promise<MCPGetPromptResult> {
+    const raw = await this.request<{ description?: unknown; messages?: unknown[] }>(
+      "prompts/get",
+      { name, ...(args ? { arguments: args } : {}) },
+      signal
+    );
+    const rawMsgs = Array.isArray(raw?.messages) ? raw.messages : [];
+    const messages = rawMsgs
+      .filter((m): m is Record<string, unknown> => m !== null && typeof m === "object")
+      .map((m) => ({
+        role: (m["role"] === "assistant" ? "assistant" : "user") as "user" | "assistant",
+        content: (m["content"] && typeof m["content"] === "object"
+          ? m["content"]
+          : { type: "text", text: "" }) as MCPContentBlock,
+      }));
+    return {
+      ...(typeof raw?.description === "string" ? { description: raw.description } : {}),
+      messages,
     };
   }
 

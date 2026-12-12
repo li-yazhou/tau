@@ -6,11 +6,12 @@ import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 import type { ContentBlock, LLMProvider, LLMStreamEvent, LLMStreamParams, Message } from "@tau/ai";
-import { defineTool, TauAgent } from "@tau/core";
+import { defineTool, JsonlSessionStore, TauAgent } from "@tau/core";
 import {
   createBashTool,
   editTool,
   LocalExecutor,
+  ModelRegistry,
   readTool,
   writeTool,
 } from "@tau/agent";
@@ -365,6 +366,301 @@ describe("ACP Stdio Surface (src/surfaces/acp.ts)", () => {
       expect(promptRes.result).toEqual({ stopReason: "cancelled" });
     } finally {
       harness.close();
+    }
+  });
+
+  it("advertises ACP v2 capabilities, modes, models, available_commands_update, and supports set_mode/set_model + slash commands", async () => {
+    const fastProvider = scriptedProvider([
+      () => [
+        { type: "text_delta", delta: "Fast model reply" },
+        doneMsg([{ type: "text", text: "Fast model reply" }]),
+      ],
+    ]);
+    const proProvider = scriptedProvider([
+      () => [
+        { type: "text_delta", delta: "Pro model reply" },
+        doneMsg([{ type: "text", text: "Pro model reply" }]),
+      ],
+    ]);
+
+    const models = new ModelRegistry(
+      {
+        defaultProfile: "fast",
+        routing: {},
+        sources: [],
+        envOverrides: [],
+        implicit: false,
+        warnings: [],
+        profiles: {
+          fast: {
+            name: "fast",
+            adapter: "openai",
+            provider: "openai-compatible",
+            model: "model-fast",
+            apiKeyEnvs: [],
+            keyOptional: true,
+            contextWindow: 128_000,
+          },
+          pro: {
+            name: "pro",
+            adapter: "openai",
+            provider: "openai-compatible",
+            model: "model-pro",
+            reasoningEffort: "high",
+            apiKeyEnvs: [],
+            keyOptional: true,
+            contextWindow: 200_000,
+          },
+        },
+      },
+      {
+        providerFactory: ({ profile }) =>
+          profile.model === "model-pro" ? proProvider : fastProvider,
+      }
+    );
+
+    let createdAgent: TauAgent | undefined;
+    const harness = new AcpTestHarness(({ cwd, onApproval }) => {
+      const def = models.resolve("fast");
+      createdAgent = new TauAgent({
+        ...def,
+        systemPrompt: "sys",
+        cwd,
+        tools: [writeTool],
+        security: { onApproval },
+      });
+      return { agent: createdAgent, models };
+    });
+
+    try {
+      // 1. initialize advertises loadSession, image, and remote MCP capabilities
+      const initRes = await harness.request(1, "initialize", { protocolVersion: 1 });
+      const caps = (initRes.result as { agentCapabilities: Record<string, unknown> })
+        .agentCapabilities;
+      expect(caps["loadSession"]).toBe(true);
+      expect(caps["promptCapabilities"]).toMatchObject({ image: true, embeddedContext: true });
+      expect(caps["mcpCapabilities"]).toMatchObject({ http: true, sse: true });
+
+      // 2. session/new returns modes + models and pushes available_commands_update
+      const newRes = await harness.request(2, "session/new", { cwd: workDir });
+      const newResult = newRes.result as {
+        sessionId: string;
+        modes: { currentModeId: string; availableModes: Array<{ id: string }> };
+        models: { currentModelId: string; availableModels: Array<{ modelId: string }> };
+      };
+      const sessionId = newResult.sessionId;
+      expect(newResult.modes.currentModeId).toBe("code");
+      expect(newResult.modes.availableModes.map((m) => m.id)).toEqual(["code", "plan"]);
+      expect(newResult.models.currentModelId).toBe("fast");
+      expect(newResult.models.availableModels.map((m) => m.modelId)).toEqual(["fast", "pro"]);
+
+      const cmdFrame = await harness.waitFor(
+        (f) =>
+          f.method === "session/update" &&
+          (f.params as { update?: { sessionUpdate?: string } })?.update?.sessionUpdate ===
+            "available_commands_update"
+      );
+      const commands = (
+        cmdFrame.params as { update: { availableCommands: Array<{ name: string }> } }
+      ).update.availableCommands;
+      expect(commands.map((c) => c.name)).toEqual(
+        expect.arrayContaining(["plan", "code", "compact", "undo", "context", "stats"])
+      );
+
+      // 3. session/set_mode toggles plan/code and emits current_mode_update
+      const modeRes = await harness.request(3, "session/set_mode", {
+        sessionId,
+        modeId: "plan",
+      });
+      expect(modeRes.result).toEqual({});
+      expect(createdAgent?.getMode()).toBe("plan");
+      await harness.waitFor(
+        (f) =>
+          f.method === "session/update" &&
+          (f.params as { update?: { sessionUpdate?: string; currentModeId?: string } })?.update
+            ?.sessionUpdate === "current_mode_update" &&
+          (f.params as { update?: { currentModeId?: string } })?.update?.currentModeId === "plan"
+      );
+
+      // Rejects invalid modeId
+      const badMode = await harness.request(4, "session/set_mode", {
+        sessionId,
+        modeId: "yolo",
+      });
+      expect(badMode.error?.code).toBe(-32602);
+
+      // 4. session/set_model switches to `pro` profile
+      const modelRes = await harness.request(5, "session/set_model", {
+        sessionId,
+        modelId: "pro",
+      });
+      expect(modelRes.result).toEqual({});
+      expect(createdAgent?.getModelState().model).toBe("model-pro");
+
+      const promptRes = await harness.request(6, "session/prompt", {
+        sessionId,
+        prompt: [{ type: "text", text: "hello pro" }],
+      });
+      expect(promptRes.result).toEqual({ stopReason: "end_turn" });
+      const proChunk = harness.received.find(
+        (f) =>
+          f.method === "session/update" &&
+          (f.params as { update?: { content?: { text?: string } } })?.update?.content?.text ===
+            "Pro model reply"
+      );
+      expect(proChunk).toBeDefined();
+
+      // 5. Slash commands `/code` and `/stats` are handled natively without calling LLM
+      const slashCode = await harness.request(7, "session/prompt", {
+        sessionId,
+        prompt: [{ type: "text", text: "/code" }],
+      });
+      expect(slashCode.result).toEqual({ stopReason: "end_turn" });
+      expect(createdAgent?.getMode()).toBe("code");
+
+      const slashStats = await harness.request(8, "session/prompt", {
+        sessionId,
+        prompt: [{ type: "text", text: "/stats" }],
+      });
+      expect(slashStats.result).toEqual({ stopReason: "end_turn" });
+      const statsChunk = harness.received.find(
+        (f) =>
+          f.method === "session/update" &&
+          String(
+            (f.params as { update?: { content?: { text?: string } } })?.update?.content?.text ?? ""
+          ).includes("Session stats")
+      );
+      expect(statsChunk).toBeDefined();
+    } finally {
+      harness.close();
+    }
+  });
+
+  it("resumes persisted history via session/load with replay updates and forwards image prompt blocks", async () => {
+    const receivedUserMessages: Message[][] = [];
+    const sessionFile = (sid: string) => join(workDir, ".tau", "acp-sessions", `${sid}.jsonl`);
+
+    // Phase 1: create session, run a turn with thinking + text, persist to JSONL, then close server
+    const provider1 = scriptedProvider([
+      (params) => {
+        receivedUserMessages.push(params.messages);
+        return [
+          { type: "thinking_delta", delta: "Inspecting image." },
+          { type: "text_delta", delta: "I see your PNG." },
+          doneMsg([
+            { type: "thinking", thinking: "Inspecting image." },
+            { type: "text", text: "I see your PNG." },
+          ]),
+        ];
+      },
+    ]);
+
+    const harness1 = new AcpTestHarness(({ sessionId, cwd, onApproval }) => {
+      const store = new JsonlSessionStore(sessionFile(sessionId));
+      return {
+        agent: new TauAgent({
+          provider: provider1,
+          model: "vision-model",
+          systemPrompt: "sys",
+          cwd,
+          sessionStore: store,
+          security: { onApproval },
+        }),
+        persistedSessionExists: existsSync(sessionFile(sessionId)),
+      };
+    });
+
+    let persistedSessionId = "";
+    try {
+      const newRes = await harness1.request(1, "session/new", { cwd: workDir });
+      persistedSessionId = (newRes.result as { sessionId: string }).sessionId;
+
+      const promptRes = await harness1.request(2, "session/prompt", {
+        sessionId: persistedSessionId,
+        prompt: [
+          { type: "text", text: "Describe this" },
+          { type: "image", mimeType: "image/png", data: "iVBORw0KGgo=" },
+        ],
+      });
+      expect(promptRes.result).toEqual({ stopReason: "end_turn" });
+
+      // Confirm image block reached LLM provider
+      const firstUserMsg = receivedUserMessages[0]?.[0];
+      expect(firstUserMsg?.role).toBe("user");
+      expect(firstUserMsg?.content).toEqual(
+        expect.arrayContaining([
+          { type: "text", text: "Describe this" },
+          { type: "image", mimeType: "image/png", data: "iVBORw0KGgo=" },
+        ])
+      );
+    } finally {
+      harness1.close();
+    }
+
+    // Phase 2: fresh AcpStdioServer loads the same sessionId and replays history to client
+    const provider2 = scriptedProvider([
+      (params) => {
+        receivedUserMessages.push(params.messages);
+        return [
+          { type: "text_delta", delta: "Remembered previous turn." },
+          doneMsg([{ type: "text", text: "Remembered previous turn." }]),
+        ];
+      },
+    ]);
+
+    const harness2 = new AcpTestHarness(({ sessionId, cwd, onApproval }) => {
+      const path = sessionFile(sessionId);
+      const store = new JsonlSessionStore(path);
+      return {
+        agent: new TauAgent({
+          provider: provider2,
+          model: "vision-model",
+          systemPrompt: "sys",
+          cwd,
+          sessionStore: store,
+          security: { onApproval },
+        }),
+        persistedSessionExists: existsSync(path),
+      };
+    });
+
+    try {
+      // Reject path traversal & unknown sessions
+      const traversalRes = await harness2.request(1, "session/load", {
+        sessionId: "../escape",
+        cwd: workDir,
+      });
+      expect(traversalRes.error?.code).toBe(-32602);
+
+      const missingRes = await harness2.request(2, "session/load", {
+        sessionId: "sess_does_not_exist",
+        cwd: workDir,
+      });
+      expect(missingRes.error?.code).toBe(-32602);
+
+      // Load valid persisted session
+      const loadRes = await harness2.request(3, "session/load", {
+        sessionId: persistedSessionId,
+        cwd: workDir,
+      });
+      expect(loadRes.error).toBeUndefined();
+
+      const updates = harness2.received
+        .filter((f) => f.method === "session/update")
+        .map((f) => (f.params as { update: { sessionUpdate: string; content?: { text?: string } } }).update);
+      expect(updates.some((u) => u.sessionUpdate === "user_message_chunk" && u.content?.text === "Describe this")).toBe(true);
+      expect(updates.some((u) => u.sessionUpdate === "agent_thought_chunk" && u.content?.text === "Inspecting image.")).toBe(true);
+      expect(updates.some((u) => u.sessionUpdate === "agent_message_chunk" && u.content?.text === "I see your PNG.")).toBe(true);
+
+      // Follow-up turn receives restored prior conversation
+      const followUp = await harness2.request(4, "session/prompt", {
+        sessionId: persistedSessionId,
+        prompt: [{ type: "text", text: "What did we discuss?" }],
+      });
+      expect(followUp.result).toEqual({ stopReason: "end_turn" });
+      expect(receivedUserMessages[1]?.length).toBeGreaterThanOrEqual(3);
+    } finally {
+      harness2.close();
     }
   });
 });

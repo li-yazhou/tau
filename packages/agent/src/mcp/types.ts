@@ -26,7 +26,10 @@ export interface JsonRpcResponse {
   readonly error?: JsonRpcErrorObject;
 }
 
-export interface MCPServerConfig {
+export type MCPTransportType = "stdio" | "http" | "sse";
+
+export interface StdioMCPServerConfig {
+  readonly type?: "stdio";
   readonly name: string;
   readonly command: string;
   readonly args?: readonly string[];
@@ -35,10 +38,56 @@ export interface MCPServerConfig {
   readonly timeoutMs?: number;
 }
 
+export interface HttpMCPServerConfig {
+  readonly type: "http" | "sse";
+  readonly name: string;
+  readonly url: string;
+  readonly headers?: Readonly<Record<string, string>>;
+  readonly timeoutMs?: number;
+}
+
+export type MCPServerConfig = StdioMCPServerConfig | HttpMCPServerConfig;
+
 export interface MCPToolDef {
   readonly name: string;
   readonly description?: string;
   readonly inputSchema: Record<string, unknown>;
+}
+
+export interface MCPResourceDef {
+  readonly uri: string;
+  readonly name: string;
+  readonly description?: string;
+  readonly mimeType?: string;
+}
+
+export interface MCPResourceContent {
+  readonly uri: string;
+  readonly mimeType?: string;
+  readonly text?: string;
+  readonly blob?: string;
+}
+
+export interface MCPPromptArgument {
+  readonly name: string;
+  readonly description?: string;
+  readonly required?: boolean;
+}
+
+export interface MCPPromptDef {
+  readonly name: string;
+  readonly description?: string;
+  readonly arguments?: readonly MCPPromptArgument[];
+}
+
+export interface MCPPromptMessage {
+  readonly role: "user" | "assistant";
+  readonly content: MCPContentBlock;
+}
+
+export interface MCPGetPromptResult {
+  readonly description?: string;
+  readonly messages: readonly MCPPromptMessage[];
 }
 
 export interface MCPServerInfo {
@@ -71,11 +120,37 @@ export interface MCPCallToolResult {
   readonly structuredContent?: unknown;
 }
 
+export interface McpClient {
+  readonly config: MCPServerConfig;
+  connect(signal?: AbortSignal): Promise<MCPInitializeResult>;
+  listTools(signal?: AbortSignal): Promise<MCPToolDef[]>;
+  callTool(
+    name: string,
+    args: Record<string, unknown>,
+    signal?: AbortSignal
+  ): Promise<MCPCallToolResult>;
+  listResources?(signal?: AbortSignal): Promise<MCPResourceDef[]>;
+  readResource?(uri: string, signal?: AbortSignal): Promise<MCPResourceContent[]>;
+  listPrompts?(signal?: AbortSignal): Promise<MCPPromptDef[]>;
+  getPrompt?(
+    name: string,
+    args?: Record<string, string>,
+    signal?: AbortSignal
+  ): Promise<MCPGetPromptResult>;
+  getServerInfo(): MCPServerInfo | undefined;
+  getCapabilities?(): Record<string, unknown> | undefined;
+  isConnected(): boolean;
+  close(): Promise<void>;
+}
+
 export interface MCPConfigFileEntry {
-  readonly command: string;
+  readonly type?: MCPTransportType;
+  readonly command?: string;
   readonly args?: readonly string[];
   readonly env?: Readonly<Record<string, string>>;
   readonly cwd?: string;
+  readonly url?: string;
+  readonly headers?: Readonly<Record<string, string>>;
   readonly timeoutMs?: number;
   readonly disabled?: boolean;
 }

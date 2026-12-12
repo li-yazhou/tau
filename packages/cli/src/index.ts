@@ -2,7 +2,11 @@ export { createCliProgram } from "./bin.js";
 export type { CliCommandHandlers, EvalCommandOptions } from "./bin.js";
 export { resolveTauRepoRoot, resolveWebDistDir } from "./runtime-paths.js";
 export { AcpStdioServer, createAcpServer, runAcpStdioServer } from "./surfaces/acp.js";
-export type { AcpServerOptions, AcpSessionFactoryParams } from "./surfaces/acp.js";
+export type {
+  AcpServerOptions,
+  AcpSessionFactoryParams,
+  AcpSessionHandle,
+} from "./surfaces/acp.js";
 export { formatCliUnifiedDiff, renderStartupBanner, supportsColor } from "./surfaces/banner.js";
 export type { StartupBannerOptions } from "./surfaces/banner.js";
 export { runInteractiveCli } from "./surfaces/cli.js";

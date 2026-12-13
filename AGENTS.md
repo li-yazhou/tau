@@ -26,7 +26,7 @@
   - **全局 CLI 产品化、ACP 二期与 Remote MCP（`v0.3.0`）**：`commander` + `tsup` 全局 `tau` 二进制（`packages/cli/dist-bin/tau.mjs`）与 `-p` 非交互管道模式、`jiti` 动态 `.ts` 扩展热加载、ACP `session/load`/`set_mode`/`set_model`/`available_commands_update`/图片透传，以及 `@modelcontextprotocol/sdk` Streamable HTTP/SSE Remote MCP（含 `resources`/`prompts` 与 L2 Fail-Closed 审批，见 [docs/features/261209-cli-acp-remote-mcp.md](docs/features/261209-cli-acp-remote-mcp.md)）。
   - **扩展契约精炼与 Evals 多模型基准台（`v0.3.0` 质量收官）**：全链路结构化 `TauError`、`ExtensionAPI` 的 `registerCommand` 与 Prompt-Cache 友好 `registerContextProvider`（CLI / ACP / Server 接入）、10 场景 Trajectory Evals 与 `--profiles` 多模型矩阵对比报表（见 [docs/features/261209-extensions-evals-benchmark.md](docs/features/261209-extensions-evals-benchmark.md)）。
   - **WebUI 布局与交互体验改版升级（`v0.3.0`）**：对齐 DeepSeek Harness 三栏范式与表面层级（纯白画布 + `#F9FAFB` 可折叠图标轨/拖拽调宽侧栏、极简 `TopBar` + 右侧三 Tab `InspectorPanel`、悬浮 `Composer` + `TodoDock` / `StatusDock` + Hero 居中态、审批 Takeover 与 `DisclosureRow` 过程流，见 [docs/features/261212-webui-layout-redesign.md](docs/features/261212-webui-layout-redesign.md)）。
-- **当前状态**：`v0.3.0` 已正式发布并推送 Tag（CI 全绿：23 文件 144 测试 + 10/10 离线 Trajectory Evals + CLI & WebUI 构建门禁），后续将按需排入 `v0.4.0` 特性或转向 `deepseek-harness` 插件/工作台实战。
+- **当前状态**：`v0.3.0` 已正式发布并推送 Tag（CI 全绿：23 文件 144 测试 + 10/10 离线 Trajectory Evals + CLI & WebUI 构建门禁）。在具备完整 Agent 基础能力后，Tau 不追求做大而全的通用 Agent，下一阶段聚焦**白盒、可验证、可持续迭代的 Agent Harness**（Agent Harness × 场景化 Agent Eval × 服务于 Harness 持续迭代的 Self-Evolution / Model-Adaptive Harness），先推进第一批「内核纠偏与可信评测底座」（见 [docs/features/261213-harness-observability-halt.md](docs/features/261213-harness-observability-halt.md) 与 [docs/features/261213-multidim-evals-reliability.md](docs/features/261213-multidim-evals-reliability.md)）。
 - **特性路线图**：[docs/roadmap.md](docs/roadmap.md) 首轮规划的 L1–L6（`v0.2.1`）及新一轮 **`v0.3.0` 全景蓝图**已全部收官（**✅ 5 包 `pi` 风格 Monorepo 架构演进** → **✅ 轻量自建 WebUI 与 Snapshot-First 控制面** → **✅ 多模型底座（`pi-ai`）、配置体系与多模态输入** → **✅ 安全护栏二期与交互模式（Bash AST / Diff & Undo / Plan Mode / `todo_write` / `ask_user`）** → **✅ 上下文 Pruner、`/context` 与工具提质** → **✅ 全局 `tau` CLI / ACP 二期 / Remote MCP** → **⏸️ `pi-tui` 交互终端（暂缓，单主前端策略）** → **✅ 扩展契约与 Evals 多模型基准台**）。Surface 策略收敛为“Protocol-First + Web 主前端 + 轻量 CLI/`-p` 底座 + ACP 接入 Paseo / Orca”（`pi-tui` 与 Electron 桌面端均保持 `⏸️ 暂缓`，分别留档于 [docs/features/261209-pi-tui-surface.md](docs/features/261209-pi-tui-surface.md) 与 [docs/features/261203-electron-desktop-surface.md](docs/features/261203-electron-desktop-surface.md)）。
 
 ---
@@ -89,7 +89,7 @@
 
 ## 5. 开发与提交流程
 
-- **文档组织约定**：路线图以特性为单位组织（不预设版本号或 Phase 编号）；中大型特性的详细设计、技术选型与暂缓评估均以 `YYMMDD-<slug>.md` 写入 `docs/features/` 并由 [docs/roadmap.md](docs/roadmap.md) 引用；学习笔记、架构调研与决策备忘放 `docs/notes/`；历史设计基线放 `docs/archive/`。
+- **文档组织约定**：路线图以特性为单位组织（不预设版本号或 Phase 编号）；中大型特性的详细设计、技术选型与暂缓评估均以 `YYMMDD-<slug>.md` 写入 `docs/features/` 并由 [docs/roadmap.md](docs/roadmap.md) 引用；可复现的对照实验与多模型行为锯齿体检报告放 `docs/experiments/`；学习笔记、架构调研与决策备忘放 `docs/notes/`；历史设计基线放 `docs/archive/`。
 - **工作节奏**：
   1. **设计先落盘**：启动中大型特性前，先对齐待讨论项与取舍，并将采纳方案写入对应 `docs/features/YYMMDD-<slug>.md`（含备选对比与理由，便于日后追溯）；
   2. **实现后复盘**：每完成一个特性，先跑通类型检查与测试，再同步更新 [docs/roadmap.md](docs/roadmap.md) 状态、在对应 `docs/features/` 文档中勾选实现清单并补齐「关键设计决策与取舍 / 落地模块与工程坑点」、在 [CHANGELOG.md](CHANGELOG.md) 的 `[Unreleased]` 区块记录摘要。

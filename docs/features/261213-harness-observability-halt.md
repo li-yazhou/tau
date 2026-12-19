@@ -3,7 +3,7 @@
 | 字段 | 内容 |
 | :--- | :--- |
 | **日期** | 2026-12-13 |
-| **状态** | `Planned`（第一批 · 内核纠偏与白盒可观测底座） |
+| **状态** | `Done`（第一批 · 内核纠偏与白盒可观测底座，2026-12-19 落地） |
 | **对应方向** | Agent Harness 内核（L3 执行循环 + L4 上下文治理 + L6 机制观测） |
 | **涉及包** | `@tau/core`（可选小改动透传至 `@tau/evals` 消费） |
 | **关联文档** | [roadmap.md](../roadmap.md) · [261213-multidim-evals-reliability.md](./261213-multidim-evals-reliability.md) · [261212-v0.3.0-eval-benchmark.md](../notes/261212-v0.3.0-eval-benchmark.md) |
@@ -76,8 +76,8 @@ flowchart TD
 2. **`TauAgent.compactNow()` 原子性保证**：
    - 仅当 `compactor.compact()` 返回非空有效摘要时，才调用 `sessionStore.append(entry)`、更新 `this.leafId`、替换 `this.messages` 并执行 `this.pruner?.reset()`；
    - 在自动压缩路径（`agent-loop.ts` 中 `shouldCompact()` 分支）下：
-     - 若因 `signal.aborted` 中断，直接交由循环既有 abort 分支退出，保留原会话不变；
-     - 若因空摘要或 Provider 失败抛错，**不推进 `leafId`、不清空原上下文**，记录一条 `compact` 决策事件（`outcome: "empty" | "failed"`），并让当前轮次沿原上下文继续或按原有错误处理路径体面返回，确保历史不被静默抹除。
+     - 若因 `signal.aborted` 中断，记录 `compact(outcome: "cancelled")` 后直接交由循环既有 abort 分支退出（`turn_end(aborted)`），保留原会话不变；
+     - 若因空摘要或 Provider 失败抛错，**不推进 `leafId`、不清空原上下文、不重置 Pruner**，记录一条 `compact` 决策事件（`outcome: "empty" | "failed"`），并**沿未压缩的原上下文（已过 Pruner）继续执行当前轮**；若确实触及物理窗口上限，则由下游 `provider.stream()` 显式报错并体面结束，确保历史不被静默抹除。
    - 手动调用 `agent.compactNow()` 遇到空摘要/失败时维持原状态并向外暴露明确错误（调用方如 CLI `/compact` 或 Server `POST /compact` 可如实提示失败而不损坏会话）。
 
 ### 2.3 逐轮机制决策可观测性（`onDecision`）
@@ -132,19 +132,19 @@ export type HarnessDecision = {
      - 在 `run()` 入口分配 `runId = randomUUID()` 与单调递增序号 `seq`（从 `1` 开始，排序以 `seq` 为准，不依赖墙钟时间）；
      - **每轮在 `pruner.project()` 之前生成 `turnId = randomUUID()`**，使本轮的 `prune`、`compact`、随后的 `turn_start`、`loop` 与 `skipped` 全部共享同一个 `turnId`；
      - **`yield { type: "turn_start", turnId }` 的发出位置严格保持在 `provider.stream()` 之前不变**，确保 `SessionTracer` 的 TTFT 计算口径零变化。
-   - **`prune` 口径**：每轮保留 `pruner.project()` 返回值，仅当 `prunedThisPass > 0`（或显式需要追踪当前快照时）发出事件；`prunedThisPass` 为本轮新增裁剪块数，`activeSavedTokens` 为当前生效快照（跨轮报告可取峰值，**禁止跨轮相加充当计费节省**）。
+   - **`prune` 口径**：每轮保留 `pruner.project()` 返回值，**仅当 `projection.prunedThisPass > 0` 时发出 `prune` 事件**（后续轮次沿用冻结裁剪块且无新增裁剪时不重复刷屏）；`prunedThisPass` 为本轮新增裁剪块数，`activeSavedTokens` 为当前生效快照（跨轮报告可取峰值，**禁止跨轮相加充当计费节省**）。
    - **`compact` 口径**：`applied` 仅在新上下文提交成功后发出；空摘要发 `empty`、取消发 `cancelled`、异常发 `failed`。
-   - **`loop` 区分决策与送达**：检测器判定时发出 `warn` 或 `halt`；若告警文本真正被附加并进入下一次模型请求（未被 `steer` / `abort` / `max_turns` 覆盖或截断），在进入下一轮 `provider.stream()` 前额外发出 `action: "delivered"`。
-   - **观察器故障隔离**：用 `try/catch` 包裹 `onDecision()` 调用；若回调抛错，绝不中断主循环、不改变发往模型的消息与工具顺序，同时标记本次运行存在观察器异常（供上层评测标为 `unknown` / 证据不完整）。
+   - **`loop` 区分决策与送达**：检测器判定时在当前轮发出 `warn` 或 `halt`；若告警文本真正被附加并随下一轮模型请求发出（未被 `abort` / `max_turns` / `steer` 覆盖，且在进入 `provider.stream()` 前仍实际存在于 `callMessages` 中、未被随后的 `compact` 替换），则以**送达轮（第 `T+1` 轮）的 `turnId`** 额外发出 `action: "delivered"`（保留原 `toolUseId` / `toolName` / `count` 以关联回原 `warn`）。
+   - **观察器故障隔离**：用 `try/catch` 包裹 `onDecision()` 调用；若回调抛错，绝不中断主循环、不改变发往模型的消息与工具顺序，且**不再重入调用抛错的 `onDecision`**——改由 `TauAgent` 内部累加本次运行的 `observerErrorCount` 并记录脱敏 `observer_error` 明细（经 `agent.getLastDecisionReport()` 供上层评测确定性读取，并支持可选独立 `onDecisionError` 回调，后者同样 `try/catch` 兜底）。
 
 ---
 
 ## 3. 分步实施计划与验收矩阵
 
 ### Step 1：熔断即时止派 + 压缩提交前保护（`@tau/core`）
-- [ ] 修改 `packages/core/src/core/agent-loop.ts`：在工具派发循环顶部增加 `abort > doom_loop > steer` 统一闸门，未启动项合成 `tool_result(isError: true)` 且零审批/零执行
-- [ ] 修改 `packages/core/src/session/compactor.ts` 与 `TauAgent.compactNow()`：为流取消与空摘要增加提交前校验，失败/空摘要时保持原 `leafId`、原 `messages` 与原 `pruner` 状态不覆写
-- [ ] 新增内核回归单测（内存计数器，不碰真实文件），覆盖以下 6 项矩阵：
+- [x] 修改 `packages/core/src/core/agent-loop.ts`：在工具派发循环顶部增加 `abort > doom_loop > steer` 统一闸门，未启动项合成 `tool_result(isError: true)` 且零审批/零执行
+- [x] 修改 `packages/core/src/session/compactor.ts` 与 `TauAgent.compactNow()`：为流取消与空摘要增加提交前校验，失败/空摘要时保持原 `leafId`、原 `messages` 与原 `pruner` 状态不覆写
+- [x] 新增内核回归单测（内存计数器，不碰真实文件），覆盖以下 6 项矩阵：
 
 | 回归场景 | 必须满足的不变量 |
 | :--- | :--- |
@@ -156,15 +156,15 @@ export type HarnessDecision = {
 | 压缩流期间触发 `AbortSignal` | 抛出/归类为 `ABORTED`，原上下文完好无损 |
 
 ### Step 2：逐轮 `onDecision` 机制可观测性（`@tau/core`）
-- [ ] 在 `packages/core/src/core/types.ts`（或独立 `decisions.ts` 并从 `@tau/core` 导出）定义 `HarnessDecision` 与 `DecisionObserver` 类型，并在 `AgentLoopConfig` 暴露可选 `onDecision`
-- [ ] 在 `packages/core/src/core/agent-loop.ts` 提前生成每轮 `turnId`（保持 `turn_start` 发出时点不变），接入 `prune`、`compact`、`loop`（含 `delivered`）与 `skipped` 决策发射及 `try/catch` 隔离
-- [ ] 新增单元测试验证：
+- [x] 在 `packages/core/src/core/decisions.ts` 定义 `HarnessDecision`、`DecisionObserver`、`DecisionErrorObserver`、`RunDecisionReport` 并从 `@tau/core` 导出，在 `AgentLoopConfig` 暴露可选 `onDecision` / `onDecisionError` 与 `TauAgent.getLastDecisionReport()`
+- [x] 在 `packages/core/src/core/agent-loop.ts` 提前生成每轮 `turnId`（保持 `turn_start` 发出时点不变），接入 `prune`、`compact`、`loop`（含 `delivered`）与 `skipped` 决策发射及 `try/catch` 隔离
+- [x] 新增单元测试验证：
   - 构造「第 1 轮裁剪 1 块 → 第 2 轮沿用不重复计新增 → 摘要压缩触发并重置 Pruner → 最终 `getStats().prunedBlockCount === 0`」：通过 `onDecision` 序列仍可准确还原首次触发的 `turnId`、`prunedThisPass: 1`、`activeSavedTokens > 0` 以及随后的 `compact(applied)`，顺序由 `seq` 唯一确定；
   - 开关 `onDecision` 前后（以及 `onDecision` 内部抛错时），发往 `provider.stream()` 的消息、工具调用顺序、既有 `AgentEvent` 序列及 `SessionTracer` 统计口径完全一致。
 
 ### Step 3：门禁校验
-- [ ] 运行 `./node_modules/.bin/tsc -b && ./node_modules/.bin/tsc --noEmit -p tsconfig.check.json`
-- [ ] 运行 `./node_modules/.bin/vitest run` 与 `./node_modules/.bin/tsx packages/evals/src/runner.ts --mock` 全部绿灯
+- [x] 运行 `./node_modules/.bin/tsc -b && ./node_modules/.bin/tsc --noEmit -p tsconfig.check.json`
+- [x] 运行 `./node_modules/.bin/vitest run`（24 文件 154 测试全绿）与 `./node_modules/.bin/tsx packages/evals/src/runner.ts --mock`（10/10 绿灯）
 
 ---
 
@@ -176,3 +176,18 @@ export type HarnessDecision = {
 | **`turnId` 生成与 `turn_start` 时点** | 提前发出 `turn_start` vs. 提前生成 `turnId` 但维持 `turn_start` 发出时点 | **仅提前生成 `turnId`，`turn_start` 位置不动** | 既能让 `prune / compact` 与当轮 `turn_start` 共用 `turnId` 关联因果，又严格保护 `SessionTracer` 的 TTFT 口径不漂移 |
 | **压缩保护的范围切分** | 等完整分角色用量与预算治理一起做 vs. 先落空摘要提交前保护 | **先落 ~20 行空摘要/取消提交前保护** | 收益高、改动极小，立刻堵住上下文静默清空风险，且可直接被第一批 `prune-then-compact` 反例验证 |
 | **决策日志隐私边界** | 在 `HarnessDecision` 记录完整工具入参与文本 vs. 仅记录 ID、工具名、计数与枚举 | **默认只记录脱敏结构化字段（ID / 名称 / 计数 / 枚举）** | 便于后续直接落盘 `.tau/evals/.../decisions.jsonl` 与公开发布实证报告，无密钥/路径泄漏风险 |
+| **自动压缩失败后的轮次行为** | 直接 `turn_end(error)` Fail-Fast vs. 保留原上下文继续执行当前轮 | **记录 `compact(empty/failed)` 后沿原上下文继续当前轮** | 自动压缩阈值偏保守（远小于物理窗上限），不应因辅助摘要偶发空输出中断主任务；真爆窗时由主模型流明确报错 |
+| **观察器抛错的上报机制** | 把 `observer_error` 再次塞回同一 `onDecision` vs. 不重入，落内部计数 + `getLastDecisionReport()` + 可选 `onDecisionError` | **禁止重入原回调，暴露 `getLastDecisionReport()` + 可选 `onDecisionError`** | 杜绝回调二次抛错或递归风险，同时确保 `@tau/evals` 100% 确定性拿到 `observerErrorCount` |
+| **`loop(delivered)` 归属与 `prune` 发射时机** | `delivered` 挂触发轮 vs. 送达轮；每轮发 `prune` vs. 仅 `prunedThisPass > 0` 发 | **`delivered` 挂送达轮 `turnId` 并核验文本仍在请求内；`prune` 仅新增裁剪时发射** | 既准确表达“告警送达了哪次模型调用”并防压缩吞掉后误报，又避免未裁剪轮次刷屏噪音 |
+
+---
+
+## 5. 落地模块与验收结果
+
+- **新增模块**：
+  - `packages/core/src/core/decisions.ts`：定义 `HarnessDecision` v1 联合类型（`prune` / `compact` / `loop` / `skipped` / `observer_error`）、`DecisionObserver`、`DecisionErrorObserver`、`RunDecisionReport`，并由 `packages/core/src/index.ts` 统一导出。
+  - `packages/core/tests/observability-halt.test.ts`：10 项全内存单测覆盖熔断止派、并发只读保序、边界信号优先级（`abort > doom_loop > steer` 且队列不静默丢失）、写屏障兼容、空摘要/取消摘要保护、`prune -> compact` 跨重置因果还原、`loop(delivered)` 诚实送达与观察器抛错零副作用隔离。
+- **核心改动**：
+  - `packages/core/src/session/compactor.ts`：`compact()` 增加流前/流中/流后 `AbortSignal` 归类（`TauError("ABORTED")`）与空/纯空白摘要拒收（`TauError("INVALID_STATE")`），移除 `"(empty summary)"` 静默兜底。
+  - `packages/core/src/core/agent-loop.ts`：工具派发循环顶部与尾部收敛统一按 `abort > doom_loop > steer` 执行止派与单条 `user` 消息合包；`compactNow()` 增加提交前二次防御；`run()` 提前生成 `turnId` 并接入 `onDecision` / `onDecisionError` 与 `getLastDecisionReport()`。
+- **验证门禁**：`tsc -b && tsc --noEmit -p tsconfig.check.json`、`vitest run`（24 文件 154 测试）、`runner.ts --mock`（10/10）与 `release.mjs --check-only` 全绿。

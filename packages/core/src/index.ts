@@ -22,6 +22,18 @@ export type {
 } from "./core/doom-loop.js";
 export { TauAgent } from "./core/agent-loop.js";
 export type { AgentLoopConfig, AgentModelState, SwitchModelOptions } from "./core/agent-loop.js";
+export type {
+  DecisionErrorObserver,
+  DecisionObserver,
+  HarnessCompactDecision,
+  HarnessDecision,
+  HarnessDecisionBase,
+  HarnessLoopDecision,
+  HarnessObserverErrorDecision,
+  HarnessPruneDecision,
+  HarnessSkippedDecision,
+  RunDecisionReport,
+} from "./core/decisions.js";
 export type { AgentEvent, AgentPrompt, AgentRuntime } from "./core/types.js";
 export {
   analyzeBashAst,

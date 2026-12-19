@@ -1,5 +1,12 @@
 import { randomUUID } from "node:crypto";
-import type { JSONSchemaToolDef, LLMProvider, Message, ReasoningEffort } from "@tau/ai";
+import {
+  isTauError,
+  TauError,
+  type JSONSchemaToolDef,
+  type LLMProvider,
+  type Message,
+  type ReasoningEffort,
+} from "@tau/ai";
 import type { SessionEntry } from "./types.js";
 
 export interface CompactorOptions {
@@ -117,29 +124,51 @@ export class SessionCompactor {
       })
       .join("\n\n---\n\n");
 
-    let summary = "";
-    for await (const ev of this.provider.stream({
-      model: this.model,
-      systemPrompt: COMPACTION_SYSTEM_PROMPT,
-      messages: [
-        {
-          role: "user",
-          content: [{ type: "text", text: `Summarize this conversation:\n\n${transcript}` }],
-          timestamp: Date.now(),
-        },
-      ],
-      tools: [],
-      signal: params.signal,
-      ...(this.reasoningEffort ? { reasoningEffort: this.reasoningEffort } : {}),
-    })) {
-      if (ev.type === "text_delta") {
-        summary += ev.delta;
-      } else if (ev.type === "error") {
-        throw ev.error;
-      }
+    if (params.signal.aborted) {
+      throw new TauError("ABORTED", "Compaction aborted");
     }
 
-    const cleanedSummary = summary.trim() || "(empty summary)";
+    let summary = "";
+    try {
+      for await (const ev of this.provider.stream({
+        model: this.model,
+        systemPrompt: COMPACTION_SYSTEM_PROMPT,
+        messages: [
+          {
+            role: "user",
+            content: [{ type: "text", text: `Summarize this conversation:\n\n${transcript}` }],
+            timestamp: Date.now(),
+          },
+        ],
+        tools: [],
+        signal: params.signal,
+        ...(this.reasoningEffort ? { reasoningEffort: this.reasoningEffort } : {}),
+      })) {
+        if (params.signal.aborted) {
+          throw new TauError("ABORTED", "Compaction aborted");
+        }
+        if (ev.type === "text_delta") {
+          summary += ev.delta;
+        } else if (ev.type === "error") {
+          throw ev.error;
+        }
+      }
+    } catch (err) {
+      if (params.signal.aborted && !isTauError(err, "ABORTED")) {
+        throw new TauError("ABORTED", "Compaction aborted", { cause: err });
+      }
+      throw err;
+    }
+
+    if (params.signal.aborted) {
+      throw new TauError("ABORTED", "Compaction aborted");
+    }
+
+    const cleanedSummary = summary.trim();
+    if (cleanedSummary.length === 0) {
+      throw new TauError("INVALID_STATE", "Compaction produced an empty summary");
+    }
+
     return {
       id: randomUUID(),
       parentId: params.parentId,

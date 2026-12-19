@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **熔断即时止派、空摘要保护与逐轮机制可观测性（`@tau/core`）**（[docs/features/261213-harness-observability-halt.md](docs/features/261213-harness-observability-halt.md)）：
+  - **统一工具派发前闸门与信号优先级**：在 `TauAgent` 工具循环顶部与尾部收敛统一按 `abort > doom_loop > steer` 止派；熔断触发后立即为同条助手消息内尚未启动的剩余工具合成 `tool_result(isError: true, content: "Skipped due to doom-loop halt")`，严格保证零审批、零钩子与零写入；已并发启动的只读批次保留声明顺序真实结果，未消费的 `steer` 留在队列中不静默丢失。
+  - **压缩提交前原子保护**：`SessionCompactor.compact()` 与 `TauAgent.compactNow()` 拒绝空/空白摘要（`TauError("INVALID_STATE")`）并规范归类流中断（`TauError("ABORTED")`），移除 `"(empty summary)"` 静默覆写；自动压缩遇空摘要或异常时保持原 `leafId` / `messages` / `pruner` 状态不损并沿原上下文继续当前轮。
+  - **逐轮机制决策可观测性（`onDecision`）**：新增 `packages/core/src/core/decisions.ts` 导出 `HarnessDecision` v1（`prune` / `compact` / `loop` / `skipped` / `observer_error`）、`DecisionObserver`、`DecisionErrorObserver` 与 `RunDecisionReport`；在 `AgentLoopConfig` 暴露可选同步回调并在 `pruner.project()` 前生成 `turnId`（维持 `turn_start` 发出时点保护 TTFT 口径），区分 `loop(warn)` 与真正送达下轮请求的 `loop(delivered)`，观察器抛错零重入隔离并可通过 `agent.getLastDecisionReport()` 确定性读取。
+  - **测试验证**：新增 `packages/core/tests/observability-halt.test.ts`（10 项全内存回归单测，全库 24 文件 154 测试与 10/10 离线 Eval 全绿）。
+
 ## [0.3.0] - 2026-12-12
 
 ### Added

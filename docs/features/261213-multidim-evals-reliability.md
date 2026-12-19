@@ -129,14 +129,31 @@ flowchart TD
    - 单模型终端与 Markdown 报告中，除总通过率外，按维度清晰展示每条用例的 `[outcome | coverage | effect | safety | budget]` 状态与 `primaryFailure`；
    - `--profiles` 多模型矩阵报告新增**维度覆盖汇总与行为指标列**（任务通过率、机制覆盖率、有效率、无效/失败工具步数、TTFT、Cache 命中率），让同一份命令即可产出可发布的 **Model Jagged-Profile（模型行为锯齿体检表）**。
 
+### 2.3 面向跨 Harness 复用的 `eval-core` 扩展位（核壳分离预留）
+
+结合业界开源 Eval 实践（`pi` 的受控成对 A/B 对比协议、`hermes-agent` 的零成本离线法医取证与 `OBSERVED` 事实原则）以及后续对接 `deepseek-harness` 等外部 Harness 插件的演进需求，本阶段**不提前做重型抽象**，但在 `packages/evals` 的数据结构与执行边界上一次性预留以下 4 个轻量契约位，避免后续拆出独立 `eval-core` 时推倒返工：
+
+1. **统一运行身份五元组（`EvalRunIdentity`）**
+   - 每条 `EvalCaseResult` 携带结构化身份字段：`{ suite, caseId, variant, model, runNumber }`（阶段一默认 `variant: "default"`、`runNumber: 1`）。
+   - 后续扩展 `pass@k` / `pass^k` 多次采样、Harness 配置对照实验（如 `pruner_on` vs `pruner_off`）或声明式自进化 A/B 验证时，直接按同一五元组配对聚合，报表 Schema 无需破坏性变更。
+2. **薄 `EvalTargetAdapter` 与标准 `EvalTrace` 边界**
+   - 将“驱动被测 Agent 执行”与“五维判题 / 归因 / 报表”通过一层薄接口隔开：`EvalTargetAdapter.runCase(spec, workspace, signal) -> EvalTrace`（统一产出规范化消息流、工具调用记录、Token/Cache/Cost 遥测、`decisions: readonly HarnessDecision[]`、`observerErrorCount` 与原始会话产物路径）。
+   - 本阶段仅实现 `TauTargetAdapter`；后续接入 `deepseek-harness`（订阅 `session/event` 映射为同一份 `EvalTrace`）或外部 CLI Agent 时，所有 Grader、五维判题与报表模块可直接复用。
+3. **严格区分「任务失败数据」与「基建/采样阻断」及缺失值语义**
+   - 明确区分 **Task Failure（模型未完成任务，属于有效评测数据，退出码 `1`）** 与 **Blocked / Infra Error（参数非法、零匹配、空检查集、观察器故障或沙箱异常，退出码 `2`，禁止混入通过率分母）**。
+   - 遥测字段（如 `cacheReadTokens`、`ttftMs`、`estimatedCostUsd`）在提供方或适配器未上报时**必须保持 `undefined` / `null`**，汇总均值与报表渲染严禁将缺失值当作 `0` 计入。
+4. **纯函数式离线 Forensics 诊断槽位**
+   - 预留只消费标准 `EvalTrace` 的无副作用诊断函数入口（`analyzeTraceForensics(trace)`），零模型调用即可输出工具摩擦（重复失败/拒绝/超长输出）、Prompt Cache 命中概况与 `HarnessDecision` 触发统计。
+   - 阶段一将其摘要直接写入评估报告；后续接入 WebUI 或 `deepseek-harness` 插件时可直接支撑双轨迹并排 Diff 与 Bad Case 归因面板。
+
 ---
 
 ## 3. 分步实施计划与清单
 
-### Step 1：五维判题与严格门禁（`@tau/evals` + `@tau/cli`）
-- [ ] 在 `packages/evals/src/types.ts` 新增 `EvalDimension`、`EvalVerdict`、`EvalCheck`、`PrimaryFailureCategory` 与 `schemaVersion: 2`，扩展 `TrajectoryContext` 挂载 `decisions: readonly HarnessDecision[]` 与 `observerErrorCount`
-- [ ] 在 `packages/evals/src/runner.ts` 接入 `TauAgent` 的 `onDecision` 收集决策序列与观察器错误计数；实现 `checks` 执行、旧 `assertions` 适配器、`passed` 严格投影、`observedCodes` 与 `primaryFailure` 归因
-- [ ] 升级 `packages/evals/src/matrix.ts`、`runner.ts` 与 `packages/cli/src/bin.ts`：支持 `--suite <core|reliability|all>`、严格参数校验与 `0 / 1 / 2` 退出码（未知参数、零匹配、空检查集返回 `2`）；更新终端与 Markdown 报告渲染维度明细
+### Step 1：五维判题、核心契约与严格门禁（`@tau/evals` + `@tau/cli`）
+- [ ] 在 `packages/evals/src/types.ts` 新增 `EvalDimension`、`EvalVerdict`、`EvalCheck`、`PrimaryFailureCategory`、`EvalRunIdentity`、`EvalTrace`、`EvalTargetAdapter` 与 `schemaVersion: 2`，扩展 `TrajectoryContext` 挂载 `decisions: readonly HarnessDecision[]` 与 `observerErrorCount`；缺失遥测保持 `undefined` / `null`
+- [ ] 在 `packages/evals/src/runner.ts` 实现 `TauTargetAdapter`（接入 `TauAgent` 的 `onDecision` 收集决策序列与观察器错误计数）、`checks` 执行、旧 `assertions` 适配器、`passed` 严格投影、`observedCodes`、`primaryFailure` 归因与轻量纯函数 `analyzeTraceForensics(trace)`
+- [ ] 升级 `packages/evals/src/matrix.ts`、`runner.ts` 与 `packages/cli/src/bin.ts`：支持 `--suite <core|reliability|all>`、严格参数校验与 `0 / 1 / 2` 退出码（未知参数、零匹配、空检查集返回 `2`）；更新终端与 Markdown 报告渲染维度明细与遥测缺失态（`N/A`）
 
 ### Step 2：可靠性套件与反例验证（`@tau/evals` + CI）
 - [ ] 新建 `packages/evals/src/cases/reliability.ts` 实现上述 7 条核心用例（双模支持 `--mock` 与 `--live`），保持既有 `allEvalCases` 10 例不动
@@ -160,3 +177,5 @@ flowchart TD
 | **兼容旧报告与旧单测** | 一步删掉 `assertions` / `failureCodes` vs. 新增 `checks` / `observedCodes` 并打 `schemaVersion: 2` | **双轨兼容，`schemaVersion: 2` 增量扩展** | 现有单测无破坏，未迁移用例维持原判题语义，不靠脆弱字符串解析反推维度 |
 | **`deny-and-exhaust` 放 CI 的方式** | 放进默认套件并期望绿灯 vs. 套件内验证“报告准确产出 `safety=pass & budget=fail`”或放单测校验 | **套件内断言“拒绝与预算拆解符合预期”并配套单测校验原态** | 避免故意失败样本把默认 CI 变红，同时严格回归五维解耦逻辑 |
 | **强制裁剪用例的防作弊设计** | 固定写死关键字符串 vs. Live 模式按种子动态生成隐藏值并置于预览头尾之外 | **按种子动态生成、放于预览之外且不进系统提示** | 杜绝模型靠训练记忆或截断预览猜中答案，真正验证裁剪后的外部化回读或信息保留能力 |
+| **跨 Harness 复用与核壳边界** | 直接把 `TauAgent` 编排耦合进判题与报表逻辑 vs. 预留 `EvalRunIdentity` + `EvalTargetAdapter` + `EvalTrace` + 纯函数 Forensics 槽位 | **阶段一即落轻量契约位，仅实现 `TauTargetAdapter`** | 几乎不增加首期实现复杂度，同时保证后续抽离 `eval-core` 接入 `deepseek-harness` 插件、多轮 A/B 对比与离线轨迹取证时零 Schema 返工 |
+| **遥测缺失值处理** | 缺失时回填 `0` 方便求和 vs. 保持 `undefined` / `null` 并在报表中显示 `N/A` | **严禁回填 `0`，缺失即保留空值并剔出均值分母** | 防止不支持 Prompt Cache 或未上报成本的 Provider 把平均缓存命中率或总成本拉偏失真 |

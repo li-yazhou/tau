@@ -35,6 +35,18 @@ import type { SystemPromptSections } from "../session/memory.js";
 import { ToolResultPruner, type ToolResultPrunerOptions } from "../session/pruner.js";
 import type { SessionStore } from "../session/store.js";
 import type { SessionEntry } from "../session/types.js";
+import type {
+  DecisionErrorObserver,
+  DecisionObserver,
+  HarnessCompactDecision,
+  HarnessDecision,
+  HarnessDecisionBase,
+  HarnessLoopDecision,
+  HarnessObserverErrorDecision,
+  HarnessPruneDecision,
+  HarnessSkippedDecision,
+  RunDecisionReport,
+} from "./decisions.js";
 import { DoomLoopDetector, type DoomLoopConfig } from "./doom-loop.js";
 import { AgentControlQueue } from "./queue.js";
 import {
@@ -78,7 +90,17 @@ export interface AgentLoopConfig {
   mode?: ExecutionMode;
   /** Doom-loop circuit breaker config (enabled by default; set false to disable) */
   doomLoop?: DoomLoopConfig | false;
+  /** Optional synchronous observer for sanitized per-turn Harness mechanism decisions */
+  onDecision?: DecisionObserver;
+  /** Optional isolated callback invoked when `onDecision` throws (never re-enters `onDecision`) */
+  onDecisionError?: DecisionErrorObserver;
 }
+
+type HarnessDecisionPayload =
+  | Omit<HarnessPruneDecision, keyof HarnessDecisionBase>
+  | Omit<HarnessCompactDecision, keyof HarnessDecisionBase>
+  | Omit<HarnessLoopDecision, keyof HarnessDecisionBase>
+  | Omit<HarnessSkippedDecision, keyof HarnessDecisionBase>;
 
 const PLAN_MODE_SYSTEM_ADDENDUM = [
   "",
@@ -139,10 +161,14 @@ export class TauAgent implements AgentRuntime {
   private readonly approvalHandler?: ApprovalHandler;
   private readonly sessionGrants: SessionGrantReaderWriter;
   private readonly doomLoopConfig: DoomLoopConfig | false;
+  private readonly onDecision?: DecisionObserver;
+  private readonly onDecisionError?: DecisionErrorObserver;
   private mode: ExecutionMode;
   private leafId: string | null = null;
   private activeAbortController: AbortController | null = null;
   private lastExtensionSystemContext = "";
+  private lastDecisionRunId: string | null = null;
+  private lastObserverErrors: HarnessObserverErrorDecision[] = [];
 
   constructor(config: AgentLoopConfig) {
     this.provider = config.provider;
@@ -186,6 +212,12 @@ export class TauAgent implements AgentRuntime {
     this.mode = config.mode ?? "code";
     if (config.security?.onApproval) {
       this.approvalHandler = config.security.onApproval;
+    }
+    if (config.onDecision) {
+      this.onDecision = config.onDecision;
+    }
+    if (config.onDecisionError) {
+      this.onDecisionError = config.onDecisionError;
     }
   }
 
@@ -240,6 +272,17 @@ export class TauAgent implements AgentRuntime {
 
   getPruner(): ToolResultPruner | undefined {
     return this.pruner;
+  }
+
+  /**
+   * Returns sanitized observer error statistics recorded during the active or most recent `run()`.
+   */
+  getLastDecisionReport(): RunDecisionReport {
+    return {
+      runId: this.lastDecisionRunId,
+      observerErrorCount: this.lastObserverErrors.length,
+      observerErrors: [...this.lastObserverErrors],
+    };
   }
 
   /**
@@ -395,11 +438,22 @@ export class TauAgent implements AgentRuntime {
       return null;
     }
     const effectiveSignal = signal ?? new AbortController().signal;
+    if (effectiveSignal.aborted) {
+      throw new TauError("ABORTED", "Compaction aborted");
+    }
+
     const entry = await this.compactor.compact({
       messages: this.messages,
       parentId: this.leafId,
       signal: effectiveSignal,
     });
+
+    if (effectiveSignal.aborted) {
+      throw new TauError("ABORTED", "Compaction aborted");
+    }
+    if (entry.summary.trim().length === 0) {
+      throw new TauError("INVALID_STATE", "Compaction produced an empty summary");
+    }
 
     if (this.sessionStore) {
       await this.sessionStore.append(entry);
@@ -482,6 +536,46 @@ export class TauAgent implements AgentRuntime {
     prompt: AgentPrompt,
     externalSignal?: AbortSignal
   ): AsyncGenerator<AgentEvent, void, void> {
+    const runId = randomUUID();
+    let decisionSeq = 0;
+    this.lastDecisionRunId = runId;
+    this.lastObserverErrors = [];
+
+    const emitDecision = (turnId: string, payload: HarnessDecisionPayload): void => {
+      const seq = ++decisionSeq;
+      if (!this.onDecision) {
+        return;
+      }
+      const decision: HarnessDecision = {
+        v: 1,
+        runId,
+        turnId,
+        seq,
+        ...payload,
+      };
+      try {
+        this.onDecision(decision);
+      } catch (err) {
+        const errorDecision: HarnessObserverErrorDecision = {
+          v: 1,
+          runId,
+          turnId,
+          seq: ++decisionSeq,
+          kind: "observer_error",
+          failedKind: decision.kind,
+          message: err instanceof Error ? err.message : String(err),
+        };
+        this.lastObserverErrors.push(errorDecision);
+        if (this.onDecisionError) {
+          try {
+            this.onDecisionError(errorDecision);
+          } catch {
+            // Isolate secondary error observer failures from the main agent loop
+          }
+        }
+      }
+    };
+
     const promptContent: ContentBlock[] =
       typeof prompt === "string" ? [{ type: "text", text: prompt }] : [...prompt];
 
@@ -524,11 +618,24 @@ export class TauAgent implements AgentRuntime {
     });
 
     try {
+      let pendingDoomWarning:
+        | {
+            readonly toolUseId: string;
+            readonly toolName: string;
+            readonly count: number;
+            readonly message: string;
+          }
+        | undefined;
+
       for (let turn = 0; turn < this.maxTurns; turn++) {
         if (signal.aborted) {
           yield { type: "turn_end", reason: "aborted", errorCode: "ABORTED" };
           return;
         }
+
+        // Allocate turnId before pruning/compaction so mechanism decisions share this turn's id,
+        // while keeping `yield turn_start` right before provider.stream() to preserve TTFT semantics.
+        const turnId = randomUUID();
 
         const toolMap = this.getActiveToolMap();
         const toolDefs = [...toolMap.values()].map(toJSONSchemaToolDef);
@@ -568,18 +675,52 @@ export class TauAgent implements AgentRuntime {
             extraTokens: staticExtraTokens,
           });
           callMessages = projection.messages;
+          if (projection.prunedThisPass > 0) {
+            emitDecision(turnId, {
+              kind: "prune",
+              prunedThisPass: projection.prunedThisPass,
+              totalPrunedBlocks: projection.totalPrunedBlocks,
+              activeSavedTokens: projection.savedEstimatedTokens,
+            });
+          }
         }
 
         if (this.compactor?.shouldCompact(callMessages)) {
-          await this.compactNow(signal);
-          callMessages = this.messages;
+          try {
+            const compacted = await this.compactNow(signal);
+            if (compacted) {
+              callMessages = this.messages;
+              emitDecision(turnId, {
+                kind: "compact",
+                outcome: "applied",
+              });
+            }
+          } catch (err) {
+            const reason = err instanceof Error ? err.message : String(err);
+            if (signal.aborted || isTauError(err, "ABORTED")) {
+              emitDecision(turnId, {
+                kind: "compact",
+                outcome: "cancelled",
+                reason,
+              });
+              yield { type: "turn_end", reason: "aborted", errorCode: "ABORTED" };
+              return;
+            }
+            const isEmptySummary =
+              isTauError(err, "INVALID_STATE") &&
+              reason.toLowerCase().includes("empty summary");
+            emitDecision(turnId, {
+              kind: "compact",
+              outcome: isEmptySummary ? "empty" : "failed",
+              reason,
+            });
+          }
         }
 
         if (ephemeralContextChunks.length > 0) {
           callMessages = appendEphemeralContext(callMessages, ephemeralContextChunks);
         }
 
-        const turnId = randomUUID();
         yield { type: "turn_start", turnId };
 
         if (this.extensions) {
@@ -589,6 +730,21 @@ export class TauAgent implements AgentRuntime {
           });
           callSystemPrompt = hooked.systemPrompt;
           callMessages = hooked.messages;
+        }
+
+        if (pendingDoomWarning !== undefined) {
+          const warningToVerify = pendingDoomWarning;
+          pendingDoomWarning = undefined;
+          if (!signal.aborted && messageListContainsText(callMessages, warningToVerify.message)) {
+            emitDecision(turnId, {
+              kind: "loop",
+              toolUseId: warningToVerify.toolUseId,
+              toolName: warningToVerify.toolName,
+              source: "streak",
+              action: "delivered",
+              count: warningToVerify.count,
+            });
+          }
         }
 
         let assistantMessage: Extract<Message, { role: "assistant" }> | undefined;
@@ -648,8 +804,16 @@ export class TauAgent implements AgentRuntime {
 
         const toolResultBlocks: ContentBlock[] = [];
         let steeredMessage: string | undefined;
-        let doomWarningMessage: string | undefined;
+        let doomWarning:
+          | {
+              readonly toolUseId: string;
+              readonly toolName: string;
+              readonly count: number;
+              readonly message: string;
+            }
+          | undefined;
         let doomHaltMessage: string | undefined;
+        let abortedInToolLoop = false;
 
         const isConcurrentReadOnlyEligible = async (
           tu: Extract<ContentBlock, { type: "tool_use" }>
@@ -669,6 +833,7 @@ export class TauAgent implements AgentRuntime {
         };
 
         const observeDoomLoop = (
+          toolUseId: string,
           toolName: string,
           input: Record<string, unknown>,
           isError: boolean
@@ -677,9 +842,61 @@ export class TauAgent implements AgentRuntime {
           const decision = doomLoopDetector.observe({ toolName, input, isError });
           if (decision.action === "halt" && decision.message) {
             doomHaltMessage = decision.message;
+            emitDecision(turnId, {
+              kind: "loop",
+              toolUseId,
+              toolName,
+              source: "streak",
+              action: "halt",
+              count: decision.count,
+            });
           } else if (decision.action === "warn" && decision.message) {
-            doomWarningMessage = decision.message;
+            doomWarning = {
+              toolUseId,
+              toolName,
+              count: decision.count,
+              message: decision.message,
+            };
+            emitDecision(turnId, {
+              kind: "loop",
+              toolUseId,
+              toolName,
+              source: "streak",
+              action: "warn",
+              count: decision.count,
+            });
           }
+        };
+
+        const skipRemainingTools = (
+          startIndex: number,
+          reason: "abort" | "steer" | "halt"
+        ): string[] => {
+          const skippedIds: string[] = [];
+          const content =
+            reason === "abort"
+              ? "Skipped due to user abort"
+              : reason === "halt"
+                ? "Skipped due to doom-loop halt"
+                : "Skipped due to user steering";
+          for (let j = startIndex; j < toolUses.length; j++) {
+            const skipped = toolUses[j];
+            if (!skipped) continue;
+            skippedIds.push(skipped.id);
+            toolResultBlocks.push({
+              type: "tool_result",
+              toolUseId: skipped.id,
+              content,
+              isError: true,
+            });
+            emitDecision(turnId, {
+              kind: "skipped",
+              toolUseId: skipped.id,
+              toolName: skipped.name,
+              reason,
+            });
+          }
+          return skippedIds;
         };
 
         let i = 0;
@@ -690,41 +907,22 @@ export class TauAgent implements AgentRuntime {
             continue;
           }
 
+          // Unified pre-dispatch gate with strict precedence: abort > doom_loop > steer
           if (signal.aborted) {
-            for (let j = i; j < toolUses.length; j++) {
-              const skipped = toolUses[j];
-              if (!skipped) continue;
-              toolResultBlocks.push({
-                type: "tool_result",
-                toolUseId: skipped.id,
-                content: "Skipped due to user abort",
-                isError: true,
-              });
-            }
-            await this.appendMessage({
-              role: "user",
-              content: toolResultBlocks,
-              timestamp: Date.now(),
-            });
-            yield { type: "turn_end", reason: "aborted", errorCode: "ABORTED" };
-            return;
+            abortedInToolLoop = true;
+            skipRemainingTools(i, "abort");
+            break;
+          }
+
+          if (doomHaltMessage !== undefined) {
+            skipRemainingTools(i, "halt");
+            break;
           }
 
           const drainedSteer = this.controlQueue.drainSteer();
           if (drainedSteer !== undefined) {
             steeredMessage = drainedSteer;
-            const skippedToolIds: string[] = [];
-            for (let j = i; j < toolUses.length; j++) {
-              const skipped = toolUses[j];
-              if (!skipped) continue;
-              skippedToolIds.push(skipped.id);
-              toolResultBlocks.push({
-                type: "tool_result",
-                toolUseId: skipped.id,
-                content: "Skipped due to user steering",
-                isError: true,
-              });
-            }
+            const skippedToolIds = skipRemainingTools(i, "steer");
             yield { type: "steered", skippedToolIds, message: steeredMessage };
             break;
           }
@@ -771,7 +969,7 @@ export class TauAgent implements AgentRuntime {
                 content: res.content,
                 isError: res.isError ?? false,
               });
-              observeDoomLoop(item.name, item.input, res.isError ?? false);
+              observeDoomLoop(item.id, item.name, item.input, res.isError ?? false);
             }
 
             i = batchEnd;
@@ -899,8 +1097,30 @@ export class TauAgent implements AgentRuntime {
             content: result.content,
             isError: result.isError ?? false,
           });
-          observeDoomLoop(toolUse.name, toolUse.input, result.isError ?? false);
+          observeDoomLoop(toolUse.id, toolUse.name, toolUse.input, result.isError ?? false);
           i++;
+        }
+
+        // Strict convergence precedence: abort > doom_loop > steer
+        if (abortedInToolLoop || signal.aborted) {
+          await this.appendMessage({
+            role: "user",
+            content: toolResultBlocks,
+            timestamp: Date.now(),
+          });
+          yield { type: "turn_end", reason: "aborted", errorCode: "ABORTED" };
+          return;
+        }
+
+        if (doomHaltMessage !== undefined) {
+          toolResultBlocks.push({ type: "text", text: doomHaltMessage });
+          await this.appendMessage({
+            role: "user",
+            content: toolResultBlocks,
+            timestamp: Date.now(),
+          });
+          yield { type: "turn_end", reason: "doom_loop", errorCode: "DOOM_LOOP" };
+          return;
         }
 
         if (steeredMessage === undefined) {
@@ -913,10 +1133,9 @@ export class TauAgent implements AgentRuntime {
 
         if (steeredMessage !== undefined) {
           toolResultBlocks.push({ type: "text", text: steeredMessage });
-        } else if (doomHaltMessage !== undefined) {
-          toolResultBlocks.push({ type: "text", text: doomHaltMessage });
-        } else if (doomWarningMessage !== undefined) {
-          toolResultBlocks.push({ type: "text", text: doomWarningMessage });
+        } else if (doomWarning !== undefined) {
+          toolResultBlocks.push({ type: "text", text: doomWarning.message });
+          pendingDoomWarning = doomWarning;
         }
 
         await this.appendMessage({
@@ -924,11 +1143,6 @@ export class TauAgent implements AgentRuntime {
           content: toolResultBlocks,
           timestamp: Date.now(),
         });
-
-        if (doomHaltMessage !== undefined) {
-          yield { type: "turn_end", reason: "doom_loop", errorCode: "DOOM_LOOP" };
-          return;
-        }
       }
 
       yield { type: "turn_end", reason: "max_turns" };
@@ -1142,4 +1356,15 @@ function appendEphemeralContext(
     });
   }
   return copy;
+}
+
+function messageListContainsText(messages: readonly Message[], needle: string): boolean {
+  for (const msg of messages) {
+    for (const block of msg.content) {
+      if (block.type === "text" && block.text.includes(needle)) {
+        return true;
+      }
+    }
+  }
+  return false;
 }

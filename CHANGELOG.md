@@ -13,6 +13,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **压缩提交前原子保护**：`SessionCompactor.compact()` 与 `TauAgent.compactNow()` 拒绝空/空白摘要（`TauError("INVALID_STATE")`）并规范归类流中断（`TauError("ABORTED")`），移除 `"(empty summary)"` 静默覆写；自动压缩遇空摘要或异常时保持原 `leafId` / `messages` / `pruner` 状态不损并沿原上下文继续当前轮。
   - **逐轮机制决策可观测性（`onDecision`）**：新增 `packages/core/src/core/decisions.ts` 导出 `HarnessDecision` v1（`prune` / `compact` / `loop` / `skipped` / `observer_error`）、`DecisionObserver`、`DecisionErrorObserver` 与 `RunDecisionReport`；在 `AgentLoopConfig` 暴露可选同步回调并在 `pruner.project()` 前生成 `turnId`（维持 `turn_start` 发出时点保护 TTFT 口径），区分 `loop(warn)` 与真正送达下轮请求的 `loop(delivered)`，观察器抛错零重入隔离并可通过 `agent.getLastDecisionReport()` 确定性读取。
   - **测试验证**：新增 `packages/core/tests/observability-halt.test.ts`（10 项全内存回归单测，全库 24 文件 154 测试与 10/10 离线 Eval 全绿）。
+- **五维分拆判题、核壳分离 `eval-core` 与可靠性反例套件（`@tau/evals`、`@tau/cli`）**（[docs/features/261213-multidim-evals-reliability.md](docs/features/261213-multidim-evals-reliability.md)）：
+  - **宿主无关 `eval-core` 物理分层**：新增 `packages/evals/src/core/`（`types.ts`、`grading.ts`、`forensics.ts`、`index.ts`，零 `@tau/core`/`@tau/agent`/`@tau/ai` 依赖），定义 `schemaVersion: 2`、`EvalRunIdentity` 五元组、`EvalTargetAdapter` / `EvalTrace`、五维判题投影（`outcome / coverage / effect / safety / budget`）、`primaryFailure` 归因、`computeEvalExitCode`（`0 / 1 / 2`）与零成本离线取证 `analyzeTraceForensics()`；新增 `packages/evals/src/tau/adapter.ts`（`TauTargetAdapter`）桥接 `TauAgent` 与 `onDecision`。
+  - **防假绿门禁与缺失遥测语义**：空必选检查集、观察器异常、零匹配 `--filter` 与非法参数一律标记不完整并退出 `2`；安全维度失败一票否决；未上报 Token/Cache 时遥测保持 `null` 并在终端与 Markdown 报表渲染 `N/A`（不回填 `0`）；兼容既有 10 例 `core` 套件与单测。
+  - **7 条 `reliability` 套件与 CLI / CI 接入**：新增 `packages/evals/src/cases/reliability.ts`（`prune-natural`、`prune-forced`、`prune-then-compact`、`loop-interleaved`、`loop-recovery`、`halt-before-write`、`deny-and-exhaust`），在 `runner.ts` 与 `tau eval` 新增 `--suite <core|reliability|all>`，并将 `--mock --suite reliability` 接入 `.github/workflows/ci.yml`。
+  - **测试与验证**：新增 `packages/evals/tests/multidim-evals.test.ts`（7 项测试覆盖五维投影、防假绿门禁、原态 `deny-and-exhaust` 解耦、离线取证与子进程退出码）；全库 25 文件 161 测试、`core` 10/10、`reliability` 7/7、CLI 打包与 WebUI 构建全绿。
 
 ## [0.3.0] - 2026-12-12
 

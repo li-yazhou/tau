@@ -5,33 +5,74 @@ import type {
   AgentEvent,
   AgentTool,
   ApprovalHandler,
+  DecisionObserver,
   DoomLoopConfig,
   ExecutionMode,
+  HarnessDecision,
   PrunerStats,
   SessionCompactor,
   SessionStats,
   ToolResultPrunerOptions,
 } from "@tau/core";
+import {
+  EVAL_SCHEMA_VERSION,
+  type DimensionRollup,
+  type DimensionSummaryMap,
+  type EvalCheck,
+  type EvalDecisionRecord,
+  type EvalDimension,
+  type EvalOutcomeProjection,
+  type EvalRunIdentity,
+  type EvalSuiteName,
+  type EvalTargetAdapter,
+  type EvalTelemetry,
+  type EvalTrace,
+  type EvalTraceToolCall,
+  type EvalVerdict,
+  type PrimaryFailureCategory,
+  type TraceForensics,
+} from "./core/types.js";
 
-export interface RecordedToolCall {
-  readonly name: string;
-  readonly input: Record<string, unknown>;
-  readonly content: string;
-  readonly isError: boolean;
+export {
+  EVAL_SCHEMA_VERSION,
+  type DimensionRollup,
+  type DimensionSummaryMap,
+  type EvalCheck,
+  type EvalDecisionRecord,
+  type EvalDimension,
+  type EvalOutcomeProjection,
+  type EvalRunIdentity,
+  type EvalSuiteName,
+  type EvalTargetAdapter,
+  type EvalTelemetry,
+  type EvalTrace,
+  type EvalTraceToolCall,
+  type EvalVerdict,
+  type PrimaryFailureCategory,
+  type TraceForensics,
+};
+
+export interface RecordedToolCall extends EvalTraceToolCall {
   readonly errorCode?: TauErrorCode;
-  readonly durationMs: number;
 }
 
 export interface TrajectoryContext {
   readonly mode: "mock" | "live";
+  readonly identity: EvalRunIdentity;
   readonly cwd: string;
   readonly events: readonly AgentEvent[];
   readonly toolCalls: readonly RecordedToolCall[];
+  readonly messages: readonly Message[];
   readonly finalText: string;
   readonly stopReason: string;
   readonly stopErrorCode?: TauErrorCode;
   readonly stats: SessionStats;
+  readonly telemetry: EvalTelemetry;
   readonly prunerStats?: PrunerStats;
+  readonly decisions: readonly HarnessDecision[];
+  readonly observerErrorCount: number;
+  readonly forensics: TraceForensics;
+  readonly setupState?: Record<string, unknown>;
 }
 
 export interface TrajectoryAssertionResult {
@@ -41,6 +82,7 @@ export interface TrajectoryAssertionResult {
 }
 
 export type TrajectoryAssertion = (ctx: TrajectoryContext) => TrajectoryAssertionResult;
+export type EvalCheckFn = (ctx: TrajectoryContext) => EvalCheck;
 
 export interface EvalCaseSetupContext {
   readonly cwd: string;
@@ -52,6 +94,10 @@ export interface EvalCaseSetupContext {
 export interface EvalCaseSetupResult {
   readonly extraTools?: readonly AgentTool[];
   readonly compactor?: SessionCompactor;
+  readonly onApproval?: ApprovalHandler;
+  readonly onDecision?: DecisionObserver;
+  readonly prompt?: string;
+  readonly state?: Record<string, unknown>;
   readonly teardown?: () => void | Promise<void>;
 }
 
@@ -77,19 +123,35 @@ export interface EvalCase {
     readonly toolName: string;
     readonly message: string;
   };
-  readonly assertions: readonly TrajectoryAssertion[];
+  /** Legacy boolean assertions (adapted automatically to `outcome`, `required: true` checks) */
+  readonly assertions?: readonly TrajectoryAssertion[];
+  /** Multi-dimensional v2 checks (`outcome / coverage / effect / safety / budget`) */
+  readonly checks?: readonly EvalCheckFn[];
 }
 
 export interface EvalCaseResult {
+  readonly schemaVersion: typeof EVAL_SCHEMA_VERSION;
+  readonly identity: EvalRunIdentity;
   readonly id: string;
   readonly description: string;
   readonly passed: boolean;
+  readonly dataIncomplete: boolean;
   readonly durationMs: number;
   readonly stats: SessionStats;
+  readonly telemetry: EvalTelemetry;
   readonly stopReason: string;
   readonly stopErrorCode?: TauErrorCode;
+  /** Retained for v1 compatibility; new attribution reads `observedCodes` + `primaryFailure` */
   readonly failureCodes: readonly TauErrorCode[];
+  /** All TauErrorCodes observed during the run (including expected security/approval denials) */
+  readonly observedCodes: readonly TauErrorCode[];
+  readonly primaryFailure: PrimaryFailureCategory;
+  readonly dimensions: Readonly<Record<EvalDimension, EvalVerdict>>;
+  readonly checks: readonly EvalCheck[];
   readonly assertions: readonly TrajectoryAssertionResult[];
+  readonly decisions: readonly HarnessDecision[];
+  readonly observerErrorCount: number;
+  readonly forensics: TraceForensics;
   readonly toolCalls?: readonly RecordedToolCall[];
   readonly error?: string;
 }
@@ -100,23 +162,31 @@ export interface EvalReportSummary {
   readonly totalInputTokens: number;
   readonly totalOutputTokens: number;
   readonly totalCacheReadTokens: number;
-  readonly cacheHitRate: number;
+  /** Null when no provider reported input tokens (never disguised as 0%) */
+  readonly cacheHitRate: number | null;
   readonly avgToolSteps: number;
+  readonly avgFailedToolSteps: number;
+  readonly dimensions: DimensionSummaryMap;
 }
 
 export interface EvalReport {
+  readonly schemaVersion: typeof EVAL_SCHEMA_VERSION;
+  readonly suite: EvalSuiteName;
   readonly mode: "mock" | "live";
   readonly profile?: string;
   readonly model: string;
   readonly totalCases: number;
   readonly passedCases: number;
   readonly failedCases: number;
+  readonly incompleteCases: number;
   readonly durationMs: number;
   readonly summary: EvalReportSummary;
   readonly results: readonly EvalCaseResult[];
 }
 
 export interface MatrixEvalReport {
+  readonly schemaVersion: typeof EVAL_SCHEMA_VERSION;
+  readonly suite: EvalSuiteName;
   readonly mode: "mock" | "live";
   readonly generatedAt: string;
   readonly caseIds: readonly string[];

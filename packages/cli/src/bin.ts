@@ -17,6 +17,7 @@ import { startTauHttpServer, type StartTauHttpServerOptions } from "./surfaces/s
 
 export interface EvalCommandOptions {
   readonly mode: "mock" | "live";
+  readonly suite?: "core" | "reliability" | "all";
   readonly filter?: string;
   readonly profiles?: string;
   readonly outputMd?: string;
@@ -56,6 +57,16 @@ function parsePortOption(value: string): number {
   return parsed;
 }
 
+function parseEvalSuiteOption(value: string): "core" | "reliability" | "all" {
+  const normalized = value.trim().toLowerCase();
+  if (normalized === "core" || normalized === "reliability" || normalized === "all") {
+    return normalized;
+  }
+  throw new InvalidArgumentError(
+    `Expected "core", "reliability", or "all", received "${value}".`
+  );
+}
+
 async function runEvalSubcommand(options: EvalCommandOptions): Promise<number> {
   const repoRoot = resolveTauRepoRoot();
   if (!repoRoot) {
@@ -70,6 +81,9 @@ async function runEvalSubcommand(options: EvalCommandOptions): Promise<number> {
   const localTsx = join(repoRoot, "node_modules", ".bin", "tsx");
   const cmd = existsSync(localTsx) ? localTsx : "tsx";
   const args = [runnerPath, options.mode === "live" ? "--live" : "--mock"];
+  if (options.suite) {
+    args.push(`--suite=${options.suite}`);
+  }
   if (options.filter) {
     args.push(`--filter=${options.filter}`);
   }
@@ -195,6 +209,11 @@ export function createCliProgram(handlers: CliCommandHandlers = {}): Command {
     .description("Run Tau trajectory evaluation suite or multi-model profile matrix")
     .option("--mock", "Run deterministic offline replay evaluations (default)", false)
     .option("--live", "Run live LLM evaluations using configured provider", false)
+    .option(
+      "--suite <name>",
+      "Eval suite to run: core (default), reliability, or all",
+      parseEvalSuiteOption
+    )
     .option("--filter <substring>", "Filter eval cases by case id substring")
     .option("--profiles <list>", "Comma-separated model profiles for multi-model matrix comparison")
     .option("--output-md <path>", "Write Markdown evaluation report to file")
@@ -204,6 +223,7 @@ export function createCliProgram(handlers: CliCommandHandlers = {}): Command {
       async (opts: {
         mock: boolean;
         live: boolean;
+        suite?: "core" | "reliability" | "all";
         filter?: string;
         profiles?: string;
         outputMd?: string;
@@ -213,6 +233,7 @@ export function createCliProgram(handlers: CliCommandHandlers = {}): Command {
         const mode: "mock" | "live" = opts.live ? "live" : "mock";
         const exitCode = await onEval({
           mode,
+          ...(opts.suite ? { suite: opts.suite } : {}),
           ...(opts.filter ? { filter: opts.filter } : {}),
           ...(opts.profiles ? { profiles: opts.profiles } : {}),
           ...(opts.outputMd ? { outputMd: opts.outputMd } : {}),

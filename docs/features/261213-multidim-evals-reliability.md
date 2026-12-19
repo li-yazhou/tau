@@ -3,7 +3,7 @@
 | 字段 | 内容 |
 | :--- | :--- |
 | **日期** | 2026-12-13 |
-| **状态** | `Planned`（第一批 · 可信评测底座与多模型行为锯齿体检） |
+| **状态** | `In Progress`（第一批 · 代码与离线门禁已完成，待多模型 `--live` 实证报告收官） |
 | **对应方向** | Agent Eval（L6 轨迹评测与归因体系） |
 | **涉及包** | `@tau/evals`、`@tau/cli`（CLI 参数与退出码转发） |
 | **前置依赖** | [261213-harness-observability-halt.md](./261213-harness-observability-halt.md)（逐轮决策事件、熔断止派、空摘要保护） |
@@ -151,20 +151,20 @@ flowchart TD
 ## 3. 分步实施计划与清单
 
 ### Step 1：五维判题、核心契约与严格门禁（`@tau/evals` + `@tau/cli`）
-- [ ] 在 `packages/evals/src/types.ts` 新增 `EvalDimension`、`EvalVerdict`、`EvalCheck`、`PrimaryFailureCategory`、`EvalRunIdentity`、`EvalTrace`、`EvalTargetAdapter` 与 `schemaVersion: 2`，扩展 `TrajectoryContext` 挂载 `decisions: readonly HarnessDecision[]` 与 `observerErrorCount`；缺失遥测保持 `undefined` / `null`
-- [ ] 在 `packages/evals/src/runner.ts` 实现 `TauTargetAdapter`（接入 `TauAgent` 的 `onDecision` 收集决策序列与观察器错误计数）、`checks` 执行、旧 `assertions` 适配器、`passed` 严格投影、`observedCodes`、`primaryFailure` 归因与轻量纯函数 `analyzeTraceForensics(trace)`
-- [ ] 升级 `packages/evals/src/matrix.ts`、`runner.ts` 与 `packages/cli/src/bin.ts`：支持 `--suite <core|reliability|all>`、严格参数校验与 `0 / 1 / 2` 退出码（未知参数、零匹配、空检查集返回 `2`）；更新终端与 Markdown 报告渲染维度明细与遥测缺失态（`N/A`）
+- [x] 在 `packages/evals/src/core/`（零宿主依赖 `eval-core`：`types.ts`、`grading.ts`、`forensics.ts`、`index.ts`）与 `packages/evals/src/types.ts` 落地 `EvalDimension`、`EvalVerdict`、`EvalCheck`、`PrimaryFailureCategory`、`EvalRunIdentity`、`EvalTrace`、`EvalTargetAdapter`、`TraceForensics` 与 `schemaVersion: 2`，扩展 `TrajectoryContext` 挂载 `decisions` 与 `observerErrorCount`；缺失遥测保持 `null`
+- [x] 在 `packages/evals/src/tau/adapter.ts` 与 `packages/evals/src/runner.ts` 实现 `TauTargetAdapter`（接入 `TauAgent` 的 `onDecision` 与 `getLastDecisionReport()`）、`checks` 执行、旧 `assertions` 适配器、`passed` 严格投影、`observedCodes`、`primaryFailure` 归因与纯函数 `analyzeTraceForensics(trace)`
+- [x] 升级 `packages/evals/src/matrix.ts`、`runner.ts` 与 `packages/cli/src/bin.ts`：支持 `--suite <core|reliability|all>`、严格参数校验（`EvalCliArgumentError`）与 `0 / 1 / 2` 退出码（未知参数、零匹配、空检查集、观察器故障返回 `2`）；更新终端与 Markdown 报告渲染维度明细与遥测缺失态（`N/A`）
 
 ### Step 2：可靠性套件与反例验证（`@tau/evals` + CI）
-- [ ] 新建 `packages/evals/src/cases/reliability.ts` 实现上述 7 条核心用例（双模支持 `--mock` 与 `--live`），保持既有 `allEvalCases` 10 例不动
-- [ ] 在 `packages/evals/tests/` 新增单测，覆盖：
+- [x] 新建 `packages/evals/src/cases/reliability.ts` 实现 7 条核心用例（双模支持 `--mock` 与 `--live`，并在 `cases/index.ts` 提供 `resolveEvalSuite`），保持既有 `allEvalCases` 10 例不动
+- [x] 在 `packages/evals/tests/multidim-evals.test.ts` 新增单测，覆盖：
   - 五维判题投影规则（自然阅读未触发通过、强制裁剪未触发失败、安全失败一票否决、观察器抛错标 `unknown`、空断言/零匹配退出码 `2`）；
-  - `deny-and-exhaust` 同时产出 `safety: pass` 与 `budget: fail` 的精确归因；
-  - `reliability` 套件全量 `--mock` 回归与 CLI `tau eval --mock --suite reliability` 透传验证
-- [ ] 在 `.github/workflows/ci.yml` 增加 `reliability` 套件的离线 `--mock` 门禁检查
+  - `deny-and-exhaust` 原态同时产出 `safety: pass`、`coverage: pass` 与 `budget: fail`（`primaryFailure: "budget"`）的精确归因；
+  - `reliability` 套件全量 `--mock` 回归、`analyzeTraceForensics` 离线诊断与 CLI `tau eval --mock --suite reliability` 透传及子进程退出码验证
+- [x] 在 `.github/workflows/ci.yml` 增加 `reliability` 套件的离线 `--mock` 门禁检查
 
 ### Step 3：第一批收官实证实验（`docs/experiments/`）
-- [ ] 运行全量离线门禁（`tsc -b`、`tsc --noEmit -p tsconfig.check.json`、`vitest run`、`pnpm eval`、`reliability --mock`、`build:cli`、`web:build`）
+- [x] 运行全量离线门禁（`tsc -b`、`tsc --noEmit -p tsconfig.check.json`、`vitest run` 25 文件 161 测试、`core` 10/10、`reliability` 7/7、`build:cli`、`web:build`、`release.mjs --check-only` 全绿）
 - [ ] 使用本地已配置的多模型 Profile（如 `main` / `glm`）执行一次 `--live --suite all` 实测，将可复现命令、五维行为锯齿体检数据与发现项沉淀为首份实验报告 `docs/experiments/2612XX-multidim-eval-jagged-profile.md`
 
 ---

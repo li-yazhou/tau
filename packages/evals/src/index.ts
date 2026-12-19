@@ -1,5 +1,39 @@
-export { allEvalCases, codingBasicCases, v030SuiteCases } from "./cases/index.js";
 export {
+  allEvalCases,
+  codingBasicCases,
+  createDenyAndExhaustCase,
+  reliabilityEvalCases,
+  resolveEvalSuite,
+  v030SuiteCases,
+} from "./cases/index.js";
+export {
+  analyzeTraceForensics,
+  computeEvalExitCode,
+  EVAL_DIMENSIONS,
+  EVAL_SCHEMA_VERSION,
+  projectEvalOutcome,
+  rollupDimensionVerdicts,
+  summarizeDimensionRollups,
+  type DimensionRollup,
+  type DimensionSummaryMap,
+  type EvalCheck,
+  type EvalDecisionRecord,
+  type EvalDimension,
+  type EvalOutcomeProjection,
+  type EvalRunIdentity,
+  type EvalSuiteName,
+  type EvalTargetAdapter,
+  type EvalTelemetry,
+  type EvalTrace,
+  type EvalTraceToolCall,
+  type EvalVerdict,
+  type PrimaryFailureCategory,
+  type ProjectEvalOutcomeParams,
+  type TraceForensics,
+} from "./core/index.js";
+export {
+  EvalCliArgumentError,
+  formatDimensionsTag,
   formatEvalMarkdownReport,
   formatMatrixMarkdownReport,
   parseEvalCliArgs,
@@ -15,6 +49,11 @@ export {
   type RunEvalMatrixOptions,
   type RunEvalSuiteOptions,
 } from "./runner.js";
+export {
+  TauTargetAdapter,
+  type TauAdapterRunInput,
+  type TauEvalTrace,
+} from "./tau/adapter.js";
 export {
   expectEventType,
   expectFileContains,
@@ -34,6 +73,7 @@ export {
   type EvalCaseResult,
   type EvalCaseSetupContext,
   type EvalCaseSetupResult,
+  type EvalCheckFn,
   type EvalReport,
   type EvalReportSummary,
   type MatrixEvalReport,

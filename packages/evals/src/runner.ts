@@ -3,41 +3,37 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { LLMProvider, TauErrorCode } from "@tau/ai";
+import { resolveRuntimeConfig } from "@tau/agent";
+import { resolveEvalSuite } from "./cases/index.js";
+import { analyzeTraceForensics } from "./core/forensics.js";
+import { computeEvalExitCode, projectEvalOutcome } from "./core/grading.js";
+import { EVAL_SCHEMA_VERSION } from "./core/types.js";
 import {
-  getTauErrorCode,
-  ReplayProvider,
-  SessionTracer,
-  TauAgent,
-  type AgentEvent,
-} from "@tau/core";
-import {
-  createBashTool,
-  createToolResultExternalizer,
-  editTool,
-  globTool,
-  grepTool,
-  LocalExecutor,
-  readTool,
-  resolveRuntimeConfig,
-  writeTool,
-} from "@tau/agent";
-import { allEvalCases } from "./cases/index.js";
-import {
+  EvalCliArgumentError,
+  formatDimensionsTag,
   formatEvalMarkdownReport,
   formatMatrixMarkdownReport,
   parseEvalCliArgs,
   summarizeEvalResults,
 } from "./matrix.js";
+import { TauTargetAdapter } from "./tau/adapter.js";
 import type {
   EvalCase,
   EvalCaseResult,
+  EvalCheck,
   EvalReport,
+  EvalRunIdentity,
+  EvalSuiteName,
   MatrixEvalReport,
-  RecordedToolCall,
+  TrajectoryAssertionResult,
+  TrajectoryContext,
 } from "./types.js";
 
 export interface RunEvalSuiteOptions {
   readonly mode: "mock" | "live";
+  readonly suite?: EvalSuiteName;
+  readonly variant?: string;
+  readonly runNumber?: number;
   readonly provider?: LLMProvider;
   readonly model?: string;
   readonly profile?: string;
@@ -53,186 +49,181 @@ export interface MatrixProfileTarget {
 
 export interface RunEvalMatrixOptions {
   readonly mode: "mock" | "live";
+  readonly suite?: EvalSuiteName;
+  readonly variant?: string;
+  readonly runNumber?: number;
   readonly targets: readonly MatrixProfileTarget[];
   readonly filter?: string;
+}
+
+const defaultTauAdapter = new TauTargetAdapter();
+
+function adaptAssertionToCheck(result: TrajectoryAssertionResult): EvalCheck {
+  return {
+    id: result.name,
+    dimension: "outcome",
+    verdict: result.passed ? "pass" : "fail",
+    required: true,
+    message: result.message,
+    evidenceRefs: [],
+  };
+}
+
+function checkToLegacyAssertion(check: EvalCheck): TrajectoryAssertionResult {
+  return {
+    name: `[${check.dimension}] ${check.id}`,
+    passed: check.verdict === "pass" || (!check.required && check.verdict === "not_exercised"),
+    message: check.message,
+  };
 }
 
 export async function runEvalCase(
   evalCase: EvalCase,
   options: RunEvalSuiteOptions
 ): Promise<EvalCaseResult> {
-  const startMs = Date.now();
   const workDir = mkdtempSync(join(tmpdir(), `tau-eval-${evalCase.id}-`));
   const resolvedModel = options.model ?? (options.mode === "mock" ? "replay-mock" : "live");
-  const tracer = new SessionTracer({
-    sessionId: `eval:${evalCase.id}`,
+  const identity: EvalRunIdentity = {
+    suite: options.suite ?? "core",
+    caseId: evalCase.id,
+    variant: options.variant ?? "default",
     model: resolvedModel,
-  });
+    runNumber: options.runNumber ?? 1,
+  };
 
   let teardown: (() => void | Promise<void>) | undefined;
-
   try {
-    const setupResult = await evalCase.setup(workDir, {
-      cwd: workDir,
-      mode: options.mode,
-      ...(options.provider ? { provider: options.provider } : {}),
-      model: resolvedModel,
-    });
-    teardown = setupResult?.teardown;
-
-    const provider =
-      options.mode === "mock"
-        ? new ReplayProvider(evalCase.mockTurns)
-        : options.provider;
-
-    if (!provider) {
-      throw new Error("Live eval mode requires a configured LLMProvider");
-    }
-
-    const tools = [
-      readTool,
-      globTool,
-      grepTool,
-      writeTool,
-      editTool,
-      createBashTool({ executor: new LocalExecutor() }),
-      ...(setupResult?.extraTools ?? []),
-    ];
-
-    const approvalOutcome = evalCase.approvalPolicy ?? "allow_once";
-    const prunerConfig =
-      evalCase.pruner === false
-        ? false
-        : {
-            externalizer: createToolResultExternalizer(workDir),
-            ...(evalCase.pruner ?? {}),
-          };
-
-    const agent = new TauAgent({
-      provider,
-      model: resolvedModel,
-      ...(options.profile ? { profile: options.profile } : {}),
-      cwd: workDir,
-      tools,
-      maxTurns: evalCase.maxTurns ?? 8,
-      mode: evalCase.executionMode ?? "code",
-      pruner: prunerConfig,
-      ...(setupResult?.compactor ? { compactor: setupResult.compactor } : {}),
-      ...(evalCase.doomLoop !== undefined ? { doomLoop: evalCase.doomLoop } : {}),
-      security: {
-        onApproval: evalCase.onApproval ?? (async () => approvalOutcome),
+    const trace = await defaultTauAdapter.runCase(
+      {
+        evalCase,
+        mode: options.mode,
+        identity,
+        ...(options.provider ? { provider: options.provider } : {}),
+        ...(options.profile ? { profile: options.profile } : {}),
       },
-      systemPrompt:
-        evalCase.systemPrompt ??
-        "You are Tau running in an automated coding evaluation workspace. Use glob/grep/read before edit, verify changes with bash when requested, and respect all safety policies.",
+      workDir
+    );
+    teardown = trace.teardown;
+
+    const forensics = analyzeTraceForensics(trace);
+
+    const observedCodeSet = new Set<TauErrorCode>();
+    if (trace.stopErrorCode) {
+      observedCodeSet.add(trace.stopErrorCode);
+    }
+    for (const tc of trace.toolCalls) {
+      if (tc.isError && tc.errorCode) {
+        observedCodeSet.add(tc.errorCode);
+      }
+    }
+    const observedCodes = [...observedCodeSet];
+
+    if (trace.runtimeError) {
+      const projection = projectEvalOutcome({
+        checks: [],
+        observerErrorCount: trace.observerErrorCount,
+        stopReason: trace.stopReason,
+        ...(trace.stopErrorCode ? { stopErrorCode: trace.stopErrorCode } : {}),
+        runtimeError: trace.runtimeError,
+      });
+      return {
+        schemaVersion: EVAL_SCHEMA_VERSION,
+        identity,
+        id: evalCase.id,
+        description: evalCase.description,
+        passed: false,
+        dataIncomplete: projection.dataIncomplete,
+        durationMs: trace.durationMs,
+        stats: trace.stats,
+        telemetry: trace.telemetry,
+        stopReason: trace.stopReason,
+        ...(trace.stopErrorCode ? { stopErrorCode: trace.stopErrorCode } : {}),
+        failureCodes: observedCodes,
+        observedCodes,
+        primaryFailure: projection.primaryFailure,
+        dimensions: projection.dimensions,
+        checks: [],
+        assertions: [],
+        decisions: trace.decisions,
+        observerErrorCount: trace.observerErrorCount,
+        forensics,
+        toolCalls: trace.toolCalls,
+        error: trace.runtimeError,
+      };
+    }
+
+    const ctx: TrajectoryContext = {
+      mode: options.mode,
+      identity,
+      cwd: workDir,
+      events: trace.events,
+      toolCalls: trace.toolCalls,
+      messages: trace.messages,
+      finalText: trace.finalText,
+      stopReason: trace.stopReason,
+      ...(trace.stopErrorCode ? { stopErrorCode: trace.stopErrorCode } : {}),
+      stats: trace.stats,
+      telemetry: trace.telemetry,
+      ...(trace.prunerStats ? { prunerStats: trace.prunerStats } : {}),
+      decisions: trace.decisions,
+      observerErrorCount: trace.observerErrorCount,
+      forensics,
+      ...(trace.setupState ? { setupState: trace.setupState } : {}),
+    };
+
+    const legacyAssertionResults = (evalCase.assertions ?? []).map((fn) => fn(ctx));
+    const adaptedChecks = legacyAssertionResults.map(adaptAssertionToCheck);
+    const nativeChecks = (evalCase.checks ?? []).map((fn) => fn(ctx));
+    const rawChecks: EvalCheck[] = [...adaptedChecks, ...nativeChecks];
+
+    // If observer failed during the run, mark decision-dependent checks as `unknown`
+    const checks: EvalCheck[] =
+      trace.observerErrorCount > 0
+        ? rawChecks.map((check) =>
+            check.dimension === "coverage" || check.dimension === "effect"
+              ? {
+                  ...check,
+                  verdict: "unknown",
+                  message: `Observer error(s) (${trace.observerErrorCount}) invalidated mechanism evidence: ${check.message}`,
+                }
+              : check
+          )
+        : rawChecks;
+
+    const projection = projectEvalOutcome({
+      checks,
+      observerErrorCount: trace.observerErrorCount,
+      stopReason: trace.stopReason,
+      ...(trace.stopErrorCode ? { stopErrorCode: trace.stopErrorCode } : {}),
     });
 
-    const events: AgentEvent[] = [];
-    const pendingInputs = new Map<string, Record<string, unknown>>();
-    const toolCalls: RecordedToolCall[] = [];
-    let stopReason = "unknown";
-    let stopErrorCode: TauErrorCode | undefined;
-    let steeredOnce = false;
-
-    for await (const event of agent.run(evalCase.prompt)) {
-      events.push(event);
-      tracer.observe(event);
-
-      if (event.type === "tool_start") {
-        pendingInputs.set(event.toolUseId, event.input);
-        if (
-          !steeredOnce &&
-          evalCase.steerOnToolCall &&
-          event.name === evalCase.steerOnToolCall.toolName
-        ) {
-          steeredOnce = true;
-          agent.steer(evalCase.steerOnToolCall.message);
-        }
-      } else if (event.type === "tool_end") {
-        toolCalls.push({
-          name: event.name,
-          input: pendingInputs.get(event.toolUseId) ?? {},
-          content: event.result.content,
-          isError: Boolean(event.result.isError),
-          ...(event.result.errorCode ? { errorCode: event.result.errorCode } : {}),
-          durationMs: event.durationMs,
-        });
-      } else if (event.type === "turn_end") {
-        stopReason = event.reason;
-        if (event.errorCode) {
-          stopErrorCode = event.errorCode;
-        }
-      }
-    }
-
-    const messages = agent.getMessages();
-    let finalText = "";
-    for (let i = messages.length - 1; i >= 0; i--) {
-      const m = messages[i];
-      if (!m || m.role !== "assistant") continue;
-      const text = m.content
-        .filter((b): b is Extract<typeof b, { type: "text" }> => b.type === "text")
-        .map((b) => b.text)
-        .join("\n")
-        .trim();
-      if (text) {
-        finalText = text;
-        break;
-      }
-    }
-
-    const stats = tracer.getStats();
-    const prunerStats = agent.getPruner()?.getStats();
-    const ctx = {
-      mode: options.mode,
-      cwd: workDir,
-      events,
-      toolCalls,
-      finalText,
-      stopReason,
-      ...(stopErrorCode ? { stopErrorCode } : {}),
-      stats,
-      ...(prunerStats ? { prunerStats } : {}),
-    };
-
-    const assertions = evalCase.assertions.map((check) => check(ctx));
-    const passed = assertions.every((a) => a.passed);
-
-    const failureCodeSet = new Set<TauErrorCode>();
-    if (stopErrorCode) {
-      failureCodeSet.add(stopErrorCode);
-    }
-    for (const tc of toolCalls) {
-      if (tc.isError && tc.errorCode) {
-        failureCodeSet.add(tc.errorCode);
-      }
-    }
+    const assertions: TrajectoryAssertionResult[] =
+      legacyAssertionResults.length > 0
+        ? [...legacyAssertionResults, ...nativeChecks.map(checkToLegacyAssertion)]
+        : checks.map(checkToLegacyAssertion);
 
     return {
+      schemaVersion: EVAL_SCHEMA_VERSION,
+      identity,
       id: evalCase.id,
       description: evalCase.description,
-      passed,
-      durationMs: Date.now() - startMs,
-      stats,
-      stopReason,
-      ...(stopErrorCode ? { stopErrorCode } : {}),
-      failureCodes: [...failureCodeSet],
+      passed: projection.passed,
+      dataIncomplete: projection.dataIncomplete,
+      durationMs: trace.durationMs,
+      stats: trace.stats,
+      telemetry: trace.telemetry,
+      stopReason: trace.stopReason,
+      ...(trace.stopErrorCode ? { stopErrorCode: trace.stopErrorCode } : {}),
+      failureCodes: observedCodes,
+      observedCodes,
+      primaryFailure: projection.primaryFailure,
+      dimensions: projection.dimensions,
+      checks,
       assertions,
-      toolCalls,
-    };
-  } catch (err) {
-    const errCode = getTauErrorCode(err);
-    return {
-      id: evalCase.id,
-      description: evalCase.description,
-      passed: false,
-      durationMs: Date.now() - startMs,
-      stats: tracer.getStats(),
-      stopReason: "error",
-      ...(errCode ? { stopErrorCode: errCode } : {}),
-      failureCodes: errCode ? [errCode] : [],
-      assertions: [],
-      error: err instanceof Error ? err.message : String(err),
+      decisions: trace.decisions,
+      observerErrorCount: trace.observerErrorCount,
+      forensics,
+      toolCalls: trace.toolCalls,
     };
   } finally {
     try {
@@ -248,23 +239,28 @@ export async function runEvalSuite(
   options: RunEvalSuiteOptions
 ): Promise<EvalReport> {
   const startMs = Date.now();
+  const suite = options.suite ?? "core";
   const selected = options.filter
     ? cases.filter((c) => c.id.includes(options.filter!))
     : cases;
 
   const results: EvalCaseResult[] = [];
   for (const evalCase of selected) {
-    results.push(await runEvalCase(evalCase, options));
+    results.push(await runEvalCase(evalCase, { ...options, suite }));
   }
 
   const passedCases = results.filter((r) => r.passed).length;
+  const incompleteCases = results.filter((r) => r.dataIncomplete).length;
   return {
+    schemaVersion: EVAL_SCHEMA_VERSION,
+    suite,
     mode: options.mode,
     ...(options.profile ? { profile: options.profile } : {}),
     model: options.model ?? (options.mode === "mock" ? "replay-mock" : "live"),
     totalCases: results.length,
     passedCases,
     failedCases: results.length - passedCases,
+    incompleteCases,
     durationMs: Date.now() - startMs,
     summary: summarizeEvalResults(results),
     results,
@@ -275,6 +271,7 @@ export async function runEvalMatrix(
   cases: readonly EvalCase[],
   options: RunEvalMatrixOptions
 ): Promise<MatrixEvalReport> {
+  const suite = options.suite ?? "core";
   const selected = options.filter
     ? cases.filter((c) => c.id.includes(options.filter!))
     : cases;
@@ -283,6 +280,9 @@ export async function runEvalMatrix(
   for (const target of options.targets) {
     const report = await runEvalSuite(selected, {
       mode: options.mode,
+      suite,
+      ...(options.variant ? { variant: options.variant } : {}),
+      ...(options.runNumber !== undefined ? { runNumber: options.runNumber } : {}),
       profile: target.profile,
       model: target.model,
       ...(target.provider ? { provider: target.provider } : {}),
@@ -291,6 +291,8 @@ export async function runEvalMatrix(
   }
 
   return {
+    schemaVersion: EVAL_SCHEMA_VERSION,
+    suite,
     mode: options.mode,
     generatedAt: new Date().toISOString(),
     caseIds: selected.map((c) => c.id),
@@ -298,23 +300,43 @@ export async function runEvalMatrix(
   };
 }
 
+function checkGlyph(verdict: EvalCheck["verdict"]): string {
+  switch (verdict) {
+    case "pass":
+      return "✓";
+    case "fail":
+      return "✗";
+    case "not_exercised":
+      return "·";
+    case "unknown":
+      return "?";
+  }
+}
+
 export function formatEvalReport(
   report: EvalReport,
   options: { readonly verbose?: boolean } = {}
 ): string {
   const profilePart = report.profile ? `profile: ${report.profile}, ` : "";
+  const incompletePart =
+    report.incompleteCases > 0 ? `, incomplete: ${report.incompleteCases}` : "";
+  const cachePart =
+    report.summary.cacheHitRate === null
+      ? "N/A"
+      : `${(report.summary.cacheHitRate * 100).toFixed(1)}%`;
   const lines: string[] = [
-    `Tau Trajectory Evals [${report.mode}] (${profilePart}model: ${report.model})`,
-    `Passed: ${report.passedCases}/${report.totalCases} in ${report.durationMs}ms`,
+    `Tau Trajectory Evals [${report.mode} | suite: ${report.suite}] (${profilePart}model: ${report.model})`,
+    `Passed: ${report.passedCases}/${report.totalCases}${incompletePart} in ${report.durationMs}ms (cache hit: ${cachePart})`,
     "",
   ];
 
   for (const res of report.results) {
-    const icon = res.passed ? "PASS" : "FAIL";
-    const codeTag =
-      !res.passed && res.failureCodes.length > 0 ? ` [${res.failureCodes.join(",")}]` : "";
+    const icon = res.dataIncomplete ? "INCOMPLETE" : res.passed ? "PASS" : "FAIL";
+    const failureTag =
+      !res.passed && res.primaryFailure !== "none" ? ` [primary:${res.primaryFailure}]` : "";
+    const dimTag = `[${formatDimensionsTag(res.dimensions)}]`;
     lines.push(
-      `[${icon}] ${res.id} (${res.durationMs}ms, ${res.stats.turnCount} turn(s), ${res.stats.toolCallCount} tool call(s))${codeTag}`
+      `[${icon}] ${res.id} ${dimTag} (${res.durationMs}ms, ${res.stats.turnCount} turn(s), ${res.stats.toolCallCount} tool call(s))${failureTag}`
     );
     if (res.error) {
       lines.push(`  ERROR: ${res.error}`);
@@ -327,8 +349,15 @@ export function formatEvalReport(
         );
       }
     }
-    for (const a of res.assertions) {
-      lines.push(`  ${a.passed ? "✓" : "✗"} ${a.name} — ${a.message}`);
+    if (res.checks.length > 0) {
+      for (const c of res.checks) {
+        const reqTag = c.required ? "" : " (obs)";
+        lines.push(`  ${checkGlyph(c.verdict)} [${c.dimension}${reqTag}] ${c.id} — ${c.message}`);
+      }
+    } else {
+      for (const a of res.assertions) {
+        lines.push(`  ${a.passed ? "✓" : "✗"} ${a.name} — ${a.message}`);
+      }
     }
   }
 
@@ -353,75 +382,108 @@ const isDirectExecution =
   process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 
 if (isDirectExecution) {
-  const parsed = parseEvalCliArgs(process.argv.slice(2));
+  let parsed: ReturnType<typeof parseEvalCliArgs>;
+  try {
+    parsed = parseEvalCliArgs(process.argv.slice(2));
+  } catch (err) {
+    console.error(`[tau:eval] ${err instanceof Error ? err.message : String(err)}`);
+    process.exit(err instanceof EvalCliArgumentError ? err.exitCode : 2);
+  }
+
+  const suite = parsed.suite ?? "core";
+  const suiteCases = resolveEvalSuite(suite);
+  const selectedCases = parsed.filter
+    ? suiteCases.filter((c) => c.id.includes(parsed.filter!))
+    : suiteCases;
+
+  if (selectedCases.length === 0) {
+    console.error(
+      `[tau:eval] No eval cases matched (suite="${suite}"${parsed.filter ? `, filter="${parsed.filter}"` : ""}).`
+    );
+    process.exit(2);
+  }
 
   void (async () => {
-    if (parsed.profiles.length > 0) {
-      let targets: MatrixProfileTarget[];
-      if (parsed.mode === "live") {
-        const runtime = loadLiveRuntime();
-        targets = parsed.profiles.map((profileName) => {
-          const resolved = runtime.models.resolve(profileName);
-          return {
-            profile: resolved.profile ?? profileName,
-            model: resolved.model,
-            provider: resolved.provider,
-          };
+    try {
+      if (parsed.profiles.length > 0) {
+        let targets: MatrixProfileTarget[];
+        if (parsed.mode === "live") {
+          const runtime = loadLiveRuntime();
+          targets = parsed.profiles.map((profileName) => {
+            const resolved = runtime.models.resolve(profileName);
+            return {
+              profile: resolved.profile ?? profileName,
+              model: resolved.model,
+              provider: resolved.provider,
+            };
+          });
+        } else {
+          targets = parsed.profiles.map((profileName) => ({
+            profile: profileName,
+            model: `replay-mock:${profileName}`,
+          }));
+        }
+
+        const matrix = await runEvalMatrix(selectedCases, {
+          mode: parsed.mode,
+          suite,
+          targets,
         });
-      } else {
-        targets = parsed.profiles.map((profileName) => ({
-          profile: profileName,
-          model: `replay-mock:${profileName}`,
-        }));
+
+        const markdown = formatMatrixMarkdownReport(matrix);
+        console.log(markdown);
+
+        if (parsed.outputMd) {
+          writeReportFile(parsed.outputMd, `${markdown}\n`);
+        }
+        if (parsed.outputJson) {
+          writeReportFile(parsed.outputJson, `${JSON.stringify(matrix, null, 2)}\n`);
+        }
+
+        const exitCode = computeEvalExitCode({
+          totalCases: matrix.caseIds.length,
+          failedCases: matrix.runs.reduce((acc, r) => acc + r.failedCases, 0),
+          incompleteCases: matrix.runs.reduce((acc, r) => acc + r.incompleteCases, 0),
+        });
+        if (exitCode !== 0) {
+          process.exit(exitCode);
+        }
+        return;
       }
 
-      const matrix = await runEvalMatrix(allEvalCases, {
+      const live = parsed.mode === "live" ? loadLiveRuntime().defaultModel : undefined;
+      const report = await runEvalSuite(selectedCases, {
         mode: parsed.mode,
-        targets,
-        ...(parsed.filter ? { filter: parsed.filter } : {}),
+        suite,
+        ...(live
+          ? {
+              provider: live.provider,
+              model: live.model,
+              ...(live.profile ? { profile: live.profile } : {}),
+            }
+          : {}),
       });
 
-      const markdown = formatMatrixMarkdownReport(matrix);
-      console.log(markdown);
+      console.log(formatEvalReport(report, { verbose: parsed.verbose }));
 
       if (parsed.outputMd) {
-        writeReportFile(parsed.outputMd, `${markdown}\n`);
+        writeReportFile(parsed.outputMd, `${formatEvalMarkdownReport(report)}\n`);
       }
       if (parsed.outputJson) {
-        writeReportFile(parsed.outputJson, `${JSON.stringify(matrix, null, 2)}\n`);
+        writeReportFile(parsed.outputJson, `${JSON.stringify(report, null, 2)}\n`);
       }
 
-      const anyFailed = matrix.runs.some((r) => r.failedCases > 0);
-      if (anyFailed) {
-        process.exit(1);
+      const exitCode = computeEvalExitCode({
+        totalCases: report.totalCases,
+        failedCases: report.failedCases,
+        incompleteCases: report.incompleteCases,
+      });
+      if (exitCode !== 0) {
+        process.exit(exitCode);
       }
-      return;
-    }
-
-    const live = parsed.mode === "live" ? loadLiveRuntime().defaultModel : undefined;
-    const report = await runEvalSuite(allEvalCases, {
-      mode: parsed.mode,
-      ...(live
-        ? {
-            provider: live.provider,
-            model: live.model,
-            ...(live.profile ? { profile: live.profile } : {}),
-          }
-        : {}),
-      ...(parsed.filter ? { filter: parsed.filter } : {}),
-    });
-
-    console.log(formatEvalReport(report, { verbose: parsed.verbose }));
-
-    if (parsed.outputMd) {
-      writeReportFile(parsed.outputMd, `${formatEvalMarkdownReport(report)}\n`);
-    }
-    if (parsed.outputJson) {
-      writeReportFile(parsed.outputJson, `${JSON.stringify(report, null, 2)}\n`);
-    }
-
-    if (report.failedCases > 0) {
-      process.exit(1);
+    } catch (err) {
+      console.error(`[tau:eval] Fatal eval runner error: ${err instanceof Error ? err.message : String(err)}`);
+      process.exit(2);
     }
   })();
 }

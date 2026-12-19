@@ -35,7 +35,7 @@ A minimal, strictly-typed, hackable **agent harness** for understanding agent in
 ```text
    TAU  v0.3.0 · the full loop · sandbox: seatbelt
 
-  model   deepseek-v4.1-flash:1017 [main] (https://ollama.com/v1)
+  model   deepseek-v4.1-flash:1214 [main] (https://ollama.com/v1)
   tools   read, glob, grep, write, edit, bash, delegate_explore, web_search, web_fetch, load_skill, todo_write, ask_user
   loaded  1 instruction · 0 skills · 0 extensions · 0 mcp · 0 msgs (.tau/session.jsonl)
   help    /model /context /stats /tools /skills /plan /code /backups /undo /grants /tree /compact /exit · @img · Ctrl+C abort
@@ -72,7 +72,7 @@ Edit `.env` for your model provider (`.env` is gitignored):
 ```dotenv
 # Option 1: Ollama Cloud (default in .env.example)
 TAU_PROVIDER=ollama-cloud
-TAU_MODEL=deepseek-v4.1-flash:1017
+TAU_MODEL=deepseek-v4.1-flash:1214
 OLLAMA_API_KEY=your-key
 
 # Option 2: Any OpenAI / OpenAI-compatible API (OpenAI, DeepSeek, OpenRouter, local Ollama, etc.)

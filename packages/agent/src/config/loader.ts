@@ -28,13 +28,13 @@ export const PROVIDER_PRESETS: Readonly<Record<string, ProviderPreset>> = {
   "ollama-cloud": {
     baseUrl: "https://ollama.com/v1",
     apiKeyEnvs: ["OLLAMA_API_KEY", "OPENAI_API_KEY"],
-    defaultModel: "deepseek-v4.1-flash:1017",
+    defaultModel: "deepseek-v4.1-flash:1214",
   },
   // Legacy alias kept for `.env` compatibility (`TAU_PROVIDER=ollama` meant Ollama Cloud)
   ollama: {
     baseUrl: "https://ollama.com/v1",
     apiKeyEnvs: ["OLLAMA_API_KEY", "OPENAI_API_KEY"],
-    defaultModel: "deepseek-v4.1-flash:1017",
+    defaultModel: "deepseek-v4.1-flash:1214",
   },
   "ollama-local": {
     baseUrl: "http://127.0.0.1:11434/v1",

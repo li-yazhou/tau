@@ -3,7 +3,7 @@
 | 字段 | 内容 |
 | :--- | :--- |
 | **日期** | 2026-12-13 |
-| **状态** | `In Progress`（第一批 · 代码与离线门禁已完成，待多模型 `--live` 实证报告收官） |
+| **状态** | `Done`（第一批 · 离线门禁与多模型 `--live` 行为锯齿实证已收官，2026-12-19） |
 | **对应方向** | Agent Eval（L6 轨迹评测与归因体系） |
 | **涉及包** | `@tau/evals`、`@tau/cli`（CLI 参数与退出码转发） |
 | **前置依赖** | [261213-harness-observability-halt.md](./261213-harness-observability-halt.md)（逐轮决策事件、熔断止派、空摘要保护） |
@@ -165,7 +165,7 @@ flowchart TD
 
 ### Step 3：第一批收官实证实验（`docs/experiments/`）
 - [x] 运行全量离线门禁（`tsc -b`、`tsc --noEmit -p tsconfig.check.json`、`vitest run` 25 文件 161 测试、`core` 10/10、`reliability` 7/7、`build:cli`、`web:build`、`release.mjs --check-only` 全绿）
-- [ ] 使用本地已配置的多模型 Profile（如 `main` / `glm`）执行一次 `--live --suite all` 实测，将可复现命令、五维行为锯齿体检数据与发现项沉淀为首份实验报告 `docs/experiments/2612XX-multidim-eval-jagged-profile.md`
+- [x] 使用本地多模型 Profile（`main`：`deepseek-v4.1-flash:1214`、`glm`：`glm-5.3-flash`）执行 `--live --suite all` 全量实测（34 次运行），沉淀首份五维行为锯齿实证报告 [261219-multidim-eval-jagged-profile.md](../experiments/261219-multidim-eval-jagged-profile.md)
 
 ---
 

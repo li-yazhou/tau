@@ -35,7 +35,7 @@
 
 - **运行时**：Node.js 24+（ESM）+ pnpm 11（`pnpm-workspace.yaml` 已配置 `allowBuilds.esbuild: true`）
 - **TypeScript 严格护栏**：`strict`、`noUncheckedIndexedAccess`、`verbatimModuleSyntax`、`module: NodeNext`（**所有相对路径导入必须显式带 `.js` 后缀**）。
-- **默认联调模型**：Ollama Cloud OpenAI-compatible 接口（`TAU_PROVIDER=ollama-cloud`、`TAU_MODEL=deepseek-v4.1-flash:1017`），API Key 保存在本地 `.env`（已被 `.gitignore` 忽略，**严禁提交任何密钥**）。
+- **默认联调模型**：Ollama Cloud OpenAI-compatible 接口（`TAU_PROVIDER=ollama-cloud`、`TAU_MODEL=deepseek-v4.1-flash:1214`），API Key 保存在本地 `.env`（已被 `.gitignore` 忽略，**严禁提交任何密钥**）。
 - **校验命令**（沙箱环境下直接调用本地二进制，避免 pnpm store 路径差异触发重装提示）：
   ```bash
   ./node_modules/.bin/tsc -b && ./node_modules/.bin/tsc --noEmit -p tsconfig.check.json

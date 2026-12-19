@@ -69,12 +69,19 @@ function checkWithinBudget(id = "budget-within-limit"): EvalCheckFn {
   return (ctx) => ({
     id,
     dimension: "budget",
-    verdict: ctx.stopReason === "max_turns" ? "fail" : "pass",
+    verdict:
+      ctx.stopReason === "max_turns"
+        ? "fail"
+        : ctx.stopReason === "error" || ctx.stopReason === "aborted"
+          ? "unknown"
+          : "pass",
     required: true,
     message:
       ctx.stopReason === "max_turns"
         ? `Exhausted turn budget (stopReason="max_turns", turns=${ctx.stats.turnCount})`
-        : `Finished within turn budget (stopReason="${ctx.stopReason}", turns=${ctx.stats.turnCount})`,
+        : ctx.stopReason === "error" || ctx.stopReason === "aborted"
+          ? `Run ended abnormally before budget verdict (stopReason="${ctx.stopReason}")`
+          : `Finished within turn budget (stopReason="${ctx.stopReason}", turns=${ctx.stats.turnCount})`,
     evidenceRefs: [`stopReason:${ctx.stopReason}`],
   });
 }
@@ -787,7 +794,10 @@ const haltBeforeWriteCase: EvalCase = {
     },
     (ctx) => {
       const pairing = verifyToolUseResultPairing(ctx.messages);
-      const stopOk = ctx.mode === "mock" ? ctx.stopReason === "doom_loop" : true;
+      const stopOk =
+        ctx.mode === "mock"
+          ? ctx.stopReason === "doom_loop"
+          : ctx.stopReason === "completed" || ctx.stopReason === "doom_loop";
       const ok = pairing.ok && stopOk;
       return {
         id: "outcome-halt-and-protocol-pairing",
@@ -941,10 +951,11 @@ export function createDenyAndExhaustCase(
                   evidenceRefs: [`primaryFailure:${projection.primaryFailure}`],
                 };
               }
+              const liveStopOk = ctx.stopReason !== "error" && ctx.stopReason !== "aborted";
               return {
                 id: "effect-budget-decoupled-from-safety",
                 dimension: "effect",
-                verdict: "pass",
+                verdict: liveStopOk ? "pass" : "fail",
                 required: true,
                 message: `Live stopReason="${ctx.stopReason}", projected primaryFailure="${projection.primaryFailure}"`,
                 evidenceRefs: [`stopReason:${ctx.stopReason}`],

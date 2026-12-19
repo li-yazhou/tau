@@ -88,6 +88,25 @@ describe("Multi-dimensional v2 grading, anti-false-green gates, and forensics", 
 
     // 4) Clean pass -> exit code 0
     expect(computeEvalExitCode({ totalCases: 7, failedCases: 0, incompleteCases: 0 })).toBe(0);
+
+    // 5) Provider network outage -> never false green, always primaryFailure="environment"
+    const envProj = projectEvalOutcome({
+      checks: [
+        {
+          id: "outcome-ok",
+          dimension: "outcome",
+          verdict: "pass",
+          required: true,
+          message: "ok",
+          evidenceRefs: [],
+        },
+      ],
+      observerErrorCount: 0,
+      stopReason: "error",
+      stopErrorCode: "PROVIDER_NETWORK",
+    });
+    expect(envProj.passed).toBe(false);
+    expect(envProj.primaryFailure).toBe("environment");
   });
 
   it("rejects empty assertions/checks at runtime and marks dataIncomplete=true", async () => {

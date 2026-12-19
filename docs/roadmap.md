@@ -23,12 +23,12 @@
 
 ### 第一批：内核纠偏与可信评测底座（近期必做）
 
-> **收官实验一**：产出首份 `docs/experiments/` 实证报告与文章素材——用五维判题揭露“通过率 10/10 背后的机制未覆盖与预算混淆”，并基于同一套可靠性套件产出首个 **2～3 模型 Agent 行为锯齿体检报告**。
+> **收官实验一（已完成）**：见 [261219-multidim-eval-jagged-profile.md](./experiments/261219-multidim-eval-jagged-profile.md)——在 `deepseek-v4.1-flash:1214`（17/17）与 `glm-5.3-flash`（16/17）上完成 17 题五维行为锯齿体检，实证捕获“并发工具批绕过按轮次保护 Pruner 触发双 Compaction 与 0% Cache Hit”等传统布尔评测盲区。
 
 | 特性（Feature） | 状态 | 对应方向 | 详细设计与清单 | 核心验收标准 |
 | :--- | :--- | :--- | :--- | :--- |
 | **熔断即时止派、空摘要保护与逐轮机制可观测性** | ✅ 已完成 | Agent Harness (`@tau/core`) | 见 [261213-harness-observability-halt.md](./features/261213-harness-observability-halt.md) | 熔断后同一助手消息剩余写入与审批次数严格为 `0`；`abort > doom_loop > steer` 边界无孤立 `tool_use`；空/取消摘要不覆写叶节点；`onDecision` 逐轮记录 `prune / compact / loop / skipped` 且不改外部事件与 TTFT 口径 |
-| **五维分拆判题、严格门禁与可靠性反例套件** | 🚧 进行中（离线门禁已落地，待 `--live` 实证报告） | Agent Eval (`@tau/evals`) | 见 [261213-multidim-evals-reliability.md](./features/261213-multidim-evals-reliability.md) | 保留旧 10 例兼容；引入 `outcome / coverage / effect / safety / budget` 五维 Check 与 `0/1/2` 退出码（空集/零命中不再假绿）；新增 `--suite reliability` 7 条强制触发与正常恢复反例并接入 Mock CI |
+| **五维分拆判题、严格门禁与可靠性反例套件** | ✅ 已完成 | Agent Eval (`@tau/evals`) | 见 [261213-multidim-evals-reliability.md](./features/261213-multidim-evals-reliability.md) | 保留旧 10 例兼容；引入 `outcome / coverage / effect / safety / budget` 五维 Check 与 `0/1/2` 退出码（空集/零命中不再假绿）；新增 `--suite reliability` 7 条强制触发与正常恢复反例并接入 Mock CI |
 
 ### 第二批：受控对照实验与策略自进化闭环（下一阶段）
 

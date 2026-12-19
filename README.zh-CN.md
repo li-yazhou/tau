@@ -35,7 +35,7 @@
 ```text
    TAU  v0.3.0 · the full loop · sandbox: seatbelt
 
-  model   deepseek-v4.1-flash:1017 [main] (https://ollama.com/v1)
+  model   deepseek-v4.1-flash:1214 [main] (https://ollama.com/v1)
   tools   read, glob, grep, write, edit, bash, delegate_explore, web_search, web_fetch, load_skill, todo_write, ask_user
   loaded  1 instruction · 0 skills · 0 extensions · 0 mcp · 0 msgs (.tau/session.jsonl)
   help    /model /context /stats /tools /skills /plan /code /backups /undo /grants /tree /compact /exit · @img · Ctrl+C abort
@@ -72,7 +72,7 @@ cp .env.example .env
 ```dotenv
 # 方式 1：Ollama Cloud（.env.example 默认配置）
 TAU_PROVIDER=ollama-cloud
-TAU_MODEL=deepseek-v4.1-flash:1017
+TAU_MODEL=deepseek-v4.1-flash:1214
 OLLAMA_API_KEY=your-key
 
 # 方式 2：任意 OpenAI / OpenAI-compatible 接口（OpenAI、DeepSeek、OpenRouter、本地 Ollama 等）

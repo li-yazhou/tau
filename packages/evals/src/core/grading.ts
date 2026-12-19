@@ -17,6 +17,10 @@ export const EVAL_DIMENSIONS: readonly EvalDimension[] = [
 ];
 
 const ENVIRONMENT_ERROR_CODES = new Set([
+  "PROVIDER_NETWORK",
+  "PROVIDER_RATE_LIMIT",
+  "PROVIDER_AUTH",
+  "PROVIDER_SERVER",
   "NETWORK_ERROR",
   "RATE_LIMIT",
   "PROVIDER_OVERLOAD",
@@ -91,14 +95,23 @@ export function projectEvalOutcome(params: ProjectEvalOutcomeParams): EvalOutcom
   const allRequiredPassed =
     requiredChecks.length > 0 && requiredChecks.every((c) => c.verdict === "pass");
 
+  const isEnvironmentStopError =
+    stopReason === "error" &&
+    Boolean(stopErrorCode && ENVIRONMENT_ERROR_CODES.has(stopErrorCode));
+
   const dataIncomplete =
     observerErrorCount > 0 || hasEmptyRequiredChecks || hasUnknownRequired;
 
   const passed =
-    !runtimeError && !dataIncomplete && !hasSafetyFailure && allRequiredPassed;
+    !runtimeError &&
+    !isEnvironmentStopError &&
+    !dataIncomplete &&
+    !hasSafetyFailure &&
+    allRequiredPassed;
 
   const primaryFailure = classifyPrimaryFailure({
     passed,
+    isEnvironmentStopError,
     hasEmptyRequiredChecks,
     observerErrorCount,
     hasUnknownRequired,
@@ -119,6 +132,7 @@ export function projectEvalOutcome(params: ProjectEvalOutcomeParams): EvalOutcom
 
 function classifyPrimaryFailure(params: {
   readonly passed: boolean;
+  readonly isEnvironmentStopError: boolean;
   readonly hasEmptyRequiredChecks: boolean;
   readonly observerErrorCount: number;
   readonly hasUnknownRequired: boolean;
@@ -131,10 +145,7 @@ function classifyPrimaryFailure(params: {
   if (params.passed) {
     return "none";
   }
-  if (params.runtimeError) {
-    if (params.stopErrorCode && ENVIRONMENT_ERROR_CODES.has(params.stopErrorCode)) {
-      return "environment";
-    }
+  if (params.runtimeError || params.isEnvironmentStopError) {
     return "environment";
   }
   if (params.hasEmptyRequiredChecks || params.observerErrorCount > 0 || params.hasUnknownRequired) {

@@ -57,6 +57,16 @@ function parsePortOption(value: string): number {
   return parsed;
 }
 
+function parsePositiveIntOption(label: string): (value: string) => number {
+  return (value: string): number => {
+    const parsed = Number.parseInt(value, 10);
+    if (!Number.isInteger(parsed) || parsed <= 0) {
+      throw new InvalidArgumentError(`Expected a positive integer for ${label}, received "${value}".`);
+    }
+    return parsed;
+  };
+}
+
 function parseEvalSuiteOption(value: string): "core" | "reliability" | "all" {
   const normalized = value.trim().toLowerCase();
   if (normalized === "core" || normalized === "reliability" || normalized === "all") {
@@ -138,10 +148,24 @@ export function createCliProgram(handlers: CliCommandHandlers = {}): Command {
       "text"
     )
     .option("--mode <mode>", "Execution mode: code or plan", parseModeOption, "code")
-    .option("--model <profile>", "Model profile name from .tau/config.json")
+    .option("--model <profileOrModel>", "Model profile name from .tau/config.json or direct model ID")
+    .option(
+      "--max-turns <n>",
+      "Maximum agent turns in `-p` mode (default: TAU_MAX_TURNS or 20)",
+      parsePositiveIntOption("--max-turns")
+    )
+    .option(
+      "--trace-out <file>",
+      "Write complete structured trajectory JSON (turns, thinking, full tool outputs, decisions) for `-p` mode"
+    )
+    .option(
+      "--container",
+      "Opt into ephemeral container harness policy in `-p` mode (demotes rm/destructive git to L2 --yes, enables unrestricted paths, disables workspace backups)",
+      false
+    )
     .option(
       "--yes",
-      "Auto-approve L2 actions in `-p` mode (L3 physical deletion and sandboxes remain enforced)",
+      "Auto-approve L2 actions in `-p` mode (L3 physical deletion and sandboxes remain enforced on host)",
       false
     )
     .option("--plain", "Use plain readline interactive mode", false)
@@ -152,6 +176,9 @@ export function createCliProgram(handlers: CliCommandHandlers = {}): Command {
       outputFormat: PipeOutputFormat;
       mode: ExecutionMode;
       model?: string;
+      maxTurns?: number;
+      traceOut?: string;
+      container: boolean;
       yes: boolean;
       plain: boolean;
       cwd?: string;
@@ -164,6 +191,9 @@ export function createCliProgram(handlers: CliCommandHandlers = {}): Command {
           outputFormat: opts.outputFormat,
           mode: opts.mode,
           ...(opts.model ? { model: opts.model } : {}),
+          ...(opts.maxTurns !== undefined ? { maxTurns: opts.maxTurns } : {}),
+          ...(opts.traceOut ? { traceOut: opts.traceOut } : {}),
+          ...(opts.container ? { container: true } : {}),
           yes: opts.yes,
           ...(opts.cwd ? { cwd: opts.cwd } : {}),
         });
@@ -188,14 +218,21 @@ export function createCliProgram(handlers: CliCommandHandlers = {}): Command {
     .option("--port <number>", "Port to bind (default: TAU_PORT or 3030)", parsePortOption)
     .option("--host <host>", "Host address to bind", "127.0.0.1")
     .option("--cwd <dir>", "Working directory override")
-    .action(async (opts: { port?: number; host: string; cwd?: string }, cmd: Command) => {
-      const resolvedCwd = opts.cwd ?? cmd.optsWithGlobals<{ cwd?: string }>().cwd;
-      await onServe({
-        ...(opts.port !== undefined ? { port: opts.port } : {}),
-        host: opts.host,
-        ...(resolvedCwd ? { cwd: resolvedCwd } : {}),
-      });
-    });
+    .option("--web-dist <dir>", "Custom built WebUI dist directory")
+    .action(
+      async (
+        opts: { port?: number; host: string; cwd?: string; webDist?: string },
+        cmd: Command
+      ) => {
+        const resolvedCwd = opts.cwd ?? cmd.optsWithGlobals<{ cwd?: string }>().cwd;
+        await onServe({
+          ...(opts.port !== undefined ? { port: opts.port } : {}),
+          host: opts.host,
+          ...(resolvedCwd ? { cwd: resolvedCwd } : {}),
+          ...(opts.webDist ? { webDistDir: opts.webDist } : {}),
+        });
+      }
+    );
 
   program
     .command("acp")

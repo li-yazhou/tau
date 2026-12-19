@@ -79,11 +79,18 @@ export type ContentBlock =
       readonly isError?: boolean;
     };
 
+export interface TokenUsage {
+  readonly inputTokens: number;
+  readonly outputTokens: number;
+  readonly cacheReadTokens?: number;
+}
+
 export interface Message {
   readonly role: "user" | "assistant";
   readonly content: readonly ContentBlock[];
   readonly timestamp: number;
   readonly model?: string;
+  readonly usage?: TokenUsage;
 }
 
 export type SessionEntry =
@@ -265,7 +272,6 @@ export interface SessionUpdatePayload {
 export type LLMStreamEvent =
   | { readonly type: "text_delta"; readonly delta: string }
   | { readonly type: "thinking_delta"; readonly delta: string }
-  | { readonly type: "tool_call_start"; readonly id: string; readonly name: string }
   | {
       readonly type: "tool_call_complete";
       readonly id: string;
@@ -289,7 +295,12 @@ export type AgentEvent =
       readonly type: "tool_end";
       readonly toolUseId: string;
       readonly name: string;
-      readonly result: { readonly content: string; readonly isError?: boolean };
+      readonly result: {
+        readonly content: string;
+        readonly isError?: boolean;
+        readonly errorCode?: string;
+        readonly details?: Record<string, unknown>;
+      };
       readonly durationMs: number;
     }
   | {
@@ -330,6 +341,7 @@ export type AgentEvent =
   | {
       readonly type: "turn_end";
       readonly reason: "completed" | "aborted" | "max_turns" | "error" | "doom_loop";
+      readonly errorCode?: string;
     };
 
 export type SessionSseEnvelope =

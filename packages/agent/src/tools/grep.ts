@@ -1,12 +1,12 @@
 import { spawn, spawnSync } from "node:child_process";
-import { open, readdir, readFile, stat } from "node:fs/promises";
+import { readdir, readFile, stat } from "node:fs/promises";
 import { basename, join, relative, resolve } from "node:path";
 import { z } from "zod";
-import { defineTool, type AgentTool } from "@tau/core";
+import { defineTool, getProtectedPathReason, resolveSafePath, type AgentTool } from "@tau/core";
+import { compareAscii } from "../utils.js";
 import { GitIgnoreFilter } from "./gitignore.js";
 import { compileGlobRegExp, isTauRuntimeArtifact } from "./glob.js";
 import { externalizeLargeOutput } from "./output-store.js";
-import { getProtectedPathReason, resolveSafePath } from "./path-guard.js";
 
 const DEFAULT_MAX_MATCHES = 100;
 const MAX_MATCHES_CAP = 500;
@@ -34,12 +34,6 @@ function isRipgrepAvailable(): boolean {
   return cachedRgAvailable;
 }
 
-function compareAscii(a: string, b: string): number {
-  if (a < b) return -1;
-  if (a > b) return 1;
-  return 0;
-}
-
 function formatLineSnippet(text: string): string {
   const cleaned = text.replace(/\r$/, "");
   if (cleaned.length <= MAX_LINE_PREVIEW_CHARS) {
@@ -48,23 +42,14 @@ function formatLineSnippet(text: string): string {
   return `${cleaned.slice(0, MAX_LINE_PREVIEW_CHARS)}...`;
 }
 
-async function isProbablyBinaryFile(absPath: string): Promise<boolean> {
-  let handle;
-  try {
-    handle = await open(absPath, "r");
-    const buf = Buffer.alloc(4096);
-    const { bytesRead } = await handle.read(buf, 0, buf.length, 0);
-    for (let i = 0; i < bytesRead; i++) {
-      if (buf[i] === 0) {
-        return true;
-      }
+function isBinaryBuffer(buf: Buffer): boolean {
+  const limit = Math.min(buf.length, 4096);
+  for (let i = 0; i < limit; i++) {
+    if (buf[i] === 0) {
+      return true;
     }
-    return false;
-  } catch {
-    return true;
-  } finally {
-    await handle?.close();
   }
+  return false;
 }
 
 interface GrepMatch {
@@ -92,6 +77,9 @@ async function runRipgrep(params: {
     "--glob=!.git",
     "--glob=!node_modules",
     "--glob=!dist",
+    "--glob=!coverage",
+    "--glob=!.next",
+    "--glob=!.cache",
     "--glob=!.env",
     "--glob=!.env.*",
     "--glob=!*.pem",
@@ -278,16 +266,17 @@ async function runNodeGrep(params: {
     if (!fileStat.isFile() || fileStat.size > MAX_NODE_FILE_BYTES) {
       return;
     }
-    if (await isProbablyBinaryFile(absFile)) {
-      return;
-    }
 
-    let content: string;
+    let raw: Buffer;
     try {
-      content = await readFile(absFile, "utf8");
+      raw = await readFile(absFile);
     } catch {
       return;
     }
+    if (isBinaryBuffer(raw)) {
+      return;
+    }
+    const content = raw.toString("utf8");
 
     const lines = content.split(/\r?\n/);
     for (let idx = 0; idx < lines.length; idx++) {

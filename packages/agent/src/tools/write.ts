@@ -1,8 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { z } from "zod";
-import { backupBeforeWrite, defineTool } from "@tau/core";
-import { resolveSafePath } from "./path-guard.js";
+import { backupBeforeWrite, defineTool, resolveSafePath } from "@tau/core";
 
 export const writeTool = defineTool({
   name: "write",

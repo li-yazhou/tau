@@ -1,12 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import type { LLMProvider, Message } from "@tau/ai";
-import {
-  createApprovalExtension,
-  defineTool,
-  ExtensionRegistry,
-  TauAgent,
-} from "@tau/core";
+import { defineTool, ExtensionRegistry, TauAgent } from "@tau/core";
 import { bashTool } from "@tau/agent";
 
 describe("ExtensionRegistry & ApprovalExtension", () => {
@@ -97,12 +92,17 @@ describe("ExtensionRegistry & ApprovalExtension", () => {
   it("allows extensions to add custom bash approval rules on top of kernel security", async () => {
     const confirm = vi.fn(async () => false);
     const registry = new ExtensionRegistry();
-    await registry.use(
-      createApprovalExtension({
-        confirm,
-        patterns: [{ pattern: /\bdeploy\b/i, reason: "Custom deploy guard" }],
-      })
-    );
+    await registry.use((api) => {
+      api.on("before_tool_call", async (ev) => {
+        if (ev.toolName !== "bash") return;
+        const cmd = typeof ev.input["command"] === "string" ? ev.input["command"] : "";
+        if (!/\bdeploy\b/i.test(cmd)) return;
+        const approved = await confirm();
+        if (!approved) {
+          return { action: "block", reason: "Blocked dangerous bash command: Custom deploy guard" };
+        }
+      });
+    });
 
     let turn = 0;
     let blockedContent = "";

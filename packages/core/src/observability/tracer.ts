@@ -93,10 +93,15 @@ export class SessionTracer {
         ) {
           this.activeTurn.firstTokenAt = this.now();
         }
-        if (ev.type === "message_done" && ev.message.usage) {
-          this.activeTurn.inputTokens += ev.message.usage.inputTokens;
-          this.activeTurn.outputTokens += ev.message.usage.outputTokens;
-          this.activeTurn.cacheReadTokens += ev.message.usage.cacheReadTokens ?? 0;
+        if (ev.type === "message_done") {
+          if (ev.message.model) {
+            this.model = ev.message.model;
+          }
+          if (ev.message.usage) {
+            this.activeTurn.inputTokens += ev.message.usage.inputTokens;
+            this.activeTurn.outputTokens += ev.message.usage.outputTokens;
+            this.activeTurn.cacheReadTokens += ev.message.usage.cacheReadTokens ?? 0;
+          }
         }
         return null;
       }
@@ -136,7 +141,10 @@ export class SessionTracer {
     let cacheReadTokens = 0;
     let toolCallCount = 0;
     let toolErrorCount = 0;
-    const breakdown: Record<string, { count: number; errors: number; totalMs: number }> = {};
+    const breakdown = Object.create(null) as Record<
+      string,
+      { count: number; errors: number; totalMs: number }
+    >;
 
     for (const turn of this.turns) {
       totalMs += turn.totalMs;
@@ -159,7 +167,8 @@ export class SessionTracer {
       }
     }
 
-    const cacheHitRate = inputTokens > 0 ? cacheReadTokens / inputTokens : 0;
+    const cacheHitRate =
+      inputTokens > 0 ? Math.min(1, Math.max(0, cacheReadTokens / inputTokens)) : 0;
     const avgTtftMs = ttftCount > 0 ? Math.round(ttftSum / ttftCount) : null;
 
     return {
@@ -214,7 +223,9 @@ export class SessionTracer {
     const ttftMs =
       current.firstTokenAt !== null ? Math.max(0, current.firstTokenAt - current.startedAt) : null;
     const cacheHitRate =
-      current.inputTokens > 0 ? current.cacheReadTokens / current.inputTokens : 0;
+      current.inputTokens > 0
+        ? Math.min(1, Math.max(0, current.cacheReadTokens / current.inputTokens))
+        : 0;
 
     const metrics: TurnMetrics = {
       turnId: current.turnId,

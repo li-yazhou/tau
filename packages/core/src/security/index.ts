@@ -12,13 +12,17 @@ export {
   warmupBashAstParser,
   type BashAstAnalysis,
   type BashAstParserAdapter,
+  type BashForbiddenCategory,
+  type BashForbiddenViolation,
   type ParsedBashCommand,
 } from "./bash-ast.js";
 export { SessionGrantStore } from "./grants.js";
 export {
   getProtectedPathReason,
+  resolveDefaultPathAccess,
   resolveSafePath,
   type PathAccessMode,
+  type PathAccessPolicy,
   type SafePathOptions,
 } from "./path-guard.js";
 export {
@@ -30,12 +34,11 @@ export {
 } from "./url-guard.js";
 export {
   DefaultSecurityPolicy,
-  deriveBashGrantKey,
   FORBIDDEN_BASH_RULES,
-  isStrictReadOnlyBashCommand,
   matchForbiddenBashCommand,
   type DefaultSecurityPolicyOptions,
   type ForbiddenCommandRule,
+  type SecurityEnvironmentProfile,
 } from "./policy.js";
 export {
   normalizeApprovalOutcome,

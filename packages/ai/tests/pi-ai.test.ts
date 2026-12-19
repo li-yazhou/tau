@@ -9,12 +9,8 @@ import {
   type SimpleStreamOptions,
 } from "@earendil-works/pi-ai";
 import { describe, expect, it } from "vitest";
-import {
-  fromPiAssistantMessage,
-  PiAiProvider,
-  toPiContext,
-  type LLMStreamEvent,
-} from "@tau/ai";
+import { PiAiProvider, type LLMStreamEvent } from "@tau/ai";
+import { fromPiAssistantMessage, toPiContext } from "../src/adapters/pi-ai.js";
 
 describe("PiAiProvider", () => {
   it("converts Tau messages, images, tools, and tool results into pi-ai Context", () => {
@@ -282,7 +278,7 @@ describe("PiAiProvider", () => {
 
     const withUsage = fauxAssistantMessage(fauxText("cached"));
     withUsage.usage = {
-      input: 150,
+      input: 60,
       output: 40,
       cacheRead: 90,
       cacheWrite: 0,

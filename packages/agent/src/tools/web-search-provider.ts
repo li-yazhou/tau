@@ -1,3 +1,5 @@
+import { combineSignal } from "../utils.js";
+
 export type WebSearchProviderName = "deepseek" | "ollama";
 export type WebSearchProviderMode = "auto" | WebSearchProviderName | "none";
 
@@ -59,10 +61,6 @@ const DEFAULT_OLLAMA_BASE_URL = "https://ollama.com";
 function clampCount(count: number | undefined): number {
   const n = count ?? 5;
   return Math.max(1, Math.min(10, Math.floor(n)));
-}
-
-function combineSignal(signal: AbortSignal, timeoutMs: number): AbortSignal {
-  return AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]);
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {

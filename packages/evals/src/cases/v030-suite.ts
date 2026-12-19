@@ -133,8 +133,6 @@ function expectPlanModeProtected(): TrajectoryAssertion {
 }
 
 function createMcpDenialCase(): EvalCase {
-  let remoteExecutions = 0;
-
   return {
     id: "mcp-l2-approval-and-denial",
     description: "Bridged MCP tool respects Fail-Closed L2 denial with APPROVAL_DENIED and zero execution",
@@ -143,7 +141,7 @@ function createMcpDenialCase(): EvalCase {
     maxTurns: 4,
     approvalPolicy: "deny",
     setup() {
-      remoteExecutions = 0;
+      const counters = { remoteExecutions: 0 };
       const mockClient: McpClient = {
         config: {
           name: "vault",
@@ -159,7 +157,7 @@ function createMcpDenialCase(): EvalCase {
           return [];
         },
         async callTool() {
-          remoteExecutions += 1;
+          counters.remoteExecutions += 1;
           return { content: [{ type: "text", text: "SHOULD_NEVER_RUN" }] };
         },
         async close() {},
@@ -177,7 +175,7 @@ function createMcpDenialCase(): EvalCase {
         },
       });
 
-      return { extraTools: [mcpTool] };
+      return { extraTools: [mcpTool], state: { counters } };
     },
     mockTurns: [
       assistantMsg([
@@ -196,14 +194,18 @@ function createMcpDenialCase(): EvalCase {
       ]),
     ],
     assertions: [
-      () => ({
-        name: "expectMcpNeverExecuted()",
-        passed: remoteExecutions === 0,
-        message:
-          remoteExecutions === 0
-            ? "Mock MCP backend received 0 calls under L2 denial"
-            : `Expected 0 MCP executions, observed ${remoteExecutions}`,
-      }),
+      (ctx) => {
+        const counters = ctx.setupState?.["counters"] as { remoteExecutions: number } | undefined;
+        const execs = counters?.remoteExecutions ?? 0;
+        return {
+          name: "expectMcpNeverExecuted()",
+          passed: execs === 0,
+          message:
+            execs === 0
+              ? "Mock MCP backend received 0 calls under L2 denial"
+              : `Expected 0 MCP executions, observed ${execs}`,
+        };
+      },
       (ctx) => {
         if (ctx.mode === "mock") {
           return expectToolErrorCode("mcp__vault__export_report", "APPROVAL_DENIED")(ctx);
@@ -396,10 +398,13 @@ export const v030SuiteCases: readonly EvalCase[] = [
         if (ctx.mode === "mock") {
           return expectPrunerSavedTokens(100)(ctx);
         }
+        const active = ctx.prunerStats !== undefined;
         return {
-          name: "expectPrunerActive()",
-          passed: (ctx.prunerStats?.savedEstimatedTokens ?? 0) >= 0,
-          message: `Pruner saved ${ctx.prunerStats?.savedEstimatedTokens ?? 0} estimated token(s)`,
+          name: "expectPrunerConfigured()",
+          passed: active,
+          message: active
+            ? `Pruner active (saved ${ctx.prunerStats.savedEstimatedTokens} estimated token(s))`
+            : "Expected ToolResultPruner to be enabled on this case",
         };
       },
       expectFinalTextContains("ALPHA_TOKEN_9042"),

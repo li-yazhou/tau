@@ -95,7 +95,6 @@ export type {
 } from "./skills/index.js";
 export {
   createMcpBridgeTool,
-  createMcpExtension,
   formatMcpCallResult,
   formatMcpToolName,
   interpolateEnvTemplate,

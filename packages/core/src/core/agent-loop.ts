@@ -1,32 +1,25 @@
 import { randomUUID } from "node:crypto";
 import {
   getTauErrorCode,
-  isTauError,
   TauError,
   type ContentBlock,
   type LLMProvider,
   type Message,
   type ReasoningEffort,
-  type TauErrorCode,
 } from "@tau/ai";
 import type { ExtensionRegistry } from "../extensions/registry.js";
 import type { ExtensionCommandContext } from "../extensions/types.js";
 import { SessionGrantStore } from "../security/grants.js";
 import { DefaultSecurityPolicy } from "../security/policy.js";
-import {
-  normalizeApprovalOutcome,
-  type ApprovalHandler,
-  type ExecutionMode,
-  type SecurityGuardConfig,
-  type SecurityPolicy,
-  type SessionGrantReaderWriter,
+import type {
+  ApprovalHandler,
+  ExecutionMode,
+  SecurityGuardConfig,
+  SecurityPolicy,
+  SessionGrantReaderWriter,
 } from "../security/types.js";
 import type { SessionTracer } from "../observability/tracer.js";
-import {
-  estimateTextTokens,
-  estimateToolsTokens,
-  type SessionCompactor,
-} from "../session/compactor.js";
+import type { SessionCompactor } from "../session/compactor.js";
 import {
   inspectContextBudget,
   type ContextBudgetReport,
@@ -38,23 +31,18 @@ import type { SessionEntry } from "../session/types.js";
 import type {
   DecisionErrorObserver,
   DecisionObserver,
-  HarnessCompactDecision,
-  HarnessDecision,
-  HarnessDecisionBase,
-  HarnessLoopDecision,
-  HarnessObserverErrorDecision,
-  HarnessPruneDecision,
-  HarnessSkippedDecision,
   RunDecisionReport,
 } from "./decisions.js";
+import {
+  messageListContainsText,
+  prepareTurnContext,
+  toCachedJSONSchemaToolDef,
+} from "./context-pipeline.js";
+import { DecisionRunEmitter } from "./decision-emitter.js";
 import { DoomLoopDetector, type DoomLoopConfig } from "./doom-loop.js";
 import { AgentControlQueue } from "./queue.js";
-import {
-  executeToolSafely,
-  toJSONSchemaToolDef,
-  type AgentTool,
-  type ToolResult,
-} from "./tool.js";
+import type { AgentTool } from "./tool.js";
+import { dispatchTurnToolCalls, type DoomWarningInfo } from "./tool-dispatcher.js";
 import type { AgentEvent, AgentPrompt, AgentRuntime } from "./types.js";
 
 export interface AgentLoopConfig {
@@ -95,12 +83,6 @@ export interface AgentLoopConfig {
   /** Optional isolated callback invoked when `onDecision` throws (never re-enters `onDecision`) */
   onDecisionError?: DecisionErrorObserver;
 }
-
-type HarnessDecisionPayload =
-  | Omit<HarnessPruneDecision, keyof HarnessDecisionBase>
-  | Omit<HarnessCompactDecision, keyof HarnessDecisionBase>
-  | Omit<HarnessLoopDecision, keyof HarnessDecisionBase>
-  | Omit<HarnessSkippedDecision, keyof HarnessDecisionBase>;
 
 const PLAN_MODE_SYSTEM_ADDENDUM = [
   "",
@@ -165,10 +147,10 @@ export class TauAgent implements AgentRuntime {
   private readonly onDecisionError?: DecisionErrorObserver;
   private mode: ExecutionMode;
   private leafId: string | null = null;
+  private lastCompactedLeafId: string | null = null;
   private activeAbortController: AbortController | null = null;
   private lastExtensionSystemContext = "";
-  private lastDecisionRunId: string | null = null;
-  private lastObserverErrors: HarnessObserverErrorDecision[] = [];
+  private lastDecisionEmitter: DecisionRunEmitter | null = null;
 
   constructor(config: AgentLoopConfig) {
     this.provider = config.provider;
@@ -278,11 +260,13 @@ export class TauAgent implements AgentRuntime {
    * Returns sanitized observer error statistics recorded during the active or most recent `run()`.
    */
   getLastDecisionReport(): RunDecisionReport {
-    return {
-      runId: this.lastDecisionRunId,
-      observerErrorCount: this.lastObserverErrors.length,
-      observerErrors: [...this.lastObserverErrors],
-    };
+    return (
+      this.lastDecisionEmitter?.getReport() ?? {
+        runId: null,
+        observerErrorCount: 0,
+        observerErrors: [],
+      }
+    );
   }
 
   /**
@@ -290,7 +274,7 @@ export class TauAgent implements AgentRuntime {
    * tool schemas, conversation text, tool results, pruner savings, and cache hit trend).
    */
   inspectContextBudget(tracer?: SessionTracer): ContextBudgetReport {
-    const toolDefs = [...this.getActiveToolMap().values()].map(toJSONSchemaToolDef);
+    const toolDefs = [...this.getActiveToolMap().values()].map(toCachedJSONSchemaToolDef);
     const projectedMessages = this.pruner
       ? this.pruner.projectCurrent(this.messages)
       : this.messages;
@@ -420,18 +404,31 @@ export class TauAgent implements AgentRuntime {
   }
 
   async checkout(entryId: string): Promise<void> {
+    if (this.isRunning()) {
+      throw new TauError("INVALID_STATE", "Cannot checkout session branch while a run is in progress");
+    }
     if (!this.sessionStore) {
       throw new TauError("INVALID_STATE", "Cannot checkout: no SessionStore configured");
     }
     await this.sessionStore.checkout(entryId);
     const rebuilt = await this.sessionStore.buildContext(entryId);
     this.leafId = entryId;
+    this.lastCompactedLeafId = null;
     this.messages.length = 0;
     this.messages.push(...rebuilt);
     this.pruner?.reset();
   }
 
   async compactNow(
+    signal?: AbortSignal
+  ): Promise<Extract<SessionEntry, { type: "compaction" }> | null> {
+    if (this.isRunning()) {
+      throw new TauError("INVALID_STATE", "Cannot run manual compaction while a run is in progress");
+    }
+    return this.performCompaction(signal);
+  }
+
+  private async performCompaction(
     signal?: AbortSignal
   ): Promise<Extract<SessionEntry, { type: "compaction" }> | null> {
     if (!this.compactor || this.messages.length === 0) {
@@ -476,6 +473,7 @@ export class TauAgent implements AgentRuntime {
       });
     }
 
+    this.lastCompactedLeafId = entry.id;
     this.pruner?.reset();
     return entry;
   }
@@ -536,45 +534,15 @@ export class TauAgent implements AgentRuntime {
     prompt: AgentPrompt,
     externalSignal?: AbortSignal
   ): AsyncGenerator<AgentEvent, void, void> {
-    const runId = randomUUID();
-    let decisionSeq = 0;
-    this.lastDecisionRunId = runId;
-    this.lastObserverErrors = [];
+    if (this.isRunning()) {
+      throw new TauError("INVALID_STATE", "Agent run is already in progress");
+    }
 
-    const emitDecision = (turnId: string, payload: HarnessDecisionPayload): void => {
-      const seq = ++decisionSeq;
-      if (!this.onDecision) {
-        return;
-      }
-      const decision: HarnessDecision = {
-        v: 1,
-        runId,
-        turnId,
-        seq,
-        ...payload,
-      };
-      try {
-        this.onDecision(decision);
-      } catch (err) {
-        const errorDecision: HarnessObserverErrorDecision = {
-          v: 1,
-          runId,
-          turnId,
-          seq: ++decisionSeq,
-          kind: "observer_error",
-          failedKind: decision.kind,
-          message: err instanceof Error ? err.message : String(err),
-        };
-        this.lastObserverErrors.push(errorDecision);
-        if (this.onDecisionError) {
-          try {
-            this.onDecisionError(errorDecision);
-          } catch {
-            // Isolate secondary error observer failures from the main agent loop
-          }
-        }
-      }
-    };
+    const decisionEmitter = new DecisionRunEmitter({
+      ...(this.onDecision ? { onDecision: this.onDecision } : {}),
+      ...(this.onDecisionError ? { onDecisionError: this.onDecisionError } : {}),
+    });
+    this.lastDecisionEmitter = decisionEmitter;
 
     const promptContent: ContentBlock[] =
       typeof prompt === "string" ? [{ type: "text", text: prompt }] : [...prompt];
@@ -586,10 +554,7 @@ export class TauAgent implements AgentRuntime {
       );
       yield {
         type: "llm_event",
-        event: {
-          type: "error",
-          error: visionError,
-        },
+        event: { type: "error", error: visionError },
       };
       yield { type: "turn_end", reason: "error", errorCode: "INVALID_STATE" };
       return;
@@ -610,25 +575,27 @@ export class TauAgent implements AgentRuntime {
     const signal = controller.signal;
     const doomLoopDetector =
       this.doomLoopConfig === false ? null : new DoomLoopDetector(this.doomLoopConfig);
-
-    await this.appendMessage({
-      role: "user",
-      content: promptContent,
-      timestamp: Date.now(),
-    });
+    let runCompleted = false;
 
     try {
-      let pendingDoomWarning:
-        | {
-            readonly toolUseId: string;
-            readonly toolName: string;
-            readonly count: number;
-            readonly message: string;
-          }
-        | undefined;
+      if (signal.aborted) {
+        runCompleted = true;
+        yield { type: "turn_end", reason: "aborted", errorCode: "ABORTED" };
+        return;
+      }
+
+      await this.appendMessage({
+        role: "user",
+        content: promptContent,
+        timestamp: Date.now(),
+      });
+
+      let pendingDoomWarning: DoomWarningInfo | undefined;
+      let frozenExtensionSystemContext: string | undefined;
 
       for (let turn = 0; turn < this.maxTurns; turn++) {
         if (signal.aborted) {
+          runCompleted = true;
           yield { type: "turn_end", reason: "aborted", errorCode: "ABORTED" };
           return;
         }
@@ -636,107 +603,49 @@ export class TauAgent implements AgentRuntime {
         // Allocate turnId before pruning/compaction so mechanism decisions share this turn's id,
         // while keeping `yield turn_start` right before provider.stream() to preserve TTFT semantics.
         const turnId = randomUUID();
-
         const toolMap = this.getActiveToolMap();
-        const toolDefs = [...toolMap.values()].map(toJSONSchemaToolDef);
+        const toolDefs = [...toolMap.values()].map(toCachedJSONSchemaToolDef);
 
-        let callSystemPrompt =
-          this.mode === "plan"
-            ? `${this.systemPrompt}\n${PLAN_MODE_SYSTEM_ADDENDUM}`
-            : this.systemPrompt;
+        const prepared = await prepareTurnContext({
+          turnIndex: turn,
+          turnId,
+          cwd: this.cwd,
+          mode: this.mode,
+          model: this.model,
+          baseSystemPrompt: this.systemPrompt,
+          planModeAddendum: PLAN_MODE_SYSTEM_ADDENDUM,
+          messages: this.messages,
+          toolDefs,
+          ...(this.extensions ? { extensions: this.extensions } : {}),
+          ...(this.pruner ? { pruner: this.pruner } : {}),
+          ...(this.compactor ? { compactor: this.compactor } : {}),
+          canCompactCurrentLeaf:
+            this.leafId === null || this.leafId !== this.lastCompactedLeafId,
+          performCompaction: async (sig) => (await this.performCompaction(sig)) !== null,
+          getLatestMessages: () => this.messages,
+          signal,
+          decisionEmitter,
+          ...(frozenExtensionSystemContext !== undefined
+            ? { frozenExtensionSystemContext }
+            : {}),
+        });
 
-        let ephemeralContextChunks: readonly string[] = [];
-        if (this.extensions) {
-          const contributions = await this.extensions.collectContextContributions({
-            cwd: this.cwd,
-            mode: this.mode,
-            model: this.model,
-            turnIndex: turn,
-            messages: this.messages,
-          });
-          if (contributions.systemChunks.length > 0) {
-            this.lastExtensionSystemContext = contributions.systemChunks.join("\n\n");
-            callSystemPrompt = `${callSystemPrompt}\n\n${this.lastExtensionSystemContext}`;
-          } else {
-            this.lastExtensionSystemContext = "";
-          }
-          ephemeralContextChunks = contributions.ephemeralChunks;
+        if (frozenExtensionSystemContext === undefined) {
+          frozenExtensionSystemContext = prepared.extensionSystemContext;
         }
+        this.lastExtensionSystemContext = prepared.extensionSystemContext;
 
-        const staticExtraTokens =
-          estimateTextTokens(callSystemPrompt) + estimateToolsTokens(toolDefs);
-
-        // Two-tier context governance:
-        // 1) Cache-friendly ToolResultPruner (soft watermark, anchored prefix)
-        // 2) Full LLM SessionCompactor only if projected context still exceeds hard watermark
-        let callMessages: readonly Message[] = this.messages;
-        if (this.pruner) {
-          const projection = await this.pruner.project(this.messages, {
-            extraTokens: staticExtraTokens,
-          });
-          callMessages = projection.messages;
-          if (projection.prunedThisPass > 0) {
-            emitDecision(turnId, {
-              kind: "prune",
-              prunedThisPass: projection.prunedThisPass,
-              totalPrunedBlocks: projection.totalPrunedBlocks,
-              activeSavedTokens: projection.savedEstimatedTokens,
-            });
-          }
-        }
-
-        if (this.compactor?.shouldCompact(callMessages)) {
-          try {
-            const compacted = await this.compactNow(signal);
-            if (compacted) {
-              callMessages = this.messages;
-              emitDecision(turnId, {
-                kind: "compact",
-                outcome: "applied",
-              });
-            }
-          } catch (err) {
-            const reason = err instanceof Error ? err.message : String(err);
-            if (signal.aborted || isTauError(err, "ABORTED")) {
-              emitDecision(turnId, {
-                kind: "compact",
-                outcome: "cancelled",
-                reason,
-              });
-              yield { type: "turn_end", reason: "aborted", errorCode: "ABORTED" };
-              return;
-            }
-            const isEmptySummary =
-              isTauError(err, "INVALID_STATE") &&
-              reason.toLowerCase().includes("empty summary");
-            emitDecision(turnId, {
-              kind: "compact",
-              outcome: isEmptySummary ? "empty" : "failed",
-              reason,
-            });
-          }
-        }
-
-        if (ephemeralContextChunks.length > 0) {
-          callMessages = appendEphemeralContext(callMessages, ephemeralContextChunks);
-        }
-
-        yield { type: "turn_start", turnId };
-
-        if (this.extensions) {
-          const hooked = await this.extensions.runBeforeLlmCall({
-            systemPrompt: callSystemPrompt,
-            messages: [...callMessages],
-          });
-          callSystemPrompt = hooked.systemPrompt;
-          callMessages = hooked.messages;
+        if (prepared.aborted) {
+          runCompleted = true;
+          yield { type: "turn_end", reason: "aborted", errorCode: "ABORTED" };
+          return;
         }
 
         if (pendingDoomWarning !== undefined) {
           const warningToVerify = pendingDoomWarning;
           pendingDoomWarning = undefined;
-          if (!signal.aborted && messageListContainsText(callMessages, warningToVerify.message)) {
-            emitDecision(turnId, {
+          if (!signal.aborted && messageListContainsText(prepared.messages, warningToVerify.message)) {
+            decisionEmitter.emit(turnId, {
               kind: "loop",
               toolUseId: warningToVerify.toolUseId,
               toolName: warningToVerify.toolName,
@@ -747,32 +656,44 @@ export class TauAgent implements AgentRuntime {
           }
         }
 
+        yield { type: "turn_start", turnId };
+
         let assistantMessage: Extract<Message, { role: "assistant" }> | undefined;
         let streamError: Error | undefined;
 
-        for await (const llmEvent of this.provider.stream({
-          model: this.model,
-          systemPrompt: callSystemPrompt,
-          messages: [...callMessages],
-          tools: toolDefs,
-          signal,
-          ...(this.reasoningEffort ? { reasoningEffort: this.reasoningEffort } : {}),
-        })) {
-          yield { type: "llm_event", event: llmEvent };
-          if (llmEvent.type === "message_done") {
-            assistantMessage = llmEvent.message;
-          } else if (llmEvent.type === "error") {
-            streamError = llmEvent.error;
+        try {
+          for await (const llmEvent of this.provider.stream({
+            model: this.model,
+            systemPrompt: prepared.systemPrompt,
+            messages: [...prepared.messages],
+            tools: toolDefs,
+            signal,
+            ...(this.reasoningEffort ? { reasoningEffort: this.reasoningEffort } : {}),
+          })) {
+            yield { type: "llm_event", event: llmEvent };
+            if (llmEvent.type === "message_done") {
+              assistantMessage = llmEvent.message;
+            } else if (llmEvent.type === "error") {
+              streamError = llmEvent.error;
+            }
+          }
+        } catch (err) {
+          if (!signal.aborted) {
+            const wrapped = err instanceof Error ? err : new Error(String(err));
+            streamError = wrapped;
+            yield { type: "llm_event", event: { type: "error", error: wrapped } };
           }
         }
 
         if (signal.aborted) {
+          runCompleted = true;
           yield { type: "turn_end", reason: "aborted", errorCode: "ABORTED" };
           return;
         }
 
         if (streamError || !assistantMessage) {
           const errorCode = getTauErrorCode(streamError);
+          runCompleted = true;
           yield {
             type: "turn_end",
             reason: "error",
@@ -798,331 +719,54 @@ export class TauAgent implements AgentRuntime {
             });
             continue;
           }
+          runCompleted = true;
           yield { type: "turn_end", reason: "completed" };
           return;
         }
 
-        const toolResultBlocks: ContentBlock[] = [];
-        let steeredMessage: string | undefined;
-        let doomWarning:
-          | {
-              readonly toolUseId: string;
-              readonly toolName: string;
-              readonly count: number;
-              readonly message: string;
-            }
-          | undefined;
-        let doomHaltMessage: string | undefined;
-        let abortedInToolLoop = false;
+        const dispatched = yield* dispatchTurnToolCalls({
+          turnId,
+          toolUses,
+          toolMap,
+          cwd: this.cwd,
+          mode: this.mode,
+          signal,
+          securityPolicy: this.securityPolicy,
+          ...(this.approvalHandler ? { approvalHandler: this.approvalHandler } : {}),
+          sessionGrants: this.sessionGrants,
+          ...(this.extensions ? { extensions: this.extensions } : {}),
+          controlQueue: this.controlQueue,
+          doomLoopDetector,
+          decisionEmitter,
+        });
 
-        const isConcurrentReadOnlyEligible = async (
-          tu: Extract<ContentBlock, { type: "tool_use" }>
-        ): Promise<boolean> => {
-          const t = toolMap.get(tu.name);
-          if (!t || t.readOnly !== true) {
-            return false;
-          }
-          const decision = await this.securityPolicy.evaluate({
-            toolName: tu.name,
-            input: tu.input,
-            cwd: this.cwd,
-            toolReadOnly: true,
-            mode: this.mode,
-          });
-          return decision.action === "allow";
-        };
-
-        const observeDoomLoop = (
-          toolUseId: string,
-          toolName: string,
-          input: Record<string, unknown>,
-          isError: boolean
-        ): void => {
-          if (!doomLoopDetector) return;
-          const decision = doomLoopDetector.observe({ toolName, input, isError });
-          if (decision.action === "halt" && decision.message) {
-            doomHaltMessage = decision.message;
-            emitDecision(turnId, {
-              kind: "loop",
-              toolUseId,
-              toolName,
-              source: "streak",
-              action: "halt",
-              count: decision.count,
-            });
-          } else if (decision.action === "warn" && decision.message) {
-            doomWarning = {
-              toolUseId,
-              toolName,
-              count: decision.count,
-              message: decision.message,
-            };
-            emitDecision(turnId, {
-              kind: "loop",
-              toolUseId,
-              toolName,
-              source: "streak",
-              action: "warn",
-              count: decision.count,
-            });
-          }
-        };
-
-        const skipRemainingTools = (
-          startIndex: number,
-          reason: "abort" | "steer" | "halt"
-        ): string[] => {
-          const skippedIds: string[] = [];
-          const content =
-            reason === "abort"
-              ? "Skipped due to user abort"
-              : reason === "halt"
-                ? "Skipped due to doom-loop halt"
-                : "Skipped due to user steering";
-          for (let j = startIndex; j < toolUses.length; j++) {
-            const skipped = toolUses[j];
-            if (!skipped) continue;
-            skippedIds.push(skipped.id);
-            toolResultBlocks.push({
-              type: "tool_result",
-              toolUseId: skipped.id,
-              content,
-              isError: true,
-            });
-            emitDecision(turnId, {
-              kind: "skipped",
-              toolUseId: skipped.id,
-              toolName: skipped.name,
-              reason,
-            });
-          }
-          return skippedIds;
-        };
-
-        let i = 0;
-        while (i < toolUses.length) {
-          const toolUse = toolUses[i];
-          if (!toolUse) {
-            i++;
-            continue;
-          }
-
-          // Unified pre-dispatch gate with strict precedence: abort > doom_loop > steer
-          if (signal.aborted) {
-            abortedInToolLoop = true;
-            skipRemainingTools(i, "abort");
-            break;
-          }
-
-          if (doomHaltMessage !== undefined) {
-            skipRemainingTools(i, "halt");
-            break;
-          }
-
-          const drainedSteer = this.controlQueue.drainSteer();
-          if (drainedSteer !== undefined) {
-            steeredMessage = drainedSteer;
-            const skippedToolIds = skipRemainingTools(i, "steer");
-            yield { type: "steered", skippedToolIds, message: steeredMessage };
-            break;
-          }
-
-          // Collect maximal contiguous run of policy-allowed readOnly tools for concurrent execution
-          let batchEnd = i;
-          while (batchEnd < toolUses.length) {
-            const candidate = toolUses[batchEnd];
-            if (!candidate || !(await isConcurrentReadOnlyEligible(candidate))) {
-              break;
-            }
-            batchEnd++;
-          }
-
-          const batchSize = batchEnd - i;
-          if (batchSize >= 2) {
-            const batch = toolUses.slice(i, batchEnd);
-            for (const item of batch) {
-              yield {
-                type: "tool_start",
-                toolUseId: item.id,
-                name: item.name,
-                input: item.input,
-              };
-            }
-
-            const batchResults = yield* runReadOnlyBatchConcurrently(
-              batch,
-              toolMap,
-              {
-                cwd: this.cwd,
-                signal,
-                ...(this.extensions ? { extensions: this.extensions } : {}),
-              }
-            );
-
-            for (let slot = 0; slot < batch.length; slot++) {
-              const item = batch[slot];
-              const res = batchResults[slot];
-              if (!item || !res) continue;
-              toolResultBlocks.push({
-                type: "tool_result",
-                toolUseId: item.id,
-                content: res.content,
-                isError: res.isError ?? false,
-              });
-              observeDoomLoop(item.id, item.name, item.input, res.isError ?? false);
-            }
-
-            i = batchEnd;
-            continue;
-          }
-
-          yield {
-            type: "tool_start",
-            toolUseId: toolUse.id,
-            name: toolUse.name,
-            input: toolUse.input,
-          };
-
-          const startMs = Date.now();
-          let result: ToolResult;
-
-          const tool = toolMap.get(toolUse.name);
-          const policyDecision = await this.securityPolicy.evaluate({
-            toolName: toolUse.name,
-            input: toolUse.input,
-            cwd: this.cwd,
-            mode: this.mode,
-            ...(tool?.readOnly !== undefined ? { toolReadOnly: tool.readOnly } : {}),
-          });
-
-          if (policyDecision.action === "deny") {
-            result = {
-              content: `[SECURITY BLOCKED] ${policyDecision.reason}`,
-              isError: true,
-              errorCode: "SECURITY_HARD_DENY",
-            };
-          } else {
-            let approved = true;
-            let denialMessage = "";
-            let denialErrorCode: TauErrorCode = "APPROVAL_DENIED";
-
-            if (policyDecision.action === "ask") {
-              const grantKey = policyDecision.request.grantKey;
-              if (grantKey && this.sessionGrants.has(grantKey)) {
-                approved = true;
-              } else if (!this.approvalHandler) {
-                approved = false;
-                denialErrorCode = "SECURITY_HARD_DENY";
-                denialMessage = `[SECURITY BLOCKED] ${policyDecision.request.reason} (Fail-Closed: no approval handler configured).`;
-              } else {
-                try {
-                  const rawDecision = await this.approvalHandler(policyDecision.request, signal);
-                  const outcome = normalizeApprovalOutcome(rawDecision);
-                  if (signal.aborted || outcome === "deny") {
-                    approved = false;
-                    denialErrorCode = signal.aborted ? "ABORTED" : "APPROVAL_DENIED";
-                    denialMessage = `[APPROVAL DENIED] ${policyDecision.request.summary}: user denied approval. Stop and ask the user how to proceed instead of trying alternative commands or workarounds for the same goal.`;
-                  } else if (outcome === "allow_session" && grantKey) {
-                    this.sessionGrants.grant(grantKey);
-                  }
-                } catch (err) {
-                  approved = false;
-                  if (isTauError(err, "APPROVAL_TIMEOUT")) {
-                    denialErrorCode = "APPROVAL_TIMEOUT";
-                    denialMessage = `[APPROVAL TIMEOUT] ${policyDecision.request.summary}: approval request timed out (Fail-Closed).`;
-                  } else {
-                    denialErrorCode = getTauErrorCode(err) ?? "SECURITY_HARD_DENY";
-                    denialMessage = `[SECURITY BLOCKED] Approval handler failed (Fail-Closed): ${
-                      err instanceof Error ? err.message : String(err)
-                    }`;
-                  }
-                }
-              }
-            }
-
-            if (!approved) {
-              result = {
-                content: denialMessage,
-                isError: true,
-                errorCode: denialErrorCode,
-              };
-            } else {
-              const extDecision = this.extensions
-                ? await this.extensions.runBeforeToolCall({
-                    toolName: toolUse.name,
-                    input: toolUse.input,
-                  })
-                : { action: "allow" as const };
-
-              if (extDecision.action === "block") {
-                result = {
-                  content: extDecision.reason,
-                  isError: true,
-                  errorCode: "APPROVAL_DENIED",
-                };
-              } else if (!tool) {
-                result = {
-                  content: `Unknown tool: "${toolUse.name}"`,
-                  isError: true,
-                  errorCode: "TOOL_VALIDATION",
-                };
-              } else {
-                result = yield* runToolWithProgress(tool, toolUse.id, toolUse.input, {
-                  cwd: this.cwd,
-                  signal,
-                });
-              }
-            }
-          }
-
-          if (this.extensions) {
-            result = await this.extensions.runAfterToolResult({
-              toolName: toolUse.name,
-              result,
-            });
-          }
-
-          const durationMs = Date.now() - startMs;
-          yield {
-            type: "tool_end",
-            toolUseId: toolUse.id,
-            name: toolUse.name,
-            result,
-            durationMs,
-          };
-
-          toolResultBlocks.push({
-            type: "tool_result",
-            toolUseId: toolUse.id,
-            content: result.content,
-            isError: result.isError ?? false,
-          });
-          observeDoomLoop(toolUse.id, toolUse.name, toolUse.input, result.isError ?? false);
-          i++;
-        }
+        const { toolResultBlocks } = dispatched;
 
         // Strict convergence precedence: abort > doom_loop > steer
-        if (abortedInToolLoop || signal.aborted) {
+        if (dispatched.abortedInToolLoop || signal.aborted) {
           await this.appendMessage({
             role: "user",
             content: toolResultBlocks,
             timestamp: Date.now(),
           });
+          runCompleted = true;
           yield { type: "turn_end", reason: "aborted", errorCode: "ABORTED" };
           return;
         }
 
-        if (doomHaltMessage !== undefined) {
-          toolResultBlocks.push({ type: "text", text: doomHaltMessage });
+        if (dispatched.doomHaltMessage !== undefined) {
+          toolResultBlocks.push({ type: "text", text: dispatched.doomHaltMessage });
           await this.appendMessage({
             role: "user",
             content: toolResultBlocks,
             timestamp: Date.now(),
           });
+          runCompleted = true;
           yield { type: "turn_end", reason: "doom_loop", errorCode: "DOOM_LOOP" };
           return;
         }
 
+        let steeredMessage = dispatched.steeredMessage;
         if (steeredMessage === undefined) {
           const postLoopSteer = this.controlQueue.drainSteer();
           if (postLoopSteer !== undefined) {
@@ -1133,9 +777,9 @@ export class TauAgent implements AgentRuntime {
 
         if (steeredMessage !== undefined) {
           toolResultBlocks.push({ type: "text", text: steeredMessage });
-        } else if (doomWarning !== undefined) {
-          toolResultBlocks.push({ type: "text", text: doomWarning.message });
-          pendingDoomWarning = doomWarning;
+        } else if (dispatched.doomWarning !== undefined) {
+          toolResultBlocks.push({ type: "text", text: dispatched.doomWarning.message });
+          pendingDoomWarning = dispatched.doomWarning;
         }
 
         await this.appendMessage({
@@ -1145,8 +789,12 @@ export class TauAgent implements AgentRuntime {
         });
       }
 
+      runCompleted = true;
       yield { type: "turn_end", reason: "max_turns" };
     } finally {
+      if (!runCompleted && !controller.signal.aborted) {
+        controller.abort();
+      }
       if (externalSignal) {
         externalSignal.removeEventListener("abort", onExternalAbort);
       }
@@ -1155,216 +803,4 @@ export class TauAgent implements AgentRuntime {
       }
     }
   }
-}
-
-/**
- * Bridges callback-based tool progress (onProgress) into real-time AgentEvent yields.
- */
-async function* runToolWithProgress(
-  tool: AgentTool,
-  toolUseId: string,
-  input: Record<string, unknown>,
-  baseCtx: { cwd: string; signal: AbortSignal }
-): AsyncGenerator<AgentEvent, ToolResult, void> {
-  const chunks: string[] = [];
-  let notify: (() => void) | null = null;
-  let done = false;
-  let finalResult: ToolResult = { content: "", isError: false };
-
-  const wake = (): void => {
-    const fn = notify;
-    notify = null;
-    fn?.();
-  };
-
-  const execution = executeToolSafely(tool, input, {
-    cwd: baseCtx.cwd,
-    signal: baseCtx.signal,
-    onProgress: (chunk) => {
-      chunks.push(chunk);
-      wake();
-    },
-  }).then((res) => {
-    finalResult = res;
-    done = true;
-    wake();
-  });
-
-  while (!done || chunks.length > 0) {
-    if (chunks.length > 0) {
-      const chunk = chunks.shift();
-      if (chunk !== undefined) {
-        yield { type: "tool_progress", toolUseId, chunk };
-      }
-      continue;
-    }
-    if (!done) {
-      await new Promise<void>((resolve) => {
-        notify = resolve;
-      });
-    }
-  }
-
-  await execution;
-  return finalResult;
-}
-
-/**
- * Executes a contiguous batch of policy-allowed readOnly tools concurrently via Promise.all
- * while streaming tool_progress and tool_end events live, and returns final ToolResults
- * strictly ordered to match the input `batch` array.
- */
-async function* runReadOnlyBatchConcurrently(
-  batch: ReadonlyArray<Extract<ContentBlock, { type: "tool_use" }>>,
-  toolMap: ReadonlyMap<string, AgentTool>,
-  ctx: {
-    cwd: string;
-    signal: AbortSignal;
-    extensions?: ExtensionRegistry;
-  }
-): AsyncGenerator<AgentEvent, ToolResult[], void> {
-  const results: Array<ToolResult | undefined> = new Array(batch.length);
-  const eventQueue: AgentEvent[] = [];
-  let notify: (() => void) | null = null;
-  let remaining = batch.length;
-
-  const wake = (): void => {
-    const fn = notify;
-    notify = null;
-    fn?.();
-  };
-
-  const pushEvent = (event: AgentEvent): void => {
-    eventQueue.push(event);
-    wake();
-  };
-
-  const runOne = async (
-    slot: number,
-    toolUse: Extract<ContentBlock, { type: "tool_use" }>
-  ): Promise<void> => {
-    const startMs = Date.now();
-    let result: ToolResult;
-
-    try {
-      const extDecision = ctx.extensions
-        ? await ctx.extensions.runBeforeToolCall({
-            toolName: toolUse.name,
-            input: toolUse.input,
-          })
-        : { action: "allow" as const };
-
-      const tool = toolMap.get(toolUse.name);
-      if (extDecision.action === "block") {
-        result = { content: extDecision.reason, isError: true, errorCode: "APPROVAL_DENIED" };
-      } else if (!tool) {
-        result = {
-          content: `Unknown tool: "${toolUse.name}"`,
-          isError: true,
-          errorCode: "TOOL_VALIDATION",
-        };
-      } else {
-        result = await executeToolSafely(tool, toolUse.input, {
-          cwd: ctx.cwd,
-          signal: ctx.signal,
-          onProgress: (chunk) => {
-            pushEvent({ type: "tool_progress", toolUseId: toolUse.id, chunk });
-          },
-        });
-      }
-
-      if (ctx.extensions) {
-        result = await ctx.extensions.runAfterToolResult({
-          toolName: toolUse.name,
-          result,
-        });
-      }
-    } catch (err) {
-      result = {
-        content: `Tool "${toolUse.name}" failed: ${err instanceof Error ? err.message : String(err)}`,
-        isError: true,
-        errorCode: getTauErrorCode(err) ?? "TOOL_EXECUTION",
-      };
-    }
-
-    results[slot] = result;
-    const durationMs = Date.now() - startMs;
-    pushEvent({
-      type: "tool_end",
-      toolUseId: toolUse.id,
-      name: toolUse.name,
-      result,
-      durationMs,
-    });
-    remaining -= 1;
-    wake();
-  };
-
-  const allDone = Promise.all(batch.map((item, slot) => runOne(slot, item)));
-
-  while (remaining > 0 || eventQueue.length > 0) {
-    if (eventQueue.length > 0) {
-      const ev = eventQueue.shift();
-      if (ev) {
-        yield ev;
-      }
-      continue;
-    }
-    if (remaining > 0) {
-      await new Promise<void>((resolve) => {
-        notify = resolve;
-      });
-    }
-  }
-
-  await allDone;
-  return results.map(
-    (r) =>
-      r ?? {
-        content: "Concurrent tool execution produced no result.",
-        isError: true,
-        errorCode: "TOOL_EXECUTION",
-      }
-  );
-}
-
-/**
- * Appends ephemeral turn-only extension context blocks to the tail of the outgoing LLM request
- * without mutating `this.messages` or persisted history, preserving Prompt Cache prefixes.
- */
-function appendEphemeralContext(
-  messages: readonly Message[],
-  chunks: readonly string[]
-): Message[] {
-  const combined = chunks.join("\n\n");
-  if (!combined) {
-    return [...messages];
-  }
-  const block: ContentBlock = { type: "text", text: combined };
-  const copy = [...messages];
-  const last = copy[copy.length - 1];
-  if (last && last.role === "user") {
-    copy[copy.length - 1] = {
-      ...last,
-      content: [...last.content, block],
-    };
-  } else {
-    copy.push({
-      role: "user",
-      content: [block],
-      timestamp: Date.now(),
-    });
-  }
-  return copy;
-}
-
-function messageListContainsText(messages: readonly Message[], needle: string): boolean {
-  for (const msg of messages) {
-    for (const block of msg.content) {
-      if (block.type === "text" && block.text.includes(needle)) {
-        return true;
-      }
-    }
-  }
-  return false;
 }

@@ -81,9 +81,17 @@ const EXISTING_EXTERNALIZED_PATH_RE = /saved to (\.tau\/outputs\/[^\s`"')\]]+)/;
  */
 export function sliceCodePointsHead(text: string, maxCodePoints: number): string {
   if (maxCodePoints <= 0 || text.length === 0) return "";
-  const points = Array.from(text);
-  if (points.length <= maxCodePoints) return text;
-  return points.slice(0, maxCodePoints).join("");
+  if (text.length <= maxCodePoints) return text;
+  // Each Unicode code point uses at most 2 UTF-16 code units, so pre-slicing avoids O(N) full-string scans.
+  const windowText = text.slice(0, maxCodePoints * 2 + 2);
+  let count = 0;
+  let end = 0;
+  for (const ch of windowText) {
+    if (count >= maxCodePoints) break;
+    end += ch.length;
+    count += 1;
+  }
+  return windowText.slice(0, end);
 }
 
 /**
@@ -91,8 +99,17 @@ export function sliceCodePointsHead(text: string, maxCodePoints: number): string
  */
 export function sliceCodePointsTail(text: string, maxCodePoints: number): string {
   if (maxCodePoints <= 0 || text.length === 0) return "";
-  const points = Array.from(text);
-  if (points.length <= maxCodePoints) return text;
+  if (text.length <= maxCodePoints) return text;
+  let start = Math.max(0, text.length - (maxCodePoints * 2 + 2));
+  // Avoid starting in the middle of a UTF-16 surrogate pair
+  if (start > 0 && start < text.length) {
+    const code = text.charCodeAt(start);
+    if (code >= 0xdc00 && code <= 0xdfff) {
+      start += 1;
+    }
+  }
+  const points = Array.from(text.slice(start));
+  if (points.length <= maxCodePoints) return points.join("");
   return points.slice(points.length - maxCodePoints).join("");
 }
 
@@ -298,7 +315,7 @@ export class ToolResultPruner {
    */
   async project(
     messages: readonly Message[],
-    options?: { readonly extraTokens?: number }
+    options?: { readonly extraTokens?: number; readonly hardThresholdTokens?: number }
   ): Promise<PruneProjectionResult> {
     if (messages.length < this.anchoredPruneCount) {
       this.reset();
@@ -311,8 +328,10 @@ export class ToolResultPruner {
 
     if (projectedTokens + extraTokens >= this.softThresholdTokens) {
       const candidateBoundary = findProtectionBoundary(messages, this.preserveRecentTurns);
+      let toolNameById: Map<string, string> | undefined;
+
       if (candidateBoundary > this.anchoredPruneCount) {
-        const toolNameById = buildToolNameMap(messages);
+        toolNameById = buildToolNameMap(messages);
 
         for (let msgIndex = this.anchoredPruneCount; msgIndex < candidateBoundary; msgIndex++) {
           const msg = messages[msgIndex];
@@ -321,53 +340,9 @@ export class ToolResultPruner {
           for (let blockIndex = 0; blockIndex < msg.content.length; blockIndex++) {
             const block = msg.content[blockIndex];
             if (!block || block.type !== "tool_result") continue;
-
-            const originalBytes = Buffer.byteLength(block.content, "utf8");
-            if (originalBytes <= this.thresholdBytes) continue;
-
-            const key = makeBlockKey(msgIndex, blockIndex, block.toolUseId);
-            if (this.frozenRecords.has(key)) continue;
-
-            const toolName = toolNameById.get(block.toolUseId) ?? "tool";
-            let externalizedPath = extractExistingExternalizedPath(block.content);
-            if (!externalizedPath && this.externalizer) {
-              try {
-                externalizedPath = await this.externalizer({
-                  toolName,
-                  toolUseId: block.toolUseId,
-                  content: block.content,
-                });
-              } catch {
-                // Best-effort externalization: still prune deterministically even if disk write fails
-                externalizedPath = undefined;
-              }
+            if (await this.tryPruneBlock(msgIndex, blockIndex, block, toolNameById)) {
+              prunedThisPass += 1;
             }
-
-            const replacement = formatPrunedPlaceholder({
-              toolName,
-              originalBytes,
-              originalLines: countLines(block.content),
-              content: block.content,
-              headChars: this.previewHeadChars,
-              tailChars: this.previewTailChars,
-              ...(externalizedPath ? { externalizedPath } : {}),
-            });
-
-            const replacementBytes = Buffer.byteLength(replacement, "utf8");
-            if (replacementBytes >= originalBytes) continue;
-
-            const savedTokens = Math.max(
-              0,
-              estimateTextTokens(block.content) - estimateTextTokens(replacement)
-            );
-            this.frozenRecords.set(key, {
-              replacement,
-              originalBytes,
-              replacementBytes,
-              savedTokens,
-              ...(externalizedPath ? { externalizedPath } : {}),
-            });
-            prunedThisPass += 1;
           }
         }
 
@@ -375,10 +350,59 @@ export class ToolResultPruner {
         // so we don't re-scan the same settled prefix on every subsequent turn.
         this.anchoredPruneCount = candidateBoundary;
         if (prunedThisPass > 0) {
-          this.prunePassCount += 1;
           projected = this.applyFrozenReplacements(messages);
           projectedTokens = estimateMessagesTokens(projected);
         }
+      }
+
+      // Tail-overflow guard: if a single-turn multi-tool batch still pushes projected tokens above
+      // the compaction watermark, spill/prune older oversized blocks inside the protected tail
+      // (keeping at least the latest oversized block verbatim) BEFORE the LLM ever sees that tail,
+      // preventing premature compaction and preserving 100% of KV Cache prefix stability.
+      const hardThreshold = options?.hardThresholdTokens;
+      if (hardThreshold !== undefined && projectedTokens + extraTokens >= hardThreshold) {
+        const tailCandidates: Array<{
+          msgIndex: number;
+          blockIndex: number;
+          block: Extract<ContentBlock, { type: "tool_result" }>;
+        }> = [];
+        for (let msgIndex = candidateBoundary; msgIndex < messages.length; msgIndex++) {
+          const msg = messages[msgIndex];
+          if (!msg || msg.role !== "user") continue;
+          for (let blockIndex = 0; blockIndex < msg.content.length; blockIndex++) {
+            const block = msg.content[blockIndex];
+            if (!block || block.type !== "tool_result") continue;
+            if (Buffer.byteLength(block.content, "utf8") <= this.thresholdBytes) continue;
+            if (this.frozenRecords.has(makeBlockKey(msgIndex, blockIndex, block.toolUseId))) continue;
+            tailCandidates.push({ msgIndex, blockIndex, block });
+          }
+        }
+
+        if (tailCandidates.length >= 2) {
+          toolNameById ??= buildToolNameMap(messages);
+          // Prune oldest oversized tail blocks first, preserving the latest oversized block intact
+          for (let idx = 0; idx < tailCandidates.length - 1; idx++) {
+            const candidate = tailCandidates[idx]!;
+            const pruned = await this.tryPruneBlock(
+              candidate.msgIndex,
+              candidate.blockIndex,
+              candidate.block,
+              toolNameById
+            );
+            if (pruned) {
+              prunedThisPass += 1;
+              projected = this.applyFrozenReplacements(messages);
+              projectedTokens = estimateMessagesTokens(projected);
+              if (projectedTokens + extraTokens < hardThreshold) {
+                break;
+              }
+            }
+          }
+        }
+      }
+
+      if (prunedThisPass > 0) {
+        this.prunePassCount += 1;
       }
     }
 
@@ -393,6 +417,60 @@ export class ToolResultPruner {
     };
   }
 
+  private async tryPruneBlock(
+    msgIndex: number,
+    blockIndex: number,
+    block: Extract<ContentBlock, { type: "tool_result" }>,
+    toolNameById: Map<string, string>
+  ): Promise<boolean> {
+    const originalBytes = Buffer.byteLength(block.content, "utf8");
+    if (originalBytes <= this.thresholdBytes) return false;
+
+    const key = makeBlockKey(msgIndex, blockIndex, block.toolUseId);
+    if (this.frozenRecords.has(key)) return false;
+
+    const toolName = toolNameById.get(block.toolUseId) ?? "tool";
+    let externalizedPath = extractExistingExternalizedPath(block.content);
+    if (!externalizedPath && this.externalizer) {
+      try {
+        externalizedPath = await this.externalizer({
+          toolName,
+          toolUseId: block.toolUseId,
+          content: block.content,
+        });
+      } catch {
+        // Best-effort externalization: still prune deterministically even if disk write fails
+        externalizedPath = undefined;
+      }
+    }
+
+    const replacement = formatPrunedPlaceholder({
+      toolName,
+      originalBytes,
+      originalLines: countLines(block.content),
+      content: block.content,
+      headChars: this.previewHeadChars,
+      tailChars: this.previewTailChars,
+      ...(externalizedPath ? { externalizedPath } : {}),
+    });
+
+    const replacementBytes = Buffer.byteLength(replacement, "utf8");
+    if (replacementBytes >= originalBytes) return false;
+
+    const savedTokens = Math.max(
+      0,
+      estimateTextTokens(block.content) - estimateTextTokens(replacement)
+    );
+    this.frozenRecords.set(key, {
+      replacement,
+      originalBytes,
+      replacementBytes,
+      savedTokens,
+      ...(externalizedPath ? { externalizedPath } : {}),
+    });
+    return true;
+  }
+
   private applyFrozenReplacements(messages: readonly Message[]): readonly Message[] {
     if (this.frozenRecords.size === 0) {
       return messages;
@@ -403,7 +481,7 @@ export class ToolResultPruner {
 
     for (let msgIndex = 0; msgIndex < messages.length; msgIndex++) {
       const msg = messages[msgIndex]!;
-      if (msg.role !== "user" || msgIndex >= this.anchoredPruneCount) {
+      if (msg.role !== "user") {
         out[msgIndex] = msg;
         continue;
       }

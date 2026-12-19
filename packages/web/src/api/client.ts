@@ -454,7 +454,7 @@ export function useSessionStream(
                 }
               : prev
           );
-          onSessionsDirty?.();
+          onDirtyRef.current?.();
           return;
         }
 

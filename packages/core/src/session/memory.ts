@@ -41,12 +41,6 @@ export function discoverProjectInstructions(
       foundGitRoot = true;
       break;
     }
-    if (!stopAtGitRoot) {
-      const parent = dirname(cursor);
-      if (parent === cursor) break;
-      cursor = parent;
-      continue;
-    }
     const parent = dirname(cursor);
     if (parent === cursor) break;
     cursor = parent;

@@ -27,6 +27,7 @@ const ENVIRONMENT_ERROR_CODES = new Set([
   "AUTH_ERROR",
   "INVALID_CONFIG",
   "TIMEOUT",
+  "MCP_DISCONNECTED",
 ]);
 
 /**

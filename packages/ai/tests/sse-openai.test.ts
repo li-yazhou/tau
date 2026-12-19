@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { OpenAIProvider, parseSSEStream, toOpenAIMessages, type LLMStreamEvent } from "@tau/ai";
+import { OpenAIProvider, type LLMStreamEvent } from "@tau/ai";
+import { toOpenAIMessages } from "../src/adapters/openai.js";
+import { parseSSEStream } from "../src/adapters/sse.js";
 
 function makeStream(chunks: string[]): ReadableStream<Uint8Array> {
   const encoder = new TextEncoder();

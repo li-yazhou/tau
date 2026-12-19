@@ -100,7 +100,7 @@ function extractHttpStatus(error: Error, explicitStatus?: number): number | unde
   const statusMatch = /\((\d{3})\)|\bstatus(?:\s+code)?[:\s]+(\d{3})\b/i.exec(error.message);
   if (statusMatch) {
     const parsed = Number(statusMatch[1] ?? statusMatch[2]);
-    if (Number.isInteger(parsed)) {
+    if (Number.isInteger(parsed) && parsed >= 100 && parsed <= 599) {
       return parsed;
     }
   }

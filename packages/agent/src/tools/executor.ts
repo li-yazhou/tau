@@ -3,9 +3,57 @@ import { randomBytes } from "node:crypto";
 import { existsSync, realpathSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { resolve } from "node:path";
+import { StringDecoder } from "node:string_decoder";
 
 const MAX_CAPTURE_BYTES = 4 * 1024 * 1024;
 const SANDBOX_EXEC_PATH = "/usr/bin/sandbox-exec";
+const SIGTERM_GRACE_MS = 250;
+
+let cachedShellBinary: string | null = null;
+
+function resolveShellBinary(): string {
+  if (cachedShellBinary !== null) {
+    return cachedShellBinary;
+  }
+  for (const candidate of ["/bin/bash", "/usr/bin/bash", "bash"]) {
+    const probe = spawnSync(candidate, ["-c", "exit 0"], {
+      stdio: "ignore",
+      timeout: 2_000,
+    });
+    if (!probe.error && probe.status === 0) {
+      cachedShellBinary = candidate;
+      return candidate;
+    }
+  }
+  cachedShellBinary = "/bin/sh";
+  return cachedShellBinary;
+}
+
+function safeUtf8Slice(buf: Buffer, maxBytes: number): Buffer {
+  if (buf.length <= maxBytes) return buf;
+  let end = maxBytes;
+  // Backtrack past UTF-8 continuation bytes (10xxxxxx) so we don't bisect a multi-byte character
+  while (end > 0 && (buf[end]! & 0xc0) === 0x80) {
+    end -= 1;
+  }
+  if (end > 0) {
+    const lead = buf[end - 1]!;
+    const expectedLen =
+      (lead & 0x80) === 0
+        ? 1
+        : (lead & 0xe0) === 0xc0
+          ? 2
+          : (lead & 0xf0) === 0xe0
+            ? 3
+            : (lead & 0xf8) === 0xf0
+              ? 4
+              : 1;
+    if (end - 1 + expectedLen > maxBytes) {
+      end -= 1;
+    }
+  }
+  return buf.subarray(0, end);
+}
 
 export interface ExecRequest {
   readonly command: string;
@@ -58,14 +106,14 @@ export interface ExecutorFactoryOptions {
   readonly onFallbackWarning?: (message: string) => void;
 }
 
-function killProcessGroup(pid: number | undefined): void {
+function killProcessGroup(pid: number | undefined, signal: NodeJS.Signals = "SIGKILL"): void {
   if (pid === undefined) return;
   try {
     // Negative PID kills the entire process group created by detached: true (Unix/macOS)
-    process.kill(-pid, "SIGKILL");
+    process.kill(-pid, signal);
   } catch {
     try {
-      process.kill(pid, "SIGKILL");
+      process.kill(pid, signal);
     } catch {
       // Process already exited
     }
@@ -185,15 +233,20 @@ function runSpawnedCommand(
     });
 
     const chunks: Buffer[] = [];
+    const stdoutDecoder = new StringDecoder("utf8");
+    const stderrDecoder = new StringDecoder("utf8");
     let totalBytes = 0;
     let truncated = false;
     let timedOut = false;
     let aborted = false;
     let settled = false;
+    let killEscalationTimer: NodeJS.Timeout | null = null;
 
-    const appendChunk = (buf: Buffer): void => {
-      const text = buf.toString("utf8");
-      req.onProgress?.(text);
+    const appendChunk = (buf: Buffer, decoder: StringDecoder): void => {
+      const text = decoder.write(buf);
+      if (text) {
+        req.onProgress?.(text);
+      }
 
       if (truncated) {
         return;
@@ -202,8 +255,11 @@ function runSpawnedCommand(
       if (totalBytes + buf.length > MAX_CAPTURE_BYTES) {
         const remaining = MAX_CAPTURE_BYTES - totalBytes;
         if (remaining > 0) {
-          chunks.push(buf.subarray(0, remaining));
-          totalBytes += remaining;
+          const safe = safeUtf8Slice(buf, remaining);
+          if (safe.length > 0) {
+            chunks.push(safe);
+            totalBytes += safe.length;
+          }
         }
         truncated = true;
       } else {
@@ -212,24 +268,36 @@ function runSpawnedCommand(
       }
     };
 
-    child.stdout.on("data", (data: Buffer) => appendChunk(data));
-    child.stderr.on("data", (data: Buffer) => appendChunk(data));
+    child.stdout.on("data", (data: Buffer) => appendChunk(data, stdoutDecoder));
+    child.stderr.on("data", (data: Buffer) => appendChunk(data, stderrDecoder));
 
     const timer = setTimeout(() => {
       timedOut = true;
-      killProcessGroup(child.pid);
+      killProcessGroup(child.pid, "SIGTERM");
+      killEscalationTimer = setTimeout(() => {
+        killProcessGroup(child.pid, "SIGKILL");
+      }, SIGTERM_GRACE_MS);
+      killEscalationTimer.unref?.();
       onTerminate?.();
     }, req.timeoutMs);
 
     const onAbort = (): void => {
       aborted = true;
-      killProcessGroup(child.pid);
+      killProcessGroup(child.pid, "SIGKILL");
       onTerminate?.();
     };
     req.signal.addEventListener("abort", onAbort, { once: true });
 
     const cleanup = (): void => {
       clearTimeout(timer);
+      if (killEscalationTimer) {
+        clearTimeout(killEscalationTimer);
+        killEscalationTimer = null;
+      }
+      const tailStdout = stdoutDecoder.end();
+      if (tailStdout) req.onProgress?.(tailStdout);
+      const tailStderr = stderrDecoder.end();
+      if (tailStderr) req.onProgress?.(tailStderr);
       req.signal.removeEventListener("abort", onAbort);
     };
 
@@ -276,7 +344,7 @@ export class LocalExecutor implements CommandExecutor {
   readonly name = "local";
 
   exec(req: ExecRequest): Promise<ExecResponse> {
-    return runSpawnedCommand("bash", ["-c", req.command], req);
+    return runSpawnedCommand(resolveShellBinary(), ["-c", req.command], req);
   }
 }
 

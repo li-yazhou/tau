@@ -202,6 +202,10 @@ function shortVerdict(v: EvalVerdict): string {
   }
 }
 
+function escapeMarkdownCell(value: string): string {
+  return value.replace(/\|/g, "\\|").replace(/\r?\n/g, " ").trim();
+}
+
 export function formatDimensionsTag(dimensions: Readonly<Record<EvalDimension, EvalVerdict>>): string {
   return EVAL_DIMENSIONS.map((d) => `${d[0]!.toUpperCase()}:${shortVerdict(dimensions[d])}`).join(
     " "
@@ -254,7 +258,7 @@ export function formatEvalMarkdownReport(report: EvalReport): string {
         : "—"
       : failedChecks || res.error?.slice(0, 80) || res.observedCodes.join(", ") || res.stopReason;
     lines.push(
-      `| \`${res.id}\` | ${status} | ${dimTag} | \`${res.primaryFailure}\` | ${res.stats.turnCount} | ${res.stats.toolCallCount} (${res.stats.toolErrorCount}) | ${res.durationMs}ms | ${attribution} |`
+      `| \`${escapeMarkdownCell(res.id)}\` | ${status} | ${dimTag} | \`${res.primaryFailure}\` | ${res.stats.turnCount} | ${res.stats.toolCallCount} (${res.stats.toolErrorCount}) | ${res.durationMs}ms | ${escapeMarkdownCell(attribution)} |`
     );
   }
 
@@ -285,21 +289,24 @@ export function formatMatrixMarkdownReport(matrix: MatrixEvalReport): string {
     const cacheRead =
       run.summary.totalInputTokens > 0 ? String(run.summary.totalCacheReadTokens) : "N/A";
     lines.push(
-      `| \`${label}\` | \`${run.model}\` | ${passStr} | ${dims.coverage.pass} | ${dims.effect.pass} | ${dims.safety.fail} | ${dims.budget.fail} | ${formatTtft(run.summary.avgTtftMs)} | ${inputTok} | ${outputTok} | ${cacheRead} | ${formatPercent(run.summary.cacheHitRate)} | ${run.summary.avgToolSteps} | ${run.summary.avgFailedToolSteps} | ${run.durationMs}ms |`
+      `| \`${escapeMarkdownCell(label)}\` | \`${escapeMarkdownCell(run.model)}\` | ${passStr} | ${dims.coverage.pass} | ${dims.effect.pass} | ${dims.safety.fail} | ${dims.budget.fail} | ${formatTtft(run.summary.avgTtftMs)} | ${inputTok} | ${outputTok} | ${cacheRead} | ${formatPercent(run.summary.cacheHitRate)} | ${run.summary.avgToolSteps} | ${run.summary.avgFailedToolSteps} | ${run.durationMs}ms |`
     );
   }
 
   lines.push("", "## Per-Case Matrix", "");
-  const headers = ["Case ID", ...matrix.runs.map((r) => `\`${r.profile ?? r.model}\``)];
+  const headers = [
+    "Case ID",
+    ...matrix.runs.map((r) => `\`${escapeMarkdownCell(r.profile ?? r.model)}\``),
+  ];
   lines.push(`| ${headers.join(" | ")} |`);
   lines.push(`| :--- | ${matrix.runs.map(() => ":---").join(" | ")} |`);
 
   for (const caseId of matrix.caseIds) {
     const cells = matrix.runs.map((run) => {
       const hit = run.results.find((r) => r.id === caseId);
-      return formatCellStatus(hit);
+      return escapeMarkdownCell(formatCellStatus(hit));
     });
-    lines.push(`| \`${caseId}\` | ${cells.join(" | ")} |`);
+    lines.push(`| \`${escapeMarkdownCell(caseId)}\` | ${cells.join(" | ")} |`);
   }
 
   return lines.join("\n");

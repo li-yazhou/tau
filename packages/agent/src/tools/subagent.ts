@@ -1,6 +1,11 @@
 import { z } from "zod";
-import type { LLMProvider, ReasoningEffort } from "@tau/ai";
-import { defineTool, TauAgent, type AgentTool } from "@tau/core";
+import type { LLMProvider, ReasoningEffort, TokenUsage } from "@tau/ai";
+import {
+  defineTool,
+  TauAgent,
+  type AgentTool,
+  type ToolResultExternalizer,
+} from "@tau/core";
 
 const DEFAULT_SUBAGENT_MAX_TURNS = 8;
 const MAX_SUBAGENT_TURNS = 15;
@@ -13,6 +18,10 @@ export interface SubagentToolOptions {
   readonly readonlyTools: readonly AgentTool[];
   readonly defaultMaxTurns?: number;
   readonly systemPrompt?: string;
+  /** Optional shared output externalizer so subagent pruning spills cleanly */
+  readonly externalizer?: ToolResultExternalizer;
+  /** Optional callback receiving aggregated subagent token usage without mutating parent active turn state */
+  readonly onUsage?: (usage: TokenUsage) => void;
 }
 
 const DEFAULT_EXPLORE_SYSTEM_PROMPT =
@@ -85,12 +94,16 @@ export function createSubagentTool(
         tools: [...safeReadOnlyTools],
         maxTurns,
         systemPrompt,
+        ...(options.externalizer ? { pruner: { externalizer: options.externalizer } } : {}),
       });
 
       let turns = 0;
       let toolCalls = 0;
       let stopReason: string = "completed";
       let lastError: string | undefined;
+      let inputTokens = 0;
+      let outputTokens = 0;
+      let cacheReadTokens = 0;
 
       ctx.onProgress?.(`[explore] started (${safeReadOnlyTools.map((t) => t.name).join(", ") || "no tools"})\n`);
 
@@ -106,6 +119,10 @@ export function createSubagentTool(
           case "llm_event":
             if (event.event.type === "error") {
               lastError = event.event.error.message;
+            } else if (event.event.type === "message_done" && event.event.message.usage) {
+              inputTokens += event.event.message.usage.inputTokens;
+              outputTokens += event.event.message.usage.outputTokens;
+              cacheReadTokens += event.event.message.usage.cacheReadTokens ?? 0;
             }
             break;
           case "turn_end":
@@ -114,6 +131,18 @@ export function createSubagentTool(
           default:
             break;
         }
+      }
+
+      const usage: TokenUsage | undefined =
+        inputTokens > 0 || outputTokens > 0
+          ? {
+              inputTokens,
+              outputTokens,
+              ...(cacheReadTokens > 0 ? { cacheReadTokens } : {}),
+            }
+          : undefined;
+      if (usage) {
+        options.onUsage?.(usage);
       }
 
       if (ctx.signal.aborted || stopReason === "aborted") {
@@ -168,6 +197,7 @@ export function createSubagentTool(
           turns,
           toolCalls,
           stopReason,
+          ...(usage ? { usage } : {}),
         },
       };
     },

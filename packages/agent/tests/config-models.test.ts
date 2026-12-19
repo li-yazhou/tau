@@ -319,4 +319,81 @@ describe("Layered tau.config.json & ModelRegistry", () => {
     const resolvedOllama = registry.resolve("ollamaPi");
     expect(resolvedOllama.provider.name).toBe("retrying(pi-ai:ollama-cloud)");
   });
+
+  it("supports env-only custom OpenAI-compatible config, TAU_API_KEY fallback, and direct model ID override", () => {
+    const home = makeTempDir("tau-home-envonly-");
+    const cwd = makeTempDir("tau-cwd-envonly-");
+
+    const env = {
+      TAU_PROVIDER: "litellm-proxy",
+      TAU_BASE_URL: "http://127.0.0.1:4000/v1",
+      TAU_MODEL: "deepseek/deepseek-reasoner",
+      TAU_API_KEY: "proxy-secret-token",
+      TAU_CONTEXT_WINDOW: "65536",
+      TAU_REASONING_EFFORT: "low",
+    };
+
+    const cfg = loadTauConfig({ cwd, homeDir: home, env });
+    const def = cfg.profiles[cfg.defaultProfile];
+    expect(def?.provider).toBe("litellm-proxy");
+    expect(def?.baseUrl).toBe("http://127.0.0.1:4000/v1");
+    expect(def?.model).toBe("deepseek/deepseek-reasoner");
+    expect(def?.contextWindow).toBe(65536);
+    expect(def?.reasoningEffort).toBe("low");
+    expect(def?.apiKeyEnvs).toContain("TAU_API_KEY");
+
+    const registry = new ModelRegistry(cfg, {
+      env,
+      providerFactory: ({ profile, apiKey }) => makeStubProvider(`${profile.provider}:${apiKey}`),
+    });
+    const resolved = registry.resolve();
+    expect(resolved.model).toBe("deepseek/deepseek-reasoner");
+    expect(resolved.provider.name).toBe("litellm-proxy:proxy-secret-token");
+
+    // Arbitrary model ID override works without declaring a profile in config.json
+    const overridden = registry.resolveOrOverrideModel("gpt-5-mini");
+    expect(overridden.model).toBe("gpt-5-mini");
+    expect(overridden.profile).toBe(cfg.defaultProfile);
+
+    // Google OpenAI-compat preset uses the official OpenAI-compatible path
+    const googleCfg = loadTauConfig({
+      cwd,
+      homeDir: home,
+      env: { TAU_PROVIDER: "google", TAU_MODEL: "gemini-2.5-flash" },
+    });
+    expect(googleCfg.profiles[googleCfg.defaultProfile]?.baseUrl).toBe(
+      "https://generativelanguage.googleapis.com/v1beta/openai"
+    );
+  });
+
+  it("strips stale pi-ai adapter/api when TAU_PROVIDER overrides a configured profile", () => {
+    const home = makeTempDir("tau-home-override-");
+    const cwd = makeTempDir("tau-cwd-override-");
+    mkdirSync(join(cwd, ".tau"), { recursive: true });
+    writeFileSync(
+      join(cwd, ".tau", "config.json"),
+      JSON.stringify({
+        defaultProfile: "main",
+        profiles: {
+          main: {
+            adapter: "pi-ai",
+            api: "google-generative-ai",
+            provider: "google",
+            model: "gemini-2.5-flash",
+          },
+        },
+      }),
+      "utf8"
+    );
+
+    const cfg = loadTauConfig({
+      cwd,
+      homeDir: home,
+      env: { TAU_PROVIDER: "openai", TAU_MODEL: "gpt-4o-mini" },
+    });
+    expect(cfg.profiles["main"]?.provider).toBe("openai");
+    expect(cfg.profiles["main"]?.adapter).toBe("openai");
+    expect(cfg.profiles["main"]?.api).toBeUndefined();
+    expect(cfg.profiles["main"]?.baseUrl).toBe("https://api.openai.com/v1");
+  });
 });

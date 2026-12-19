@@ -2,10 +2,10 @@ import { stat } from "node:fs/promises";
 import { relative } from "node:path";
 import { glob as tinyGlob } from "tinyglobby";
 import { z } from "zod";
-import { defineTool } from "@tau/core";
+import { defineTool, getProtectedPathReason, resolveSafePath } from "@tau/core";
+import { compareAscii } from "../utils.js";
 import { GitIgnoreFilter } from "./gitignore.js";
 import { externalizeLargeOutput } from "./output-store.js";
-import { getProtectedPathReason, resolveSafePath } from "./path-guard.js";
 
 const DEFAULT_LIMIT = 200;
 const MAX_LIMIT = 1000;
@@ -56,12 +56,6 @@ export function isTauRuntimeArtifact(relPosix: string): boolean {
   return false;
 }
 
-function compareAscii(a: string, b: string): number {
-  if (a < b) return -1;
-  if (a > b) return 1;
-  return 0;
-}
-
 /**
  * Compiles a POSIX glob pattern (`*`, `**`, `?`, `{a,b}`, `[abc]`) into a RegExp.
  * Patterns without a `/` match either the full relative path or basename (e.g. `*.ts`).
@@ -102,7 +96,13 @@ export function compileGlobRegExp(pattern: string): { regex: RegExp; matchBasena
         const alternatives = normalized
           .slice(i + 1, closeIdx)
           .split(",")
-          .map((alt) => alt.replace(/[.+^$|()[\]\\]/g, "\\$&"));
+          .map((alt) =>
+            alt
+              .replace(/[.+^$|()[\]\\]/g, "\\$&")
+              .replace(/\*\*/g, ".*")
+              .replace(/\*/g, "[^/]*")
+              .replace(/\?/g, "[^/]")
+          );
         re += `(?:${alternatives.join("|")})`;
         i = closeIdx;
         continue;

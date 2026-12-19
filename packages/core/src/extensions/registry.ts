@@ -85,8 +85,11 @@ export class ExtensionRegistry implements ExtensionAPI {
   on<K extends keyof ExtensionEventMap>(event: K, handler: HookHandler<K>): () => void {
     const bucket = this.handlers[event] as Array<HookHandler<K>>;
     bucket.push(handler);
+    let disposed = false;
     return () => {
-      const idx = bucket.indexOf(handler);
+      if (disposed) return;
+      disposed = true;
+      const idx = bucket.lastIndexOf(handler);
       if (idx !== -1) {
         bucket.splice(idx, 1);
       }

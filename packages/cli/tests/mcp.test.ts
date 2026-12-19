@@ -835,7 +835,8 @@ describe("Remote MCP (Streamable HTTP, env header interpolation, resources/promp
     const promptRes = await manager.getPrompt("docs", "summarize_doc", { topic: "ACP" });
     expect(promptRes.messages[0]?.content.text).toContain("ACP");
 
-    // Bridged remote tool + resource tools must ALL default to readOnly: false (Fail-Closed L2)
+    // Bridged remote tools & mcp_read_resource default to readOnly: false (Fail-Closed L2);
+    // mcp_list_resources is strictly in-memory metadata listing (readOnly: true).
     const registered = extensions.getRegisteredTools();
     expect(registered.map((t) => t.name).sort()).toEqual([
       "mcp__docs__search_docs",
@@ -843,7 +844,7 @@ describe("Remote MCP (Streamable HTTP, env header interpolation, resources/promp
       "mcp_read_resource",
     ]);
     for (const t of registered) {
-      expect(t.readOnly).toBe(false);
+      expect(t.readOnly).toBe(t.name === "mcp_list_resources");
     }
 
     // 1. Deny via TauAgent Fail-Closed L2: remote server must NOT be invoked

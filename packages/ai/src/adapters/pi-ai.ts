@@ -65,9 +65,12 @@ let sharedBuiltinModelsPromise: Promise<PiModels> | null = null;
 
 async function getSharedBuiltinModels(): Promise<PiModels> {
   if (!sharedBuiltinModelsPromise) {
-    sharedBuiltinModelsPromise = import("@earendil-works/pi-ai/providers/all").then((mod) =>
-      mod.builtinModels()
-    );
+    sharedBuiltinModelsPromise = import("@earendil-works/pi-ai/providers/all")
+      .then((mod) => mod.builtinModels())
+      .catch((err) => {
+        sharedBuiltinModelsPromise = null;
+        throw err;
+      });
   }
   return sharedBuiltinModelsPromise;
 }
@@ -125,11 +128,12 @@ export function toPiContext(params: {
         }
       }
 
+      const cacheRead = msg.usage?.cacheReadTokens ?? 0;
       const usage: PiUsage = msg.usage
         ? {
-            input: msg.usage.inputTokens,
+            input: Math.max(0, msg.usage.inputTokens - cacheRead),
             output: msg.usage.outputTokens,
-            cacheRead: msg.usage.cacheReadTokens ?? 0,
+            cacheRead,
             cacheWrite: 0,
             totalTokens: msg.usage.inputTokens + msg.usage.outputTokens,
             cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
@@ -231,13 +235,19 @@ export function fromPiAssistantMessage(
     }
   }
 
+  const rawInput = piMsg.usage?.input ?? 0;
+  const rawOutput = piMsg.usage?.output ?? 0;
+  const rawCacheRead = piMsg.usage?.cacheRead ?? 0;
+  const rawCacheWrite = piMsg.usage?.cacheWrite ?? 0;
+  // Normalize pi-ai's non-cached `usage.input` into Tau's total-prompt `inputTokens`
+  // so `cacheHitRate = cacheReadTokens / inputTokens` stays consistent across adapters.
+  const totalInputTokens = rawInput + rawCacheRead + rawCacheWrite;
   const usage: TokenUsage | undefined =
-    piMsg.usage &&
-    (piMsg.usage.input > 0 || piMsg.usage.output > 0 || piMsg.usage.cacheRead > 0)
+    piMsg.usage && (totalInputTokens > 0 || rawOutput > 0)
       ? {
-          inputTokens: piMsg.usage.input,
-          outputTokens: piMsg.usage.output,
-          ...(piMsg.usage.cacheRead > 0 ? { cacheReadTokens: piMsg.usage.cacheRead } : {}),
+          inputTokens: totalInputTokens,
+          outputTokens: rawOutput,
+          ...(rawCacheRead > 0 ? { cacheReadTokens: rawCacheRead } : {}),
         }
       : undefined;
 
@@ -287,11 +297,11 @@ export class PiAiProvider implements LLMProvider {
     if (options.streamSimpleFn !== undefined) this.streamSimpleFn = options.streamSimpleFn;
   }
 
-  private async resolveModelAndStream(
-    modelId: string,
-    context: PiContext,
-    streamOptions: SimpleStreamOptions
-  ): Promise<{ model: PiModel<Api>; events: AsyncIterable<PiAssistantMessageEvent> }> {
+  private async resolveModel(modelId: string): Promise<{
+    readonly models: PiModels;
+    readonly model: PiModel<Api>;
+    readonly isCatalogModel: boolean;
+  }> {
     const models = this.injectedModels ?? (await getSharedBuiltinModels());
     const catalogModel = models.getModel(this.providerId, modelId);
 
@@ -300,10 +310,7 @@ export class PiAiProvider implements LLMProvider {
         this.baseUrl && this.baseUrl !== catalogModel.baseUrl
           ? { ...catalogModel, baseUrl: this.baseUrl }
           : catalogModel;
-      const events = this.streamSimpleFn
-        ? this.streamSimpleFn(resolvedModel, context, streamOptions)
-        : models.streamSimple(resolvedModel, context, streamOptions);
-      return { model: resolvedModel, events };
+      return { models, model: resolvedModel, isCatalogModel: true };
     }
 
     // Custom / uncataloged model ID: inherit provider defaults when known, otherwise require baseUrl
@@ -335,16 +342,27 @@ export class PiAiProvider implements LLMProvider {
       maxTokens: 8_192,
     };
 
-    if (this.streamSimpleFn) {
-      return { model: customModel, events: this.streamSimpleFn(customModel, context, streamOptions) };
-    }
+    return { models, model: customModel, isCatalogModel: false };
+  }
 
-    const apiStreams = await loadLazyApiStreams(resolvedApi);
+  private async openStream(
+    resolved: {
+      readonly models: PiModels;
+      readonly model: PiModel<Api>;
+      readonly isCatalogModel: boolean;
+    },
+    context: PiContext,
+    streamOptions: SimpleStreamOptions
+  ): Promise<AsyncIterable<PiAssistantMessageEvent>> {
+    if (this.streamSimpleFn) {
+      return this.streamSimpleFn(resolved.model, context, streamOptions);
+    }
+    if (resolved.isCatalogModel) {
+      return resolved.models.streamSimple(resolved.model, context, streamOptions);
+    }
+    const apiStreams = await loadLazyApiStreams(resolved.model.api);
     const transcript = normalizeContext(context);
-    return {
-      model: customModel,
-      events: apiStreams.streamSimple(customModel, transcript, streamOptions),
-    };
+    return apiStreams.streamSimple(resolved.model, transcript, streamOptions);
   }
 
   async *stream(params: LLMStreamParams): AsyncIterable<LLMStreamEvent> {
@@ -356,28 +374,17 @@ export class PiAiProvider implements LLMProvider {
       ...(params.reasoningEffort !== undefined ? { reasoning: params.reasoningEffort } : {}),
     };
 
-    // Preliminary API/provider metadata for history conversion; refined once model resolves
-    const provisionalMeta = {
-      api: this.apiOverride ?? ("openai-completions" as Api),
-      provider: this.providerId,
-    };
-
     let events: AsyncIterable<PiAssistantMessageEvent>;
     try {
-      const models = this.injectedModels ?? (await getSharedBuiltinModels());
-      const catalogModel = models.getModel(this.providerId, params.model);
-      const modelMeta = catalogModel
-        ? { api: catalogModel.api, provider: catalogModel.provider }
-        : provisionalMeta;
-
+      const resolved = await this.resolveModel(params.model);
       const context = toPiContext({
         systemPrompt: params.systemPrompt,
         messages: params.messages,
         tools: params.tools,
-        modelMeta,
+        modelMeta: { api: resolved.model.api, provider: resolved.model.provider },
       });
 
-      ({ events } = await this.resolveModelAndStream(params.model, context, streamOptions));
+      events = await this.openStream(resolved, context, streamOptions);
     } catch (err) {
       if (params.signal.aborted) {
         return;
@@ -386,6 +393,7 @@ export class PiAiProvider implements LLMProvider {
       return;
     }
 
+    let settled = false;
     try {
       for await (const event of events) {
         if (params.signal.aborted) {
@@ -415,6 +423,7 @@ export class PiAiProvider implements LLMProvider {
             break;
 
           case "done":
+            settled = true;
             yield {
               type: "message_done",
               message: fromPiAssistantMessage(event.message, params.model),
@@ -422,6 +431,7 @@ export class PiAiProvider implements LLMProvider {
             return;
 
           case "error":
+            settled = true;
             if (event.reason === "aborted" || params.signal.aborted) {
               return;
             }
@@ -437,6 +447,16 @@ export class PiAiProvider implements LLMProvider {
           default:
             break;
         }
+      }
+      if (!settled && !params.signal.aborted) {
+        yield {
+          type: "error",
+          error: new TauError(
+            "PROVIDER_NETWORK",
+            `pi-ai stream (${this.providerId}) ended unexpectedly without a terminal done/error event`,
+            { retryable: true, details: { provider: this.providerId } }
+          ),
+        };
       }
     } catch (err) {
       if (params.signal.aborted) {

@@ -1,25 +1,9 @@
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
-import { TAU_VERSION, TauError } from "@tau/core";
-import type {
-  HttpMCPServerConfig,
-  MCPCallToolResult,
-  McpClient,
-  MCPContentBlock,
-  MCPGetPromptResult,
-  MCPInitializeResult,
-  MCPPromptDef,
-  MCPPromptMessage,
-  MCPResourceContent,
-  MCPResourceDef,
-  MCPServerInfo,
-  MCPToolDef,
-} from "./types.js";
+import { SdkMcpClientBase } from "./sdk-client.js";
+import type { HttpMCPServerConfig, MCPInitializeResult } from "./types.js";
 
-const DEFAULT_TIMEOUT_MS = 30_000;
-const MAX_PAGINATION_PAGES = 20;
 const ENV_PLACEHOLDER_RE = /\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g;
 
 export interface RemoteMcpClientOptions {
@@ -122,59 +106,24 @@ function shouldFallbackToSse(err: unknown): boolean {
  * - Supports explicit legacy SSE (`type: "sse"`).
  * - Resolves `${ENV_VAR}` header templates strictly in memory without leaking secrets to logs.
  */
-export class RemoteMcpClient implements McpClient {
+export class RemoteMcpClient extends SdkMcpClientBase {
   readonly config: HttpMCPServerConfig;
   private readonly options: RemoteMcpClientOptions;
-  private readonly defaultTimeoutMs: number;
-  private client: Client | null = null;
-  private transport: Transport | null = null;
-  private connected = false;
-  private closed = false;
   private activeTransportKind: "http" | "sse";
-  private serverInfo?: MCPServerInfo;
-  private capabilities?: Record<string, unknown>;
 
   constructor(config: HttpMCPServerConfig, options: RemoteMcpClientOptions = {}) {
+    super({
+      serverName: config.name,
+      ...(config.timeoutMs !== undefined ? { timeoutMs: config.timeoutMs } : {}),
+      ...(options.clientInfo ? { clientInfo: options.clientInfo } : {}),
+    });
     this.config = config;
     this.options = options;
     this.activeTransportKind = config.type;
-    this.defaultTimeoutMs =
-      config.timeoutMs !== undefined && config.timeoutMs > 0
-        ? config.timeoutMs
-        : DEFAULT_TIMEOUT_MS;
-  }
-
-  getServerInfo(): MCPServerInfo | undefined {
-    return this.serverInfo;
-  }
-
-  getCapabilities(): Record<string, unknown> | undefined {
-    return this.capabilities;
   }
 
   getActiveTransportKind(): "http" | "sse" {
     return this.activeTransportKind;
-  }
-
-  isConnected(): boolean {
-    return this.connected && !this.closed && this.client !== null;
-  }
-
-  private buildRequestOptions(signal?: AbortSignal): {
-    signal?: AbortSignal;
-    timeout: number;
-  } {
-    return {
-      timeout: this.defaultTimeoutMs,
-      ...(signal ? { signal } : {}),
-    };
-  }
-
-  private createSdkClient(): Client {
-    return new Client(
-      this.options.clientInfo ?? { name: "tau", version: TAU_VERSION },
-      { capabilities: {} }
-    );
   }
 
   private async connectWithTransport(
@@ -183,9 +132,7 @@ export class RemoteMcpClient implements McpClient {
     headers: Record<string, string>,
     signal?: AbortSignal
   ): Promise<void> {
-    const client = this.createSdkClient();
-    const requestInit: RequestInit =
-      Object.keys(headers).length > 0 ? { headers } : {};
+    const requestInit: RequestInit = Object.keys(headers).length > 0 ? { headers } : {};
 
     const transport: Transport =
       transportKind === "sse"
@@ -212,15 +159,8 @@ export class RemoteMcpClient implements McpClient {
             ...(this.options.fetch ? { fetch: this.options.fetch } : {}),
           });
 
-    try {
-      await client.connect(transport, this.buildRequestOptions(signal));
-      this.client = client;
-      this.transport = transport;
-      this.activeTransportKind = transportKind;
-    } catch (err) {
-      await Promise.allSettled([client.close(), transport.close()]);
-      throw err;
-    }
+    await this.attachAndConnect(transport, signal);
+    this.activeTransportKind = transportKind;
   }
 
   async connect(signal?: AbortSignal): Promise<MCPInitializeResult> {
@@ -256,201 +196,6 @@ export class RemoteMcpClient implements McpClient {
       }
     }
 
-    const versionInfo = this.client?.getServerVersion();
-    if (versionInfo && typeof versionInfo.name === "string") {
-      this.serverInfo = {
-        name: versionInfo.name,
-        ...(typeof versionInfo.version === "string" ? { version: versionInfo.version } : {}),
-      };
-    }
-    const caps = this.client?.getServerCapabilities();
-    if (caps && typeof caps === "object") {
-      this.capabilities = caps as Record<string, unknown>;
-    }
-    this.connected = true;
-
-    return {
-      protocolVersion: "2025-03-26",
-      ...(this.capabilities ? { capabilities: this.capabilities } : {}),
-      ...(this.serverInfo ? { serverInfo: this.serverInfo } : {}),
-    };
-  }
-
-  private requireClient(): Client {
-    if (!this.client || !this.connected || this.closed) {
-      throw new TauError(
-        "MCP_DISCONNECTED",
-        `Remote MCP server "${this.config.name}" is not connected`,
-        { details: { server: this.config.name } }
-      );
-    }
-    return this.client;
-  }
-
-  async listTools(signal?: AbortSignal): Promise<MCPToolDef[]> {
-    const client = this.requireClient();
-    const tools: MCPToolDef[] = [];
-    let cursor: string | undefined;
-
-    for (let page = 0; page < MAX_PAGINATION_PAGES; page++) {
-      const res = await client.listTools(
-        cursor ? { cursor } : undefined,
-        this.buildRequestOptions(signal)
-      );
-      for (const tool of res.tools ?? []) {
-        if (!tool.name?.trim()) continue;
-        tools.push({
-          name: tool.name.trim(),
-          ...(tool.description ? { description: tool.description } : {}),
-          inputSchema:
-            tool.inputSchema && typeof tool.inputSchema === "object"
-              ? (tool.inputSchema as Record<string, unknown>)
-              : { type: "object", properties: {} },
-        });
-      }
-      if (res.nextCursor && res.nextCursor.length > 0) {
-        cursor = res.nextCursor;
-      } else {
-        break;
-      }
-    }
-
-    return tools;
-  }
-
-  async callTool(
-    name: string,
-    args: Record<string, unknown>,
-    signal?: AbortSignal
-  ): Promise<MCPCallToolResult> {
-    const client = this.requireClient();
-    const raw = await client.callTool(
-      { name, arguments: args },
-      undefined,
-      this.buildRequestOptions(signal)
-    );
-    const content = Array.isArray(raw.content)
-      ? (raw.content as MCPContentBlock[])
-      : [];
-    return {
-      content,
-      ...(raw.isError === true ? { isError: true } : {}),
-      ...(raw.structuredContent !== undefined ? { structuredContent: raw.structuredContent } : {}),
-    };
-  }
-
-  async listResources(signal?: AbortSignal): Promise<MCPResourceDef[]> {
-    const client = this.requireClient();
-    const resources: MCPResourceDef[] = [];
-    let cursor: string | undefined;
-
-    for (let page = 0; page < MAX_PAGINATION_PAGES; page++) {
-      const res = await client.listResources(
-        cursor ? { cursor } : undefined,
-        this.buildRequestOptions(signal)
-      );
-      for (const item of res.resources ?? []) {
-        if (!item.uri?.trim()) continue;
-        resources.push({
-          uri: item.uri.trim(),
-          name: item.name?.trim() || item.uri.trim(),
-          ...(item.description ? { description: item.description } : {}),
-          ...(item.mimeType ? { mimeType: item.mimeType } : {}),
-        });
-      }
-      if (res.nextCursor && res.nextCursor.length > 0) {
-        cursor = res.nextCursor;
-      } else {
-        break;
-      }
-    }
-
-    return resources;
-  }
-
-  async readResource(uri: string, signal?: AbortSignal): Promise<MCPResourceContent[]> {
-    const client = this.requireClient();
-    const res = await client.readResource({ uri }, this.buildRequestOptions(signal));
-    const items: MCPResourceContent[] = [];
-    for (const block of res.contents ?? []) {
-      const obj = block as { uri?: string; mimeType?: string; text?: string; blob?: string };
-      items.push({
-        uri: typeof obj.uri === "string" ? obj.uri : uri,
-        ...(typeof obj.mimeType === "string" ? { mimeType: obj.mimeType } : {}),
-        ...(typeof obj.text === "string" ? { text: obj.text } : {}),
-        ...(typeof obj.blob === "string" ? { blob: obj.blob } : {}),
-      });
-    }
-    return items;
-  }
-
-  async listPrompts(signal?: AbortSignal): Promise<MCPPromptDef[]> {
-    const client = this.requireClient();
-    const prompts: MCPPromptDef[] = [];
-    let cursor: string | undefined;
-
-    for (let page = 0; page < MAX_PAGINATION_PAGES; page++) {
-      const res = await client.listPrompts(
-        cursor ? { cursor } : undefined,
-        this.buildRequestOptions(signal)
-      );
-      for (const item of res.prompts ?? []) {
-        if (!item.name?.trim()) continue;
-        prompts.push({
-          name: item.name.trim(),
-          ...(item.description ? { description: item.description } : {}),
-          ...(Array.isArray(item.arguments)
-            ? {
-                arguments: item.arguments.map((a) => ({
-                  name: a.name,
-                  ...(a.description ? { description: a.description } : {}),
-                  ...(a.required !== undefined ? { required: a.required } : {}),
-                })),
-              }
-            : {}),
-        });
-      }
-      if (res.nextCursor && res.nextCursor.length > 0) {
-        cursor = res.nextCursor;
-      } else {
-        break;
-      }
-    }
-
-    return prompts;
-  }
-
-  async getPrompt(
-    name: string,
-    args?: Record<string, string>,
-    signal?: AbortSignal
-  ): Promise<MCPGetPromptResult> {
-    const client = this.requireClient();
-    const res = await client.getPrompt(
-      { name, ...(args ? { arguments: args } : {}) },
-      this.buildRequestOptions(signal)
-    );
-    const messages: MCPPromptMessage[] = (res.messages ?? []).map((m) => ({
-      role: m.role === "assistant" ? "assistant" : "user",
-      content: m.content as MCPContentBlock,
-    }));
-    return {
-      ...(res.description ? { description: res.description } : {}),
-      messages,
-    };
-  }
-
-  async close(): Promise<void> {
-    if (this.closed) return;
-    this.closed = true;
-    this.connected = false;
-    const client = this.client;
-    const transport = this.transport;
-    this.client = null;
-    this.transport = null;
-    await Promise.allSettled([
-      ...(client ? [client.close()] : []),
-      ...(transport ? [transport.close()] : []),
-    ]);
+    return this.finalizeConnection();
   }
 }

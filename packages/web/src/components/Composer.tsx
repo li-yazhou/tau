@@ -34,6 +34,7 @@ import type {
   SessionStats,
   TodoItem,
 } from "../api/types";
+import { formatTokens } from "../utils/format";
 import type { InspectorTab } from "./InspectorPanel";
 
 const MAX_IMAGES = 4;
@@ -79,12 +80,6 @@ function readFileAsDataUrl(file: File): Promise<string> {
     reader.onerror = () => reject(new Error(`读取图片 "${file.name}" 失败`));
     reader.readAsDataURL(file);
   });
-}
-
-function formatTokens(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}k`;
-  return String(n);
 }
 
 function ContextRing({ ratio }: { readonly ratio: number }) {

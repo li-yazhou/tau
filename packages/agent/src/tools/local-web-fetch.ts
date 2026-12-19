@@ -1,13 +1,14 @@
 import { Readability } from "@mozilla/readability";
 import { parseHTML } from "linkedom";
 import TurndownService from "turndown";
-import { validatePublicHttpUrlWithDns, type DnsLookupFn } from "@tau/core";
+import { TAU_VERSION, validatePublicHttpUrlWithDns, type DnsLookupFn } from "@tau/core";
+import { combineSignal } from "../utils.js";
 
 const DEFAULT_TIMEOUT_MS = 20_000;
 const DEFAULT_MAX_REDIRECTS = 5;
 const DEFAULT_MAX_RESPONSE_BYTES = 5 * 1024 * 1024; // 5 MB hard stream cap to prevent OOM
 const DEFAULT_USER_AGENT =
-  "Mozilla/5.0 (compatible; TauAgent/0.3; +https://github.com/li-yazhou/tau)";
+  `Mozilla/5.0 (compatible; TauAgent/${TAU_VERSION}; +https://github.com/li-yazhou/tau)`;
 
 export interface LocalWebFetchOptions {
   readonly signal: AbortSignal;
@@ -47,10 +48,6 @@ export class LocalWebFetchHttpError extends Error {
     this.status = status;
     this.statusText = statusText;
   }
-}
-
-function combineSignal(signal: AbortSignal, timeoutMs: number): AbortSignal {
-  return AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]);
 }
 
 function isRedirectStatus(status: number): boolean {

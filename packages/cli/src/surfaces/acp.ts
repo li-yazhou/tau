@@ -3,22 +3,13 @@ import { existsSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
-import {
-  IMAGE_MIME_TYPES,
-  type ImageBlock,
-  type ImageMimeType,
-  type Message,
-  type UserInputBlock,
-} from "@tau/ai";
+import type { Message } from "@tau/ai";
 import {
   composeSystemPromptWithSections,
-  DynamicExtensionManager,
-  ExtensionRegistry,
   formatContextBudgetReport,
   JsonlSessionStore,
   loadProjectContext,
   restoreBackup,
-  SessionCompactor,
   SessionTracer,
   TAU_VERSION,
   TauAgent,
@@ -30,30 +21,29 @@ import {
   type ExecutionMode,
 } from "@tau/core";
 import {
-  createBashTool,
   createDefaultCommandExecutor,
-  createJitiModuleLoader,
-  createLoadSkillTool,
-  createSubagentTool,
   createToolResultExternalizer,
-  createWebSearchProvider,
-  createWebTools,
   discoverSkills,
-  editTool,
-  globTool,
-  grepTool,
   isValidSessionId,
-  McpManager,
   parseAcpMcpServers,
-  readTool,
   resolveRuntimeConfig,
-  writeTool,
   type MCPServerConfig,
   type ModelRegistry,
 } from "@tau/agent";
 import { resolveTauRepoRoot } from "../runtime-paths.js";
+import {
+  createStandardToolSet,
+  createSurfaceCompactor,
+  createSurfaceExtensionsAndMcp,
+  tryExecuteExtensionCommand,
+} from "../surface-runtime.js";
 
-const ACP_PROTOCOL_VERSION = 1;
+import {
+  extractPromptInput,
+  formatToolTitle,
+  mapToolKind,
+  parsePermissionOutcome,
+} from "./acp-protocol.js";
 
 const ACP_AVAILABLE_MODES = [
   {
@@ -146,164 +136,10 @@ interface PendingClientRequest {
   readonly cleanup: () => void;
 }
 
-type AcpToolKind = "read" | "edit" | "search" | "fetch" | "execute" | "other";
-
-function mapToolKind(toolName: string): AcpToolKind {
-  switch (toolName) {
-    case "read":
-    case "glob":
-    case "grep":
-    case "load_skill":
-    case "delegate_explore":
-      return "read";
-    case "write":
-    case "edit":
-      return "edit";
-    case "web_search":
-      return "search";
-    case "web_fetch":
-      return "fetch";
-    case "bash":
-      return "execute";
-    default:
-      return "other";
-  }
-}
-
-function formatToolTitle(toolName: string, input: Record<string, unknown>): string {
-  const pathVal = typeof input["path"] === "string" ? input["path"] : undefined;
-  const nameVal = typeof input["name"] === "string" ? input["name"] : undefined;
-  const patternVal = typeof input["pattern"] === "string" ? input["pattern"] : undefined;
-  const taskVal = typeof input["task"] === "string" ? input["task"] : undefined;
-  const cmdVal = typeof input["command"] === "string" ? input["command"] : undefined;
-  const queryVal = typeof input["query"] === "string" ? input["query"] : undefined;
-  const urlVal = typeof input["url"] === "string" ? input["url"] : undefined;
-
-  if (toolName === "load_skill" && nameVal) {
-    return `${toolName} ${nameVal}`;
-  }
-  if ((toolName === "glob" || toolName === "grep") && patternVal) {
-    const suffix = pathVal ? ` in ${pathVal}` : "";
-    return `${toolName} "${patternVal.slice(0, 60)}"${suffix}`;
-  }
-  if (toolName === "delegate_explore" && taskVal) {
-    const compact = taskVal.replace(/\s+/g, " ").trim();
-    return compact.length > 72 ? `${toolName}: ${compact.slice(0, 72)}...` : `${toolName}: ${compact}`;
-  }
-  if (pathVal) {
-    return `${toolName} ${pathVal}`;
-  }
-  if (queryVal) {
-    const compact = queryVal.replace(/\s+/g, " ").trim();
-    return compact.length > 72 ? `${toolName}: ${compact.slice(0, 72)}...` : `${toolName}: ${compact}`;
-  }
-  if (urlVal) {
-    return `${toolName} ${urlVal.slice(0, 80)}`;
-  }
-  if (cmdVal) {
-    const compact = cmdVal.replace(/\s+/g, " ").trim();
-    return compact.length > 72 ? `${toolName}: ${compact.slice(0, 72)}...` : `${toolName}: ${compact}`;
-  }
-  return toolName;
-}
+const ACP_PROTOCOL_VERSION = 1;
 
 function isSessionHandle(val: TauAgent | AcpSessionHandle): val is AcpSessionHandle {
   return typeof val === "object" && val !== null && "agent" in val && val.agent instanceof TauAgent;
-}
-
-function extractPromptInput(rawPrompt: unknown): {
-  readonly prompt: AgentPrompt | null;
-  readonly plainText: string;
-} {
-  if (typeof rawPrompt === "string") {
-    const trimmed = rawPrompt.trim();
-    return { prompt: trimmed.length > 0 ? trimmed : null, plainText: trimmed };
-  }
-  if (!Array.isArray(rawPrompt)) {
-    return { prompt: null, plainText: "" };
-  }
-
-  const textParts: string[] = [];
-  const images: ImageBlock[] = [];
-
-  for (const item of rawPrompt) {
-    if (typeof item === "string") {
-      textParts.push(item);
-      continue;
-    }
-    if (item === null || typeof item !== "object") {
-      continue;
-    }
-    const block = item as Record<string, unknown>;
-    if (block["type"] === "text" && typeof block["text"] === "string") {
-      textParts.push(block["text"]);
-    } else if (
-      block["type"] === "image" &&
-      typeof block["data"] === "string" &&
-      block["data"].trim().length > 0
-    ) {
-      const rawMime =
-        typeof block["mimeType"] === "string" ? block["mimeType"].trim().toLowerCase() : "";
-      const normalizedMime = rawMime === "image/jpg" ? "image/jpeg" : rawMime;
-      const mimeType: ImageMimeType = (IMAGE_MIME_TYPES as readonly string[]).includes(
-        normalizedMime
-      )
-        ? (normalizedMime as ImageMimeType)
-        : "image/png";
-      images.push({
-        type: "image",
-        mimeType,
-        data: block["data"].trim(),
-      });
-    } else if (block["type"] === "resource" && block["resource"] && typeof block["resource"] === "object") {
-      const res = block["resource"] as Record<string, unknown>;
-      const uri = typeof res["uri"] === "string" ? res["uri"] : "resource";
-      if (typeof res["text"] === "string") {
-        textParts.push(`[Context: ${uri}]\n${res["text"]}`);
-      }
-    } else if (block["type"] === "resource_link" && typeof block["uri"] === "string") {
-      const label = typeof block["name"] === "string" ? block["name"] : block["uri"];
-      textParts.push(`[Resource: ${label} (${block["uri"]})]`);
-    }
-  }
-
-  const plainText = textParts.join("\n\n").trim();
-  if (!plainText && images.length === 0) {
-    return { prompt: null, plainText: "" };
-  }
-  if (images.length === 0) {
-    return { prompt: plainText, plainText };
-  }
-
-  const blocks: UserInputBlock[] = [];
-  if (plainText) {
-    blocks.push({ type: "text", text: plainText });
-  }
-  blocks.push(...images);
-  return { prompt: blocks, plainText };
-}
-
-function parsePermissionOutcome(result: unknown): ApprovalOutcome {
-  if (result === null || typeof result !== "object") {
-    return "deny";
-  }
-  const obj = result as Record<string, unknown>;
-  const outcome = obj["outcome"];
-  if (outcome === null || typeof outcome !== "object") {
-    return "deny";
-  }
-  const outcomeObj = outcome as Record<string, unknown>;
-  if (outcomeObj["outcome"] !== "selected") {
-    return "deny";
-  }
-  const optionId = outcomeObj["optionId"];
-  if (optionId === "allow_once") {
-    return "allow_once";
-  }
-  if (optionId === "allow_always") {
-    return "allow_session";
-  }
-  return "deny";
 }
 
 /**
@@ -320,9 +156,11 @@ export class AcpStdioServer {
   private readonly createAgent: AcpServerOptions["createAgent"];
   private readonly sessions = new Map<string, ActiveSession>();
   private readonly pendingClientRequests = new Map<number, PendingClientRequest>();
+  private readonly inflightDispatches = new Set<Promise<void>>();
   private nextOutgoingRequestId = 1;
   private buffer = "";
   private closed = false;
+  private inputEnded = false;
 
   constructor(options: AcpServerOptions) {
     this.input = options.input ?? process.stdin;
@@ -379,7 +217,16 @@ export class AcpStdioServer {
   };
 
   private readonly onEnd = (): void => {
-    this.stop();
+    this.inputEnded = true;
+    if (this.inflightDispatches.size === 0) {
+      this.stop();
+    } else {
+      void Promise.allSettled([...this.inflightDispatches]).finally(() => {
+        if (this.inputEnded) {
+          this.stop();
+        }
+      });
+    }
   };
 
   private writeFrame(payload: unknown): void {
@@ -493,7 +340,10 @@ export class AcpStdioServer {
         : {}),
     };
 
-    void this.dispatchIncoming(req);
+    const task = this.dispatchIncoming(req).finally(() => {
+      this.inflightDispatches.delete(task);
+    });
+    this.inflightDispatches.add(task);
   }
 
   private handleClientResponse(msg: Record<string, unknown>): void {
@@ -705,6 +555,17 @@ export class AcpStdioServer {
           if (!session) {
             if (hasId) {
               this.sendError(req.id ?? null, -32602, `Unknown sessionId: "${sessionId}"`);
+            }
+            return;
+          }
+
+          if (session.activeAbortController !== null || session.agent.isRunning()) {
+            if (hasId) {
+              this.sendError(
+                req.id ?? null,
+                -32000,
+                `Session "${sessionId}" already has a prompt in progress`
+              );
             }
             return;
           }
@@ -1183,30 +1044,20 @@ export class AcpStdioServer {
       return { handled: true };
     }
 
-    const registry = session.agent.getExtensions();
-    if (registry) {
-      const spaceIdx = trimmed.indexOf(" ");
-      const rawCmd = spaceIdx === -1 ? trimmed.slice(1) : trimmed.slice(1, spaceIdx);
-      const cmdArgs = spaceIdx === -1 ? "" : trimmed.slice(spaceIdx + 1).trim();
-      const extCmd = registry.getCommand(rawCmd);
-      if (extCmd) {
-        const cmdResult = await registry.executeCommand(
-          extCmd.name,
-          cmdArgs,
-          session.agent.getCommandContext()
-        );
-        if (cmdResult.error) {
-          this.sendAgentTextChunk(session.sessionId, cmdResult.error);
-          return { handled: true };
-        }
-        if (cmdResult.output) {
-          this.sendAgentTextChunk(session.sessionId, cmdResult.output);
-        }
-        if (cmdResult.prompt && cmdResult.prompt.trim().length > 0) {
-          return { handled: false, expandedPrompt: cmdResult.prompt };
-        }
+    const extCmdExec = await tryExecuteExtensionCommand(session.agent, trimmed);
+    if (extCmdExec) {
+      const cmdResult = extCmdExec.result;
+      if (cmdResult.error) {
+        this.sendAgentTextChunk(session.sessionId, cmdResult.error);
         return { handled: true };
       }
+      if (cmdResult.output) {
+        this.sendAgentTextChunk(session.sessionId, cmdResult.output);
+      }
+      if (cmdResult.prompt && cmdResult.prompt.trim().length > 0) {
+        return { handled: false, expandedPrompt: cmdResult.prompt };
+      }
+      return { handled: true };
     }
 
     return { handled: false };
@@ -1384,13 +1235,7 @@ function createDefaultAcpAgentFactory(stderr: Writable): AcpServerOptions["creat
         }
       },
     });
-    const compactor = new SessionCompactor({
-      provider: runtime.compactModel.provider,
-      model: runtime.compactModel.model,
-      ...(runtime.compactModel.reasoningEffort
-        ? { reasoningEffort: runtime.compactModel.reasoningEffort }
-        : {}),
-    });
+    const compactor = createSurfaceCompactor(runtime.compactModel);
     const sessionPath = join(cwd, ".tau", "acp-sessions", `${sessionId}.jsonl`);
     const persistedSessionExists = existsSync(sessionPath);
     const sessionStore = new JsonlSessionStore(sessionPath, {
@@ -1401,85 +1246,48 @@ function createDefaultAcpAgentFactory(stderr: Writable): AcpServerOptions["creat
       model: runtime.defaultModel.model,
       traceFilePath: join(cwd, ".tau", "traces.jsonl"),
     });
-    const extensions = new ExtensionRegistry({
-      onHookError: (event, err) => {
-        if (!stderr.writableEnded) {
-          stderr.write(
-            `[tau:acp] extension error in ${event}: ${err instanceof Error ? err.message : String(err)}\n`
-          );
-        }
-      },
-      onWarning: (message) => {
-        if (!stderr.writableEnded) {
-          stderr.write(`[tau:acp] extension warning: ${message}\n`);
-        }
-      },
+    const writeErr = (msg: string): void => {
+      if (!stderr.writableEnded) {
+        stderr.write(`${msg}\n`);
+      }
+    };
+    const { extensions, dispose } = await createSurfaceExtensionsAndMcp({
+      cwd,
+      extraMcpServers: mcpServers ?? [],
+      onHookError: (event, err) =>
+        writeErr(
+          `[tau:acp] extension error in ${event}: ${err instanceof Error ? err.message : String(err)}`
+        ),
+      onExtensionWarning: (message, filePath) =>
+        writeErr(
+          filePath
+            ? `[tau:acp] extension warning (${filePath}): ${message}`
+            : `[tau:acp] extension warning: ${message}`
+        ),
+      onExtensionError: (filePath, err) =>
+        writeErr(
+          `[tau:acp] extension load failed (${filePath}): ${err instanceof Error ? err.message : String(err)}`
+        ),
+      onMcpWarning: (msg) => writeErr(`[tau:acp] ${msg}`),
+      onMcpError: (serverName, err) =>
+        writeErr(
+          `[tau:acp] mcp connect failed (${serverName}): ${err instanceof Error ? err.message : String(err)}`
+        ),
     });
-    const extensionManager = new DynamicExtensionManager(cwd, extensions, {
-      moduleLoader: createJitiModuleLoader(),
-      onWarning: (filePath, message) => {
-        if (!stderr.writableEnded) {
-          stderr.write(`[tau:acp] extension warning (${filePath}): ${message}\n`);
-        }
-      },
-      onError: (filePath, err) => {
-        if (!stderr.writableEnded) {
-          stderr.write(
-            `[tau:acp] extension load failed (${filePath}): ${err instanceof Error ? err.message : String(err)}\n`
-          );
-        }
-      },
-    });
-    await extensionManager.loadAll();
-
-    const mcpManager = new McpManager(extensions, {
-      onWarning: (msg) => {
-        if (!stderr.writableEnded) {
-          stderr.write(`[tau:acp] ${msg}\n`);
-        }
-      },
-      onError: (serverName, err) => {
-        if (!stderr.writableEnded) {
-          stderr.write(
-            `[tau:acp] mcp connect failed (${serverName}): ${err instanceof Error ? err.message : String(err)}\n`
-          );
-        }
-      },
-    });
-    await mcpManager.loadFromConfig(cwd, mcpServers ?? []);
     registerCleanup?.(async () => {
       await tracer.flush();
-      await mcpManager.closeAll();
-      extensionManager.unloadAll();
+      await dispose();
     });
 
     const projectContext = loadProjectContext(cwd);
     const skillRegistry = discoverSkills(cwd);
-    const searchProvider = createWebSearchProvider({
-      onWarning: (msg) => {
-        if (!stderr.writableEnded) {
-          stderr.write(`${msg}\n`);
-        }
-      },
+    const { tools } = createStandardToolSet({
+      cwd,
+      executor,
+      exploreModel: runtime.exploreModel,
+      skillRegistry,
+      onWarning: writeErr,
     });
-    const tools = [
-      readTool,
-      globTool,
-      grepTool,
-      writeTool,
-      editTool,
-      createBashTool({ executor }),
-      createSubagentTool({
-        provider: runtime.exploreModel.provider,
-        model: runtime.exploreModel.model,
-        ...(runtime.exploreModel.reasoningEffort
-          ? { reasoningEffort: runtime.exploreModel.reasoningEffort }
-          : {}),
-        readonlyTools: [readTool, globTool, grepTool],
-      }),
-      ...createWebTools(searchProvider),
-      ...(skillRegistry.list().length > 0 ? [createLoadSkillTool(() => skillRegistry)] : []),
-    ];
 
     const basePrompt =
       "You are tau, a concise and pragmatic personal coding & learning assistant running via ACP. You have access to read, glob, grep, write, edit, bash, and delegate_explore tools in the current workspace. Prefer glob/grep over bash for code search, inspect files before editing, keep changes minimal, and report results accurately. Safety policy: physical file deletion is permanently forbidden—never attempt rm, unlink, rmdir, or git clean; if a file needs to be deleted, instruct the user to delete it manually.";

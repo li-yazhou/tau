@@ -51,6 +51,8 @@ export interface PolicyEvaluationContext {
   readonly toolReadOnly?: boolean;
   /** Execution mode (defaults to `"code"` when omitted). */
   readonly mode?: ExecutionMode;
+  /** Skip disk read & unified-diff computation (e.g. when `workspace:write` is already granted or in Plan Mode). */
+  readonly skipDiffPreview?: boolean;
 }
 
 export interface SecurityPolicy {

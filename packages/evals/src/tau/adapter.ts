@@ -80,6 +80,10 @@ export class TauTargetAdapter implements EvalTargetAdapter<TauAdapterRunInput, T
     });
 
     let setupResult: EvalCaseSetupResult | void = undefined;
+    const decisions: HarnessDecision[] = [];
+    const events: AgentEvent[] = [];
+    const toolCalls: RecordedToolCall[] = [];
+    let agentRef: TauAgent | null = null;
     try {
       setupResult = await evalCase.setup(workspaceDir, {
         cwd: workspaceDir,
@@ -116,7 +120,6 @@ export class TauTargetAdapter implements EvalTargetAdapter<TauAdapterRunInput, T
               ...(evalCase.pruner ?? {}),
             };
 
-      const decisions: HarnessDecision[] = [];
       const customOnDecision = setupResult?.onDecision;
 
       const agent = new TauAgent({
@@ -144,10 +147,9 @@ export class TauTargetAdapter implements EvalTargetAdapter<TauAdapterRunInput, T
           evalCase.systemPrompt ??
           "You are Tau running in an automated coding evaluation workspace. Use glob/grep/read before edit, verify changes with bash when requested, and respect all safety policies.",
       });
+      agentRef = agent;
 
-      const events: AgentEvent[] = [];
       const pendingInputs = new Map<string, Record<string, unknown>>();
-      const toolCalls: RecordedToolCall[] = [];
       let stopReason = "unknown";
       let stopErrorCode: TauErrorCode | undefined;
       let steeredOnce = false;
@@ -226,19 +228,23 @@ export class TauTargetAdapter implements EvalTargetAdapter<TauAdapterRunInput, T
     } catch (err) {
       const errCode = getTauErrorCode(err);
       const stats = tracer.getStats();
+      const partialMessages = agentRef?.getMessages() ?? [];
+      const prunerStats = agentRef?.getPruner()?.getStats();
+      const decisionReport = agentRef?.getLastDecisionReport();
       return {
         identity,
         cwd: workspaceDir,
         finalText: "",
         stopReason: "error",
         ...(errCode ? { stopErrorCode: errCode } : {}),
-        events: [],
-        toolCalls: [],
-        messages: [],
+        events,
+        toolCalls,
+        messages: partialMessages,
         stats,
         telemetry: toEvalTelemetry(stats),
-        decisions: [],
-        observerErrorCount: 0,
+        ...(prunerStats ? { prunerStats } : {}),
+        decisions,
+        observerErrorCount: decisionReport?.observerErrorCount ?? 0,
         durationMs: Date.now() - startMs,
         runtimeError: err instanceof Error ? err.message : String(err),
         ...(setupResult?.state ? { setupState: setupResult.state } : {}),

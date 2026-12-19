@@ -1,6 +1,6 @@
-import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { defineTool, type AgentEvent, type AgentTool } from "@tau/core";
+import { DeferredRequestCoordinator } from "../deferred-coordinator.js";
 
 const DEFAULT_ASK_TIMEOUT_MS = 300_000;
 
@@ -39,43 +39,59 @@ export interface AskUserCoordinatorOptions {
   readonly timeoutMs?: number;
 }
 
-interface PendingAskEntry {
-  readonly snapshot: PendingAskSnapshot;
-  readonly resolve: (response: AskUserResponse) => void;
-  readonly timer: NodeJS.Timeout;
-  readonly cleanupAbort: () => void;
-}
-
 /**
  * Coordinates asynchronous Human-in-the-Loop clarification questions (`ask_user`)
  * for headless/SSE/WebUI surfaces, symmetric with `ApprovalCoordinator`.
  * Guarantees zero leaked Promises/Map entries via timeout auto-cancel and AbortSignal cleanup.
  */
 export class AskUserCoordinator {
-  private readonly timeoutMs: number;
-  private readonly pending = new Map<string, PendingAskEntry>();
-  private readonly listeners = new Set<(event: AskUserStreamEvent) => void>();
+  private readonly coordinator: DeferredRequestCoordinator<
+    PendingAskSnapshot,
+    AskUserResponse,
+    AskUserStreamEvent
+  >;
 
   constructor(options: AskUserCoordinatorOptions = {}) {
-    this.timeoutMs =
+    const timeoutMs =
       options.timeoutMs !== undefined && options.timeoutMs > 0
         ? options.timeoutMs
         : DEFAULT_ASK_TIMEOUT_MS;
+    this.coordinator = new DeferredRequestCoordinator<
+      PendingAskSnapshot,
+      AskUserResponse,
+      AskUserStreamEvent
+    >({
+      idPrefix: "ask",
+      timeoutMs,
+      onTimeoutOutcome: () => ({ cancelled: true }),
+      onAbortOutcome: () => ({ cancelled: true }),
+      buildRequiredEvent: (snapshot) => ({
+        type: "ask_user_required",
+        askId: snapshot.askId,
+        question: snapshot.question,
+        ...(snapshot.options ? { options: snapshot.options } : {}),
+        allowFreeText: snapshot.allowFreeText,
+        expiresAt: snapshot.expiresAt,
+      }),
+      buildResolvedEvent: (askId, response) => ({
+        type: "ask_user_resolved",
+        askId,
+        ...(response.answer !== undefined ? { answer: response.answer } : {}),
+        cancelled: response.cancelled,
+      }),
+    });
   }
 
   subscribe(listener: (event: AskUserStreamEvent) => void): () => void {
-    this.listeners.add(listener);
-    return () => {
-      this.listeners.delete(listener);
-    };
+    return this.coordinator.subscribe(listener);
   }
 
   listPending(): PendingAskSnapshot[] {
-    return [...this.pending.values()].map((entry) => entry.snapshot);
+    return this.coordinator.listPending();
   }
 
   get pendingCount(): number {
-    return this.pending.size;
+    return this.coordinator.pendingCount;
   }
 
   createHandler(): AskUserHandler {
@@ -83,96 +99,31 @@ export class AskUserCoordinator {
   }
 
   requestAnswer(req: AskUserRequest, signal: AbortSignal): Promise<AskUserResponse> {
-    if (signal.aborted) {
-      return Promise.resolve({ cancelled: true });
-    }
-
-    const askId = `ask_${randomUUID().replace(/-/g, "").slice(0, 12)}`;
-    const createdAt = Date.now();
-    const expiresAt = createdAt + this.timeoutMs;
-    const snapshot: PendingAskSnapshot = {
-      askId,
-      createdAt,
-      expiresAt,
-      question: req.question,
-      ...(req.options && req.options.length > 0 ? { options: [...req.options] } : {}),
-      allowFreeText: req.allowFreeText,
-    };
-
-    return new Promise<AskUserResponse>((resolvePromise) => {
-      const settle = (response: AskUserResponse): void => {
-        const entry = this.pending.get(askId);
-        if (!entry) return;
-        this.pending.delete(askId);
-        clearTimeout(entry.timer);
-        entry.cleanupAbort();
-        this.emit({
-          type: "ask_user_resolved",
-          askId,
-          ...(response.answer !== undefined ? { answer: response.answer } : {}),
-          cancelled: response.cancelled,
-        });
-        resolvePromise(response);
-      };
-
-      const timer = setTimeout(() => {
-        settle({ cancelled: true });
-      }, this.timeoutMs);
-      timer.unref();
-
-      const onAbort = (): void => {
-        settle({ cancelled: true });
-      };
-      signal.addEventListener("abort", onAbort, { once: true });
-
-      this.pending.set(askId, {
-        snapshot,
-        resolve: settle,
-        timer,
-        cleanupAbort: () => {
-          signal.removeEventListener("abort", onAbort);
-        },
-      });
-
-      this.emit({
-        type: "ask_user_required",
-        askId: snapshot.askId,
-        question: snapshot.question,
-        ...(snapshot.options ? { options: snapshot.options } : {}),
-        allowFreeText: snapshot.allowFreeText,
-        expiresAt: snapshot.expiresAt,
-      });
-    });
+    return this.coordinator
+      .request(
+        ({ id, createdAt, expiresAt }) => ({
+          askId: id,
+          createdAt,
+          expiresAt,
+          question: req.question,
+          ...(req.options && req.options.length > 0 ? { options: [...req.options] } : {}),
+          allowFreeText: req.allowFreeText,
+        }),
+        signal
+      )
+      .then((res) => res.outcome);
   }
 
   resolve(askId: string, answer: string): boolean {
-    const entry = this.pending.get(askId);
-    if (!entry) return false;
-    entry.resolve({ answer: answer.trim(), cancelled: false });
-    return true;
+    return this.coordinator.resolve(askId, { answer: answer.trim(), cancelled: false });
   }
 
   cancel(askId: string): boolean {
-    const entry = this.pending.get(askId);
-    if (!entry) return false;
-    entry.resolve({ cancelled: true });
-    return true;
+    return this.coordinator.resolve(askId, { cancelled: true });
   }
 
   cancelAll(): void {
-    for (const id of [...this.pending.keys()]) {
-      this.cancel(id);
-    }
-  }
-
-  private emit(event: AskUserStreamEvent): void {
-    for (const listener of [...this.listeners]) {
-      try {
-        listener(event);
-      } catch {
-        // Isolate subscriber errors
-      }
-    }
+    this.coordinator.cancelAll(() => ({ cancelled: true }));
   }
 }
 

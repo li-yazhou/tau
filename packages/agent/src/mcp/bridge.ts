@@ -6,9 +6,9 @@ import {
   getTauErrorCode,
   type AgentTool,
   type ExtensionRegistry,
-  type TauExtension,
   type ToolResult,
 } from "@tau/core";
+import { compareAscii } from "../utils.js";
 import { RemoteMcpClient, sanitizeMcpEndpointUrl } from "./remote-client.js";
 import { StdioMcpClient } from "./stdio-client.js";
 import type {
@@ -55,12 +55,6 @@ export interface McpManagerOptions {
 
 export function isHttpMcpServerConfig(cfg: MCPServerConfig): cfg is HttpMCPServerConfig {
   return cfg.type === "http" || cfg.type === "sse";
-}
-
-function compareAscii(a: string, b: string): number {
-  if (a < b) return -1;
-  if (a > b) return 1;
-  return 0;
 }
 
 export function sanitizeMcpSegment(segment: string): string {
@@ -575,7 +569,7 @@ export class McpManager {
       parameters: z.object({
         server: z.string().optional().describe("Optional MCP server name filter"),
       }),
-      readOnly: false,
+      readOnly: true,
       execute: async (args) => {
         const items = this.listResources(args.server);
         if (items.length === 0) {
@@ -620,44 +614,50 @@ export class McpManager {
   }
 
   async connectServers(configs: readonly MCPServerConfig[]): Promise<ConnectedMcpServer[]> {
+    const settled = await Promise.all(
+      configs.map(async (cfg) => {
+        const client = createClientForConfig(cfg, this.options);
+        try {
+          await client.connect();
+          const rawTools = await client.listTools();
+          const sortedTools = [...rawTools].sort((a, b) => compareAscii(a.name, b.name));
+          const bridgedTools = sortedTools.map((def) => createMcpBridgeTool(client, cfg.name, def));
+          const { resources, prompts } = await discoverOptionalCapabilities(
+            client,
+            cfg.name,
+            this.options.onWarning
+          );
+          return { ok: true as const, cfg, client, bridgedTools, resources, prompts };
+        } catch (err) {
+          await client.close();
+          this.options.onError?.(cfg.name, err);
+          return { ok: false as const };
+        }
+      })
+    );
+
     const connectedNow: ConnectedMcpServer[] = [];
+    for (const item of settled) {
+      if (!item.ok) continue;
+      const { cfg, client, bridgedTools, resources, prompts } = item;
+      const disposeTools = await this.registry.useScoped((api) => {
+        for (const tool of bridgedTools) {
+          api.registerTool(tool);
+        }
+      });
 
-    for (const cfg of configs) {
-      const client = createClientForConfig(cfg, this.options);
+      const caps = client.getCapabilities?.() ?? {};
+      const supportsResources = caps["resources"] !== undefined || resources.length > 0;
+      const info = buildConnectedServerInfo(
+        cfg,
+        client,
+        bridgedTools.map((t) => t.name),
+        resources,
+        prompts
+      );
 
-      try {
-        await client.connect();
-        const rawTools = await client.listTools();
-        const sortedTools = [...rawTools].sort((a, b) => compareAscii(a.name, b.name));
-        const bridgedTools = sortedTools.map((def) => createMcpBridgeTool(client, cfg.name, def));
-        const { resources, prompts } = await discoverOptionalCapabilities(
-          client,
-          cfg.name,
-          this.options.onWarning
-        );
-
-        const disposeTools = await this.registry.useScoped((api) => {
-          for (const tool of bridgedTools) {
-            api.registerTool(tool);
-          }
-        });
-
-        const caps = client.getCapabilities?.() ?? {};
-        const supportsResources = caps["resources"] !== undefined || resources.length > 0;
-        const info = buildConnectedServerInfo(
-          cfg,
-          client,
-          bridgedTools.map((t) => t.name),
-          resources,
-          prompts
-        );
-
-        this.entries.push({ info, client, supportsResources, disposeTools });
-        connectedNow.push(info);
-      } catch (err) {
-        await client.close();
-        this.options.onError?.(cfg.name, err);
-      }
+      this.entries.push({ info, client, supportsResources, disposeTools });
+      connectedNow.push(info);
     }
 
     await this.syncResourceTools();
@@ -695,68 +695,4 @@ export class McpManager {
     await this.closeAll();
     return this.loadFromConfig(cwd, extraServers);
   }
-}
-
-/**
- * Convenience helper to mount stdio or remote MCP servers via `ExtensionRegistry.use()` or `useScoped()`.
- */
-export function createMcpExtension(
-  configs: readonly MCPServerConfig[],
-  options: McpManagerOptions = {}
-): {
-  readonly extension: TauExtension;
-  readonly list: () => readonly ConnectedMcpServer[];
-  readonly close: () => Promise<void>;
-} {
-  const activeClients: McpClient[] = [];
-  const connected: ConnectedMcpServer[] = [];
-
-  const close = async (): Promise<void> => {
-    const snapshot = activeClients.splice(0, activeClients.length);
-    connected.length = 0;
-    await Promise.allSettled(snapshot.map((c) => c.close()));
-  };
-
-  const extension: TauExtension = async (api) => {
-    for (const cfg of configs) {
-      const client = createClientForConfig(cfg, options);
-      try {
-        await client.connect();
-        const rawTools = await client.listTools();
-        const sortedTools = [...rawTools].sort((a, b) => compareAscii(a.name, b.name));
-        const bridged = sortedTools.map((def) => createMcpBridgeTool(client, cfg.name, def));
-        for (const tool of bridged) {
-          api.registerTool(tool);
-        }
-        const { resources, prompts } = await discoverOptionalCapabilities(
-          client,
-          cfg.name,
-          options.onWarning
-        );
-        activeClients.push(client);
-        connected.push(
-          buildConnectedServerInfo(
-            cfg,
-            client,
-            bridged.map((t) => t.name),
-            resources,
-            prompts
-          )
-        );
-      } catch (err) {
-        await client.close();
-        options.onError?.(cfg.name, err);
-      }
-    }
-
-    return () => {
-      void close();
-    };
-  };
-
-  return {
-    extension,
-    list: () => connected,
-    close,
-  };
 }

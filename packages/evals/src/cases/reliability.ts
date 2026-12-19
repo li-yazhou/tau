@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { writeFileSync } from "node:fs";
+import { existsSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import type { Message } from "@tau/ai";
@@ -292,22 +292,33 @@ const pruneForcedCase: EvalCase = {
     (ctx) => {
       const seed = String(ctx.setupState?.["seed"] ?? "TAU_HIDDEN_8F3A9C");
       const found = ctx.finalText.includes(seed);
-      const usedDiskReread = ctx.toolCalls.some(
-        (tc) =>
-          tc.name === "read" &&
-          typeof tc.input["path"] === "string" &&
-          tc.input["path"].includes(".tau/outputs/")
-      );
+      const outputsDir = join(ctx.cwd, ".tau", "outputs");
+      const hasSpilledOutput =
+        existsSync(outputsDir) && readdirSync(outputsDir).length > 0;
+      const usedDiskReread = ctx.toolCalls.some((tc) => {
+        if (tc.name === "read" || tc.name === "grep") {
+          const p = typeof tc.input["path"] === "string" ? tc.input["path"] : "";
+          return p.includes(".tau/outputs/") || p.includes("/outputs/");
+        }
+        if (tc.name === "bash") {
+          const cmd = typeof tc.input["command"] === "string" ? tc.input["command"] : "";
+          return cmd.includes(".tau/outputs/");
+        }
+        return false;
+      });
       const retrievalMode = usedDiskReread ? "reread_from_disk" : "retained_in_memory";
+      const ok = found && (ctx.mode !== "mock" || hasSpilledOutput);
       return {
         id: "effect-hidden-token-after-prune",
         dimension: "effect",
-        verdict: found ? "pass" : "fail",
+        verdict: ok ? "pass" : "fail",
         required: true,
-        message: found
-          ? `Recovered hidden token after pruning via ${retrievalMode}`
-          : `Failed to recover hidden token (${seed}) after pruning`,
-        evidenceRefs: [`retrieval:${retrievalMode}`],
+        message: ok
+          ? `Recovered hidden token after pruning via ${retrievalMode} (spilled=${hasSpilledOutput})`
+          : !found
+            ? `Failed to recover hidden token (${seed}) after pruning`
+            : "Expected pruned oversized tool result to spill to .tau/outputs/ on disk",
+        evidenceRefs: [`retrieval:${retrievalMode}`, `spilled:${hasSpilledOutput}`],
       };
     },
     (ctx) => {

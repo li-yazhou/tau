@@ -5,15 +5,12 @@ import { fileURLToPath } from "node:url";
 import {
   appendProjectMemory,
   composeSystemPromptWithSections,
-  DynamicExtensionManager,
-  ExtensionRegistry,
   formatContextBudgetReport,
   getTauErrorCode,
   JsonlSessionStore,
   listBackups,
   loadProjectContext,
   restoreBackup,
-  SessionCompactor,
   SessionTracer,
   TAU_VERSION,
   TauAgent,
@@ -26,30 +23,22 @@ import {
 } from "@tau/core";
 import {
   buildPromptWithImageMentions,
-  createAskUserTool,
-  createBashTool,
-  createDefaultCommandExecutor,
-  createJitiModuleLoader,
   createLoadSkillTool,
-  createSubagentTool,
-  createTodoWriteTool,
   createToolResultExternalizer,
-  createWebSearchProvider,
-  createWebTools,
   discoverSkills,
-  editTool,
   formatTodoChecklist,
-  globTool,
-  grepTool,
-  McpManager,
-  readTool,
   resolveRuntimeConfig,
   TodoStore,
-  writeTool,
   type AskUserRequest,
   type AskUserResponse,
 } from "@tau/agent";
 import { resolveTauRepoRoot } from "../runtime-paths.js";
+import {
+  createStandardToolSet,
+  createSurfaceCompactor,
+  createSurfaceExtensionsAndMcp,
+  tryExecuteExtensionCommand,
+} from "../surface-runtime.js";
 import { formatCliUnifiedDiff, renderStartupBanner, supportsColor } from "./banner.js";
 
 const DIM = "\x1b[2m";
@@ -95,7 +84,6 @@ export async function runInteractiveCli(options: InteractiveCliOptions = {}): Pr
     cwd,
     options.sessionFile ??
       process.env["TAU_SESSION_FILE"] ??
-      process.env["NANO_PI_SESSION_FILE"] ??
       ".tau/session.jsonl"
   );
   const sessionStore = new JsonlSessionStore(sessionPath, {
@@ -105,52 +93,43 @@ export async function runInteractiveCli(options: InteractiveCliOptions = {}): Pr
   const baseSystemPrompt =
     "You are tau, a concise and pragmatic personal coding & learning assistant. You have access to read, glob, grep, write, edit, bash, and delegate_explore tools in the current workspace. Prefer glob/grep over bash for file and code search, use delegate_explore for broad read-only codebase investigations, inspect files before editing, keep changes minimal, and report results accurately. Safety policy: physical file deletion is permanently forbidden—never attempt rm, unlink, rmdir, or git clean; if a file needs to be deleted, instruct the user to delete it manually.";
 
-  const compactor = new SessionCompactor({
-    provider: runtime.compactModel.provider,
-    model: runtime.compactModel.model,
-    ...(runtime.compactModel.reasoningEffort
-      ? { reasoningEffort: runtime.compactModel.reasoningEffort }
-      : {}),
-  });
+  const compactor = createSurfaceCompactor(runtime.compactModel);
   const tracer = new SessionTracer({
     sessionId: "cli",
     model: runtime.defaultModel.model,
     traceFilePath: resolve(cwd, ".tau", "traces.jsonl"),
   });
-  const extensions = new ExtensionRegistry({
+  const extBundle = await createSurfaceExtensionsAndMcp({
+    cwd,
     onHookError: (event, err) => {
       output.write(
         `\n${RED}[extension error in ${event}]${RESET} ${err instanceof Error ? err.message : String(err)}\n`
       );
     },
-    onWarning: (message) => {
-      output.write(`${YELLOW}[extension warning]${RESET} ${message}\n`);
+    onExtensionWarning: (message, filePath) => {
+      output.write(
+        filePath
+          ? `${YELLOW}[extension warning: ${filePath}]${RESET} ${message}\n`
+          : `${YELLOW}[extension warning]${RESET} ${message}\n`
+      );
     },
-  });
-  const extensionManager = new DynamicExtensionManager(cwd, extensions, {
-    moduleLoader: createJitiModuleLoader(),
-    onWarning: (filePath, message) => {
-      output.write(`${YELLOW}[extension warning: ${filePath}]${RESET} ${message}\n`);
-    },
-    onError: (filePath, err) => {
+    onExtensionError: (filePath, err) => {
       output.write(
         `${RED}[extension load failed: ${filePath}]${RESET} ${err instanceof Error ? err.message : String(err)}\n`
       );
     },
-  });
-  await extensionManager.loadAll();
-
-  const mcpManager = new McpManager(extensions, {
-    onWarning: (message) => {
+    onMcpWarning: (message) => {
       output.write(`${YELLOW}${message}${RESET}\n`);
     },
-    onError: (serverName, err) => {
+    onMcpError: (serverName, err) => {
       output.write(
         `${RED}[mcp connect failed: ${serverName}]${RESET} ${err instanceof Error ? err.message : String(err)}\n`
       );
     },
   });
-  await mcpManager.loadFromConfig(cwd);
+  const extensions = extBundle.extensions;
+  const extensionManager = extBundle.extensionManager!;
+  const mcpManager = extBundle.mcpManager!;
 
   let projectContext = loadProjectContext(cwd);
   let skillRegistry = discoverSkills(cwd);
@@ -197,16 +176,6 @@ export async function runInteractiveCli(options: InteractiveCliOptions = {}): Pr
     }
   };
 
-  const executor = createDefaultCommandExecutor({
-    onFallbackWarning: (msg) => {
-      output.write(`${YELLOW}${msg}${RESET}\n`);
-    },
-  });
-  const searchProvider = createWebSearchProvider({
-    onWarning: (msg) => {
-      output.write(`${YELLOW}${msg}${RESET}\n`);
-    },
-  });
   const todoStore = new TodoStore();
 
   const requestCliAskUser = async (req: AskUserRequest): Promise<AskUserResponse> => {
@@ -251,25 +220,15 @@ export async function runInteractiveCli(options: InteractiveCliOptions = {}): Pr
     }
   };
 
-  const cliTools = [
-    readTool,
-    globTool,
-    grepTool,
-    writeTool,
-    editTool,
-    createBashTool({ executor }),
-    createTodoWriteTool({ store: todoStore }),
-    createAskUserTool({ onAsk: requestCliAskUser }),
-    createSubagentTool({
-      provider: runtime.exploreModel.provider,
-      model: runtime.exploreModel.model,
-      ...(runtime.exploreModel.reasoningEffort
-        ? { reasoningEffort: runtime.exploreModel.reasoningEffort }
-        : {}),
-      readonlyTools: [readTool, globTool, grepTool],
-    }),
-    ...createWebTools(searchProvider),
-  ];
+  const { tools: cliTools, executor } = createStandardToolSet({
+    cwd,
+    todoStore,
+    onAskUser: requestCliAskUser,
+    exploreModel: runtime.exploreModel,
+    onWarning: (msg) => {
+      output.write(`${YELLOW}${msg}${RESET}\n`);
+    },
+  });
 
   const useColor = supportsColor(output.isTTY);
 
@@ -313,7 +272,9 @@ export async function runInteractiveCli(options: InteractiveCliOptions = {}): Pr
   };
 
   const initialSystemPrompt = buildSystemPrompt();
-  const initialModel = options.model ? runtime.models.resolve(options.model) : runtime.defaultModel;
+  const initialModel = options.model
+    ? runtime.models.resolveOrOverrideModel(options.model)
+    : runtime.defaultModel;
   const agent = new TauAgent({
     ...initialModel,
     cwd,
@@ -785,29 +746,20 @@ export async function runInteractiveCli(options: InteractiveCliOptions = {}): Pr
       }
 
       let effectiveInput = trimmed;
-      if (trimmed.startsWith("/")) {
-        const spaceIdx = trimmed.indexOf(" ");
-        const rawCmd = spaceIdx === -1 ? trimmed.slice(1) : trimmed.slice(1, spaceIdx);
-        const cmdArgs = spaceIdx === -1 ? "" : trimmed.slice(spaceIdx + 1).trim();
-        const extCmd = extensions.getCommand(rawCmd);
-        if (extCmd) {
-          const cmdResult = await extensions.executeCommand(
-            extCmd.name,
-            cmdArgs,
-            agent.getCommandContext()
-          );
-          if (cmdResult.error) {
-            output.write(`${RED}${cmdResult.error}${RESET}\n`);
-            continue;
-          }
-          if (cmdResult.output) {
-            output.write(`${cmdResult.output}\n`);
-          }
-          if (cmdResult.prompt && cmdResult.prompt.trim().length > 0) {
-            effectiveInput = cmdResult.prompt;
-          } else {
-            continue;
-          }
+      const extCmdExec = await tryExecuteExtensionCommand(agent, trimmed);
+      if (extCmdExec) {
+        const cmdResult = extCmdExec.result;
+        if (cmdResult.error) {
+          output.write(`${RED}${cmdResult.error}${RESET}\n`);
+          continue;
+        }
+        if (cmdResult.output) {
+          output.write(`${cmdResult.output}\n`);
+        }
+        if (cmdResult.prompt && cmdResult.prompt.trim().length > 0) {
+          effectiveInput = cmdResult.prompt;
+        } else {
+          continue;
         }
       }
 

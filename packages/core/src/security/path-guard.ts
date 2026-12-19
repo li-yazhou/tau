@@ -2,9 +2,26 @@ import { existsSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 
 export type PathAccessMode = "read" | "write";
+export type PathAccessPolicy = "workspace" | "unrestricted";
 
 export interface SafePathOptions {
   readonly mode?: PathAccessMode;
+  readonly access?: PathAccessPolicy;
+}
+
+/**
+ * Resolves the effective path access policy. Unrestricted access is ONLY permitted when
+ * explicitly passed programmatically or when running inside an explicitly opted-in container harness
+ * (`TAU_CONTAINER_HARNESS=1` + `TAU_PATH_ACCESS=unrestricted`); never loaded from `.tau/config.json`.
+ */
+export function resolveDefaultPathAccess(): PathAccessPolicy {
+  if (
+    process.env["TAU_CONTAINER_HARNESS"] === "1" &&
+    process.env["TAU_PATH_ACCESS"] === "unrestricted"
+  ) {
+    return "unrestricted";
+  }
+  return "workspace";
 }
 
 const SAFE_ENV_TEMPLATE_SUFFIXES = new Set(["example", "sample", "template"]);
@@ -92,8 +109,14 @@ export function resolveSafePath(
   options: SafePathOptions = {}
 ): string {
   const mode = options.mode ?? "read";
+  const access = options.access ?? resolveDefaultPathAccess();
   const lexicalRoot = resolve(cwd);
   const lexicalResolved = resolve(lexicalRoot, targetPath);
+
+  if (access === "unrestricted") {
+    return canonicalizeExistingOrNearest(lexicalResolved);
+  }
+
   const lexicalRel = relative(lexicalRoot, lexicalResolved);
 
   if (
@@ -101,6 +124,36 @@ export function resolveSafePath(
     lexicalRel === ".." ||
     isAbsolute(lexicalRel)
   ) {
+    // Allow read-only inspection of externalized tool outputs stored under $TAU_STATE_DIR/outputs
+    const stateDir = process.env["TAU_STATE_DIR"]?.trim();
+    if (mode === "read" && stateDir) {
+      const outputsLexRoot = resolve(stateDir, "outputs");
+      const outputsLexRel = relative(outputsLexRoot, lexicalResolved);
+      if (
+        outputsLexRel &&
+        !outputsLexRel.startsWith("..") &&
+        outputsLexRel !== ".." &&
+        !isAbsolute(outputsLexRel)
+      ) {
+        const outputsRealRoot = existsSync(outputsLexRoot)
+          ? realpathSync(outputsLexRoot)
+          : outputsLexRoot;
+        const realTarget = canonicalizeExistingOrNearest(lexicalResolved);
+        const outputsRealRel = relative(outputsRealRoot, realTarget);
+        if (
+          outputsRealRel &&
+          !outputsRealRel.startsWith("..") &&
+          outputsRealRel !== ".." &&
+          !isAbsolute(outputsRealRel)
+        ) {
+          const secretReason = isSensitiveSecretPath(outputsRealRel.replace(/\\/g, "/"));
+          if (secretReason) {
+            throw new Error(secretReason);
+          }
+          return realTarget;
+        }
+      }
+    }
     throw new Error(`Path "${targetPath}" escapes workspace root "${lexicalRoot}"`);
   }
 

@@ -45,6 +45,8 @@ interface OpenAIChunk {
   usage?: {
     prompt_tokens?: number;
     completion_tokens?: number;
+    cached_tokens?: number;
+    prompt_cache_hit_tokens?: number;
     prompt_tokens_details?: {
       cached_tokens?: number;
     };
@@ -153,12 +155,14 @@ export class OpenAIProvider implements LLMProvider {
         }
 
         if (chunk.usage) {
+          const cacheReadTokens =
+            chunk.usage.prompt_tokens_details?.cached_tokens ??
+            chunk.usage.prompt_cache_hit_tokens ??
+            chunk.usage.cached_tokens;
           usage = {
             inputTokens: chunk.usage.prompt_tokens ?? 0,
             outputTokens: chunk.usage.completion_tokens ?? 0,
-            ...(chunk.usage.prompt_tokens_details?.cached_tokens !== undefined
-              ? { cacheReadTokens: chunk.usage.prompt_tokens_details.cached_tokens }
-              : {}),
+            ...(cacheReadTokens !== undefined ? { cacheReadTokens } : {}),
           };
         }
 

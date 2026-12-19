@@ -5,9 +5,21 @@ import { fileURLToPath } from "node:url";
 import { defineConfig } from "tsup";
 
 const cliDir = dirname(fileURLToPath(import.meta.url));
+const rootPkgPath = resolve(cliDir, "../../package.json");
 const corePkgPath = resolve(cliDir, "../core/package.json");
 const agentPkgPath = resolve(cliDir, "../agent/package.json");
 const outDir = resolve(cliDir, "dist-bin");
+const buildVersion = (() => {
+  try {
+    const raw = JSON.parse(readFileSync(rootPkgPath, "utf8")) as { version?: unknown };
+    return typeof raw.version === "string" && raw.version.trim().length > 0
+      ? raw.version.trim()
+      : "0.0.0-dev";
+  } catch {
+    return "0.0.0-dev";
+  }
+})();
+const enableSourcemap = process.env["TAU_BUILD_SOURCEMAP"] === "1";
 
 const CJS_SHIM_BANNER = `#!/usr/bin/env node
 import { createRequire as __tauCreateRequire } from "node:module";
@@ -26,10 +38,14 @@ export default defineConfig({
   target: "node22",
   platform: "node",
   bundle: true,
+  minify: true,
   splitting: false,
-  sourcemap: true,
+  sourcemap: enableSourcemap,
   clean: true,
   dts: false,
+  define: {
+    __TAU_BUILD_VERSION__: JSON.stringify(buildVersion),
+  },
   // Inline @tau/* workspace packages and pure JS dependencies so `dist-bin/tau.mjs`
   // runs cleanly via `pnpm link --global` without hitting pnpm strict node_modules isolation.
   noExternal: [/^(?!node:).*/],

@@ -181,6 +181,7 @@ export class SessionManager {
   private readonly attachments?: AttachmentStore;
   private readonly createAgent: SessionManagerOptions["createAgent"];
   private readonly sessions = new Map<string, ManagedSession>();
+  private readonly hydrating = new Map<string, Promise<ManagedSession>>();
 
   constructor(options: SessionManagerOptions) {
     const cwd = resolve(options.cwd ?? process.cwd());
@@ -255,7 +256,7 @@ export class SessionManager {
     }
 
     const existing = this.sessions.get(sessionId);
-    if (existing) {
+    if (existing || this.hydrating.has(sessionId)) {
       throw new Error(`Session "${sessionId}" already exists`);
     }
 
@@ -273,6 +274,10 @@ export class SessionManager {
     const loaded = this.sessions.get(sessionId);
     if (loaded) {
       return loaded;
+    }
+    const inflight = this.hydrating.get(sessionId);
+    if (inflight) {
+      return inflight;
     }
 
     const candidatePath = join(this.sessionsDir, `${sessionId}.jsonl`);
@@ -348,9 +353,22 @@ export class SessionManager {
       session.approvals.cancelAll();
       session.askUser.cancelAll();
     }
+    this.sessions.clear();
   }
 
-  private async hydrateSession(sessionId: string): Promise<ManagedSession> {
+  private hydrateSession(sessionId: string): Promise<ManagedSession> {
+    const existing = this.hydrating.get(sessionId);
+    if (existing) {
+      return existing;
+    }
+    const promise = this.doHydrateSession(sessionId).finally(() => {
+      this.hydrating.delete(sessionId);
+    });
+    this.hydrating.set(sessionId, promise);
+    return promise;
+  }
+
+  private async doHydrateSession(sessionId: string): Promise<ManagedSession> {
     const sessionPath = join(this.sessionsDir, `${sessionId}.jsonl`);
     const sessionStore = new JsonlSessionStore(
       sessionPath,

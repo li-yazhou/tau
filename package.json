@@ -36,7 +36,7 @@
     "build:cli": "pnpm --filter @tau/cli build",
     "web:dev": "pnpm --filter @tau/web dev",
     "web:build": "pnpm --filter @tau/web build",
-    "typecheck": "tsc -b && tsc --noEmit -p tsconfig.check.json",
+    "typecheck": "tsc -b && tsc --noEmit -p tsconfig.check.json && tsc --noEmit -p packages/web/tsconfig.json",
     "test": "vitest run",
     "test:watch": "vitest",
     "eval": "tsx packages/evals/src/runner.ts --mock",

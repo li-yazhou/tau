@@ -1,42 +1,37 @@
-import { resolve } from "node:path";
+import { randomUUID } from "node:crypto";
+import { mkdir, writeFile } from "node:fs/promises";
+import { dirname, resolve } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import type { LLMProvider, TauErrorCode, TokenUsage } from "@tau/ai";
 import {
   composeSystemPromptWithSections,
-  DynamicExtensionManager,
-  ExtensionRegistry,
+  DefaultSecurityPolicy,
   getTauErrorCode,
   loadProjectContext,
-  SessionCompactor,
   SessionTracer,
+  TAU_VERSION,
   TauAgent,
   warmupBashAstParser,
   type AgentTool,
   type ApprovalHandler,
   type ApprovalRequest,
   type ExecutionMode,
+  type HarnessDecision,
+  type SecurityEnvironmentProfile,
+  type SessionCompactor,
 } from "@tau/core";
 import {
-  createBashTool,
-  createDefaultCommandExecutor,
-  createJitiModuleLoader,
-  createLoadSkillTool,
-  createSubagentTool,
-  createTodoWriteTool,
   createToolResultExternalizer,
-  createWebSearchProvider,
-  createWebTools,
   discoverSkills,
-  editTool,
-  globTool,
-  grepTool,
-  McpManager,
-  readTool,
   resolveRuntimeConfig,
   TodoStore,
-  writeTool,
 } from "@tau/agent";
 import { resolveTauRepoRoot } from "../runtime-paths.js";
+import {
+  createStandardToolSet,
+  createSurfaceCompactor,
+  createSurfaceExtensionsAndMcp,
+} from "../surface-runtime.js";
 
 export type PipeOutputFormat = "text" | "json";
 
@@ -48,6 +43,51 @@ export interface PipeToolCallRecord {
   readonly errorCode?: TauErrorCode;
   readonly durationMs: number;
   readonly outputPreview: string;
+  /** Full un-truncated tool result content (used for ATIF / trajectory export). */
+  readonly output?: string;
+  readonly details?: Record<string, unknown>;
+}
+
+export interface PipeTurnRecord {
+  readonly turnIndex: number;
+  readonly turnId: string;
+  readonly startedAt: number;
+  readonly finishedAt: number;
+  readonly ttftMs: number | null;
+  readonly totalMs: number;
+  readonly model: string;
+  readonly thinking: string;
+  readonly text: string;
+  readonly toolCalls: readonly PipeToolCallRecord[];
+  readonly usage?: TokenUsage;
+  readonly cacheHitRate?: number | null;
+}
+
+export interface PipeTraceArtifact {
+  readonly schemaVersion: 1;
+  readonly sessionId: string;
+  readonly agent: {
+    readonly name: "tau";
+    readonly version: string;
+  };
+  readonly cwd: string;
+  readonly mode: ExecutionMode;
+  readonly environmentProfile: SecurityEnvironmentProfile;
+  readonly model: string;
+  readonly provider?: string;
+  readonly profile?: string;
+  readonly prompt: string;
+  readonly ok: boolean;
+  readonly exitCode: number;
+  readonly stopReason: PipeRunResult["stopReason"];
+  readonly durationMs: number;
+  readonly usage: TokenUsage;
+  readonly turns: readonly PipeTurnRecord[];
+  readonly decisions: readonly HarnessDecision[];
+  readonly observerErrorCount: number;
+  readonly deniedApprovals: readonly PipeDeniedApprovalRecord[];
+  readonly error?: string;
+  readonly errorCode?: TauErrorCode;
 }
 
 export interface PipeDeniedApprovalRecord {
@@ -69,6 +109,9 @@ export interface PipeRunResult {
   readonly deniedApprovals: readonly PipeDeniedApprovalRecord[];
   readonly usage: TokenUsage;
   readonly durationMs: number;
+  readonly turns?: readonly PipeTurnRecord[];
+  readonly decisions?: readonly HarnessDecision[];
+  readonly traceFile?: string;
   readonly error?: string;
   readonly errorCode?: TauErrorCode;
 }
@@ -84,16 +127,20 @@ export interface PipeRunOptions {
   readonly outputFormat?: PipeOutputFormat;
   /** Execution mode: "code" (default) or "plan" (strict read-only) */
   readonly mode?: ExecutionMode;
-  /** Optional profile name override */
+  /** Optional profile name or direct model ID override */
   readonly model?: string;
-  /** Auto-approve L2 actions in non-interactive mode (L3 hard-denies and sandboxes remain enforced) */
+  /** Auto-approve L2 actions in non-interactive mode */
   readonly yes?: boolean;
+  /** Explicit container harness mode (for ephemeral Docker/Harbor sandboxes only) */
+  readonly container?: boolean;
+  /** Optional path to write the complete structured `PipeTraceArtifact` JSON (ATIF-ready) */
+  readonly traceOut?: string;
   /** Working directory (defaults to `process.cwd()`) */
   readonly cwd?: string;
   /** Output streams (defaults to `process.stdout` / `process.stderr`) */
   readonly stdout?: Writable;
   readonly stderr?: Writable;
-  /** Optional max turns (defaults to TauAgent default) */
+  /** Optional max turns (defaults to `TAU_MAX_TURNS` or TauAgent default) */
   readonly maxTurns?: number;
   /** Optional cancellation signal */
   readonly signal?: AbortSignal;
@@ -106,6 +153,51 @@ export interface PipeRunOptions {
 
 const MAX_STDIN_BYTES = 2 * 1024 * 1024;
 const MAX_TOOL_PREVIEW_CHARS = 500;
+const STDIN_PROBE_TIMEOUT_MS = 50;
+
+/**
+ * Probes an open non-TTY stdin stream briefly when `-p "<prompt>"` was already supplied.
+ * - If piped data or EOF arrives immediately (e.g. `git diff | tau -p "review"`), reads all data to EOF.
+ * - If stdin is an idle open pipe (common in container/Python subprocess runners), returns `""` without hanging.
+ */
+async function readPipedStdinNonBlocking(
+  stream: Readable & { readonly isTTY?: boolean },
+  maxBytes: number = MAX_STDIN_BYTES
+): Promise<string> {
+  if (stream.isTTY || stream.readableEnded) {
+    return "";
+  }
+  if (stream.readableLength > 0) {
+    return readPipedStdin(stream, maxBytes);
+  }
+
+  const ready = await new Promise<boolean>((resolveProbe) => {
+    let settled = false;
+    const finish = (hasData: boolean): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      stream.off("readable", onReadable);
+      stream.off("end", onEnd);
+      stream.off("close", onEnd);
+      stream.off("error", onEnd);
+      resolveProbe(hasData);
+    };
+    const onReadable = (): void => finish(true);
+    const onEnd = (): void => finish(false);
+    const timer = setTimeout(() => finish(false), STDIN_PROBE_TIMEOUT_MS);
+    timer.unref?.();
+    stream.once("readable", onReadable);
+    stream.once("end", onEnd);
+    stream.once("close", onEnd);
+    stream.once("error", onEnd);
+  });
+
+  if (!ready) {
+    return "";
+  }
+  return readPipedStdin(stream, maxBytes);
+}
 
 /**
  * Reads a piped non-TTY stream into a UTF-8 string with a defensive byte cap.
@@ -175,9 +267,34 @@ export async function runPipePrompt(options: PipeRunOptions): Promise<PipeRunRes
     }
   };
 
+  const containerMode =
+    options.container === true || process.env["TAU_CONTAINER_HARNESS"] === "1";
+  const environmentProfile: SecurityEnvironmentProfile = containerMode ? "container" : "host";
+  const sessionId = `pipe_${randomUUID().replace(/-/g, "").slice(0, 12)}`;
+  const envMaxTurnsRaw = process.env["TAU_MAX_TURNS"]?.trim();
+  const parsedEnvMaxTurns =
+    envMaxTurnsRaw && /^\d+$/.test(envMaxTurnsRaw) ? Number.parseInt(envMaxTurnsRaw, 10) : undefined;
+  const effectiveMaxTurns =
+    options.maxTurns ?? (parsedEnvMaxTurns && parsedEnvMaxTurns > 0 ? parsedEnvMaxTurns : undefined);
+
+  const hasExplicitPrompt =
+    options.prompt !== undefined && options.prompt.trim().length > 0 && options.prompt.trim() !== "-";
+  const promptArg = options.prompt?.trim() === "-" ? undefined : options.prompt;
   const stdinText =
-    options.stdinText !== undefined ? options.stdinText : await readPipedStdin(stdinStream);
-  const fullPrompt = composePipePrompt(options.prompt, stdinText);
+    options.stdinText !== undefined
+      ? options.stdinText
+      : hasExplicitPrompt
+        ? await readPipedStdinNonBlocking(stdinStream)
+        : await readPipedStdin(stdinStream);
+  const fullPrompt = composePipePrompt(promptArg, stdinText);
+
+  const writeTraceArtifact = async (artifact: PipeTraceArtifact): Promise<string | undefined> => {
+    if (!options.traceOut) return undefined;
+    const outPath = resolve(cwd, options.traceOut);
+    await mkdir(dirname(outPath), { recursive: true });
+    await writeFile(outPath, `${JSON.stringify(artifact, null, 2)}\n`, "utf8");
+    return outPath;
+  };
 
   if (!fullPrompt) {
     const error = "No prompt provided. Pass `-p \"<prompt>\"` or pipe content via stdin.";
@@ -204,8 +321,19 @@ export async function runPipePrompt(options: PipeRunOptions): Promise<PipeRunRes
 
   void warmupBashAstParser().catch(() => {});
 
+  // Scope container env flags cleanly to this run when requested via `--container`
+  const prevContainerEnv = process.env["TAU_CONTAINER_HARNESS"];
+  const prevPathAccessEnv = process.env["TAU_PATH_ACCESS"];
+  if (options.container === true) {
+    process.env["TAU_CONTAINER_HARNESS"] = "1";
+    if (!process.env["TAU_PATH_ACCESS"]) {
+      process.env["TAU_PATH_ACCESS"] = "unrestricted";
+    }
+  }
+
   let activeProvider: LLMProvider;
-  let activeModel: string;
+  let activeModel: string = options.model ?? "unknown";
+  let activeProviderLabel: string | undefined;
   let activeProfile: string | undefined;
   let activeReasoningEffort: "low" | "medium" | "high" | undefined;
   let activeContextWindow: number | undefined;
@@ -214,175 +342,153 @@ export async function runPipePrompt(options: PipeRunOptions): Promise<PipeRunRes
     | { provider: LLMProvider; model: string; reasoningEffort?: "low" | "medium" | "high" }
     | undefined;
 
-  if (options.provider) {
-    activeProvider = options.provider;
-    activeModel = options.model ?? "injected-provider";
-  } else {
-    const repoRoot = resolveTauRepoRoot();
-    const runtime = resolveRuntimeConfig({
-      cwd,
-      ...(repoRoot ? { fallbackEnvDirs: [repoRoot] } : {}),
-      onRetry: ({ attempt, maxRetries, delayMs, error, profile }) => {
-        logStderr(
-          `[tau] LLM retry (${profile}) ${attempt}/${maxRetries} in ${delayMs}ms: ${error.message}`
-        );
-      },
-      onWarning: (msg) => logStderr(`[tau] ${msg}`),
-    });
-
-    const selected = options.model
-      ? runtime.models.resolve(options.model)
-      : runtime.defaultModel;
-
-    activeProvider = selected.provider;
-    activeModel = selected.model;
-    activeProfile = selected.profile;
-    activeReasoningEffort = selected.reasoningEffort;
-    activeContextWindow = selected.contextWindow;
-    compactor = new SessionCompactor({
-      provider: runtime.compactModel.provider,
-      model: runtime.compactModel.model,
-      ...(runtime.compactModel.reasoningEffort
-        ? { reasoningEffort: runtime.compactModel.reasoningEffort }
-        : {}),
-    });
-    exploreModelConfig = {
-      provider: runtime.exploreModel.provider,
-      model: runtime.exploreModel.model,
-      ...(runtime.exploreModel.reasoningEffort
-        ? { reasoningEffort: runtime.exploreModel.reasoningEffort }
-        : {}),
-    };
-  }
-
-  const extensions = new ExtensionRegistry({
-    onHookError: (event, err) => {
-      logStderr(
-        `[tau] extension error in ${event}: ${err instanceof Error ? err.message : String(err)}`
-      );
-    },
-  });
-
-  const extensionManager = options.skipExtensions
-    ? null
-    : new DynamicExtensionManager(cwd, extensions, {
-        moduleLoader: createJitiModuleLoader(),
-        onWarning: (filePath, message) => logStderr(`[tau] extension warning (${filePath}): ${message}`),
-        onError: (filePath, err) =>
-          logStderr(
-            `[tau] extension load failed (${filePath}): ${err instanceof Error ? err.message : String(err)}`
-          ),
-      });
-
-  const mcpManager = options.skipMcp
-    ? null
-    : new McpManager(extensions, {
-        onWarning: (msg) => logStderr(msg),
-        onError: (serverName, err) =>
-          logStderr(
-            `[tau] mcp connect failed (${serverName}): ${err instanceof Error ? err.message : String(err)}`
-          ),
-      });
-
+  let disposeExtMcp: (() => Promise<void>) | null = null;
+  let tracer: SessionTracer | null = null;
   const deniedApprovals: PipeDeniedApprovalRecord[] = [];
-  const onApproval: ApprovalHandler = async (req) => {
-    if (autoApproveL2) {
-      return "allow_once";
-    }
-    deniedApprovals.push({
-      toolName: req.toolName,
-      riskLevel: req.riskLevel,
-      summary: req.summary,
-      reason: req.reason,
-    });
-    logStderr(
-      `[tau] Denied ${req.toolName} (${req.summary}) in non-interactive mode (Fail-Closed). Re-run with --yes to approve L2 actions, or --mode plan for read-only analysis.`
-    );
-    return "deny";
-  };
-
-  const tracer = new SessionTracer({
-    sessionId: "pipe",
-    model: activeModel,
-  });
+  const decisions: HarnessDecision[] = [];
+  const turns: PipeTurnRecord[] = [];
+  const toolCalls: PipeToolCallRecord[] = [];
 
   try {
-    if (extensionManager) {
-      await extensionManager.loadAll();
+    if (options.provider) {
+      activeProvider = options.provider;
+      activeModel = options.model ?? "injected-provider";
+      activeProviderLabel = options.provider.name;
+    } else {
+      const repoRoot = resolveTauRepoRoot();
+      const runtime = resolveRuntimeConfig({
+        cwd,
+        ...(repoRoot ? { fallbackEnvDirs: [repoRoot] } : {}),
+        onRetry: ({ attempt, maxRetries, delayMs, error, profile }) => {
+          logStderr(
+            `[tau] LLM retry (${profile}) ${attempt}/${maxRetries} in ${delayMs}ms: ${error.message}`
+          );
+        },
+        onWarning: (msg) => logStderr(`[tau] ${msg}`),
+      });
+
+      const selected = options.model
+        ? runtime.models.resolveOrOverrideModel(options.model)
+        : runtime.defaultModel;
+
+      activeProvider = selected.provider;
+      activeModel = selected.model;
+      activeProviderLabel = selected.providerLabel;
+      activeProfile = selected.profile;
+      activeReasoningEffort = selected.reasoningEffort;
+      activeContextWindow = selected.contextWindow;
+      compactor = createSurfaceCompactor(runtime.compactModel);
+      exploreModelConfig = runtime.exploreModel;
     }
-    if (mcpManager) {
-      await mcpManager.loadFromConfig(cwd);
-    }
+
+    const extBundle = await createSurfaceExtensionsAndMcp({
+      cwd,
+      ...(options.skipExtensions ? { skipExtensions: true } : {}),
+      ...(options.skipMcp ? { skipMcp: true } : {}),
+      onHookError: (event, err) => {
+        logStderr(
+          `[tau] extension error in ${event}: ${err instanceof Error ? err.message : String(err)}`
+        );
+      },
+      onExtensionWarning: (message, filePath) =>
+        logStderr(
+          filePath
+            ? `[tau] extension warning (${filePath}): ${message}`
+            : `[tau] extension warning: ${message}`
+        ),
+      onExtensionError: (filePath, err) =>
+        logStderr(
+          `[tau] extension load failed (${filePath}): ${err instanceof Error ? err.message : String(err)}`
+        ),
+      onMcpWarning: (msg) => logStderr(msg),
+      onMcpError: (serverName, err) =>
+        logStderr(
+          `[tau] mcp connect failed (${serverName}): ${err instanceof Error ? err.message : String(err)}`
+        ),
+    });
+    const extensions = extBundle.extensions;
+    disposeExtMcp = extBundle.dispose;
+
+    const onApproval: ApprovalHandler = async (req) => {
+      if (autoApproveL2) {
+        return "allow_once";
+      }
+      deniedApprovals.push({
+        toolName: req.toolName,
+        riskLevel: req.riskLevel,
+        summary: req.summary,
+        reason: req.reason,
+      });
+      logStderr(
+        `[tau] Denied ${req.toolName} (${req.summary}) in non-interactive mode (Fail-Closed). Re-run with --yes to approve L2 actions, or --mode plan for read-only analysis.`
+      );
+      return "deny";
+    };
+
+    tracer = new SessionTracer({
+      sessionId,
+      model: activeModel,
+    });
 
     const projectContext = loadProjectContext(cwd);
     const skillRegistry = discoverSkills(cwd);
 
-    let tools: AgentTool[];
-    if (options.tools) {
-      tools = [...options.tools];
-    } else {
-      const executor = createDefaultCommandExecutor({
-        onFallbackWarning: (msg) => logStderr(msg),
-      });
-      const searchProvider = createWebSearchProvider({
-        onWarning: (msg) => logStderr(msg),
-      });
-      const todoStore = new TodoStore();
-      tools = [
-        readTool,
-        globTool,
-        grepTool,
-        writeTool,
-        editTool,
-        createBashTool({ executor }),
-        createTodoWriteTool({ store: todoStore }),
-        ...(exploreModelConfig
-          ? [
-              createSubagentTool({
-                provider: exploreModelConfig.provider,
-                model: exploreModelConfig.model,
-                ...(exploreModelConfig.reasoningEffort
-                  ? { reasoningEffort: exploreModelConfig.reasoningEffort }
-                  : {}),
-                readonlyTools: [readTool, globTool, grepTool],
-              }),
-            ]
-          : []),
-        ...createWebTools(searchProvider),
-        ...(skillRegistry.list().length > 0 ? [createLoadSkillTool(() => skillRegistry)] : []),
-      ];
-    }
+    const tools: AgentTool[] = options.tools
+      ? [...options.tools]
+      : createStandardToolSet({
+          cwd,
+          ...(containerMode ? { sandboxMode: "none" } : {}),
+          todoStore: new TodoStore(),
+          ...(exploreModelConfig ? { exploreModel: exploreModelConfig } : {}),
+          skillRegistry,
+          onWarning: (msg) => logStderr(msg),
+        }).tools;
 
-    const basePrompt =
-      "You are tau running in non-interactive CLI pipe mode (-p). Be concise, accurate, and directly answer the user's request. Prefer read/glob/grep over bash for inspection. Safety policy: physical file deletion is permanently forbidden—never attempt rm, unlink, rmdir, or git clean.";
+    const basePrompt = containerMode
+      ? "You are tau running in non-interactive container benchmark mode (-p). Work directly inside the sandboxed container, verify your changes with real commands/tests, and finish cleanly once the task requirements are met."
+      : "You are tau running in non-interactive CLI pipe mode (-p). Be concise, accurate, and directly answer the user's request. Prefer read/glob/grep over bash for inspection. Safety policy: physical file deletion is permanently forbidden—never attempt rm, unlink, rmdir, or git clean.";
     const composed = composeSystemPromptWithSections({
       basePrompt,
       projectContext,
       skillsIndex: skillRegistry.buildPromptIndex(),
     });
 
+    const securityPolicy = containerMode
+      ? new DefaultSecurityPolicy({
+          environmentProfile: "container",
+          pathAccess:
+            process.env["TAU_PATH_ACCESS"] === "workspace" ? "workspace" : "unrestricted",
+        })
+      : undefined;
+
     const agent = new TauAgent({
       provider: activeProvider,
       model: activeModel,
+      ...(activeProviderLabel ? { providerLabel: activeProviderLabel } : {}),
       ...(activeProfile ? { profile: activeProfile } : {}),
       ...(activeReasoningEffort ? { reasoningEffort: activeReasoningEffort } : {}),
       ...(activeContextWindow !== undefined ? { contextWindow: activeContextWindow } : {}),
       cwd,
       tools,
       mode,
-      ...(options.maxTurns !== undefined ? { maxTurns: options.maxTurns } : {}),
+      ...(effectiveMaxTurns !== undefined ? { maxTurns: effectiveMaxTurns } : {}),
       ...(compactor ? { compactor } : {}),
       pruner: {
         externalizer: createToolResultExternalizer(cwd),
       },
       extensions,
-      security: { onApproval },
+      security: {
+        ...(securityPolicy ? { policy: securityPolicy } : {}),
+        onApproval,
+      },
+      onDecision: (decision) => {
+        decisions.push(decision);
+      },
       systemPrompt: composed.prompt,
       systemPromptSections: composed.sections,
     });
 
     const pendingInputs = new Map<string, Record<string, unknown>>();
-    const toolCalls: PipeToolCallRecord[] = [];
     let accumulatedText = "";
     let streamedTextChunks = 0;
     let stopReason: PipeRunResult["stopReason"] = "completed";
@@ -392,18 +498,106 @@ export async function runPipePrompt(options: PipeRunOptions): Promise<PipeRunRes
     let totalOutputTokens = 0;
     let totalCacheReadTokens = 0;
 
+    interface MutablePipeTurn {
+      turnIndex: number;
+      turnId: string;
+      startedAt: number;
+      firstTokenAt: number | null;
+      model: string;
+      thinking: string;
+      text: string;
+      toolCalls: PipeToolCallRecord[];
+      usage?: TokenUsage;
+    }
+    let currentTurn: MutablePipeTurn | null = null;
+    const finalizeTurn = (): void => {
+      if (!currentTurn) return;
+      const finishedAt = Date.now();
+      const ttftMs =
+        currentTurn.firstTokenAt !== null
+          ? Math.max(0, currentTurn.firstTokenAt - currentTurn.startedAt)
+          : null;
+      const cacheHitRate =
+        currentTurn.usage && currentTurn.usage.inputTokens > 0
+          ? Math.min(
+              1,
+              Math.max(0, (currentTurn.usage.cacheReadTokens ?? 0) / currentTurn.usage.inputTokens)
+            )
+          : null;
+      turns.push({
+        turnIndex: currentTurn.turnIndex,
+        turnId: currentTurn.turnId,
+        startedAt: currentTurn.startedAt,
+        finishedAt,
+        ttftMs,
+        totalMs: Math.max(0, finishedAt - currentTurn.startedAt),
+        model: currentTurn.model,
+        thinking: currentTurn.thinking,
+        text: currentTurn.text,
+        toolCalls: [...currentTurn.toolCalls],
+        ...(currentTurn.usage ? { usage: currentTurn.usage } : {}),
+        cacheHitRate,
+      });
+      currentTurn = null;
+    };
+
     for await (const event of agent.run(fullPrompt, options.signal)) {
       tracer.observe(event);
       switch (event.type) {
+        case "turn_start": {
+          finalizeTurn();
+          currentTurn = {
+            turnIndex: turns.length,
+            turnId: event.turnId,
+            startedAt: Date.now(),
+            firstTokenAt: null,
+            model: activeModel,
+            thinking: "",
+            text: "",
+            toolCalls: [],
+          };
+          break;
+        }
         case "llm_event": {
           const ev = event.event;
-          if (ev.type === "text_delta" && ev.delta.length > 0) {
+          if (
+            currentTurn &&
+            currentTurn.firstTokenAt === null &&
+            (ev.type === "text_delta" ||
+              ev.type === "thinking_delta" ||
+              ev.type === "tool_call_complete" ||
+              ev.type === "message_done")
+          ) {
+            currentTurn.firstTokenAt = Date.now();
+          }
+          if (ev.type === "thinking_delta" && ev.delta.length > 0) {
+            if (currentTurn) currentTurn.thinking += ev.delta;
+          } else if (ev.type === "text_delta" && ev.delta.length > 0) {
             accumulatedText += ev.delta;
+            if (currentTurn) currentTurn.text += ev.delta;
             streamedTextChunks += 1;
             if (outputFormat === "text") {
               stdout.write(ev.delta);
             }
           } else if (ev.type === "message_done") {
+            if (currentTurn) {
+              if (ev.message.model) currentTurn.model = ev.message.model;
+              if (!currentTurn.thinking) {
+                currentTurn.thinking = ev.message.content
+                  .filter((b) => b.type === "thinking")
+                  .map((b) => b.thinking)
+                  .join("");
+              }
+              if (!currentTurn.text) {
+                currentTurn.text = ev.message.content
+                  .filter((b) => b.type === "text")
+                  .map((b) => b.text)
+                  .join("");
+              }
+              if (ev.message.usage) {
+                currentTurn.usage = ev.message.usage;
+              }
+            }
             const usage = ev.message.usage;
             if (usage) {
               totalInputTokens += usage.inputTokens;
@@ -430,7 +624,7 @@ export async function runPipePrompt(options: PipeRunOptions): Promise<PipeRunRes
             event.result.content.length > MAX_TOOL_PREVIEW_CHARS
               ? `${event.result.content.slice(0, MAX_TOOL_PREVIEW_CHARS)}...`
               : event.result.content;
-          toolCalls.push({
+          const record: PipeToolCallRecord = {
             toolUseId: event.toolUseId,
             name: event.name,
             input: pendingInputs.get(event.toolUseId) ?? {},
@@ -438,11 +632,19 @@ export async function runPipePrompt(options: PipeRunOptions): Promise<PipeRunRes
             ...(event.result.errorCode ? { errorCode: event.result.errorCode } : {}),
             durationMs: event.durationMs,
             outputPreview: preview,
+            ...(options.traceOut ? { output: event.result.content } : {}),
+            ...(event.result.details ? { details: event.result.details } : {}),
+          };
+          toolCalls.push(record);
+          currentTurn?.toolCalls.push({
+            ...record,
+            output: event.result.content,
           });
           pendingInputs.delete(event.toolUseId);
           break;
         }
         case "turn_end": {
+          finalizeTurn();
           stopReason = event.reason;
           if (event.errorCode) {
             errorCode = event.errorCode;
@@ -453,6 +655,7 @@ export async function runPipePrompt(options: PipeRunOptions): Promise<PipeRunRes
           break;
       }
     }
+    finalizeTurn();
 
     const ok = stopReason === "completed" && !errorMessage;
     const exitCode = ok ? 0 : stopReason === "aborted" ? 130 : 1;
@@ -461,6 +664,32 @@ export async function runPipePrompt(options: PipeRunOptions): Promise<PipeRunRes
       outputTokens: totalOutputTokens,
       ...(totalCacheReadTokens > 0 ? { cacheReadTokens: totalCacheReadTokens } : {}),
     };
+    const durationMs = Date.now() - startMs;
+    const observerErrorCount = agent.getLastDecisionReport().observerErrorCount;
+
+    const traceFile = await writeTraceArtifact({
+      schemaVersion: 1,
+      sessionId,
+      agent: { name: "tau", version: TAU_VERSION },
+      cwd,
+      mode,
+      environmentProfile,
+      model: activeModel,
+      ...(activeProviderLabel ? { provider: activeProviderLabel } : {}),
+      ...(activeProfile ? { profile: activeProfile } : {}),
+      prompt: fullPrompt,
+      ok,
+      exitCode,
+      stopReason,
+      durationMs,
+      usage,
+      turns,
+      decisions,
+      observerErrorCount,
+      deniedApprovals,
+      ...(errorMessage ? { error: errorMessage } : {}),
+      ...(errorCode ? { errorCode } : {}),
+    });
 
     const result: PipeRunResult = {
       ok,
@@ -473,7 +702,10 @@ export async function runPipePrompt(options: PipeRunOptions): Promise<PipeRunRes
       toolCalls,
       deniedApprovals,
       usage,
-      durationMs: Date.now() - startMs,
+      durationMs,
+      ...(turns.length > 0 ? { turns } : {}),
+      ...(decisions.length > 0 ? { decisions } : {}),
+      ...(traceFile ? { traceFile } : {}),
       ...(errorMessage ? { error: errorMessage } : {}),
       ...(errorCode ? { errorCode } : {}),
     };
@@ -485,11 +717,77 @@ export async function runPipePrompt(options: PipeRunOptions): Promise<PipeRunRes
     }
 
     return result;
-  } finally {
-    await tracer.flush();
-    if (mcpManager) {
-      await mcpManager.closeAll();
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    const code = getTauErrorCode(err);
+    const durationMs = Date.now() - startMs;
+    const traceFile = await writeTraceArtifact({
+      schemaVersion: 1,
+      sessionId,
+      agent: { name: "tau", version: TAU_VERSION },
+      cwd,
+      mode,
+      environmentProfile,
+      model: activeModel,
+      ...(activeProviderLabel ? { provider: activeProviderLabel } : {}),
+      ...(activeProfile ? { profile: activeProfile } : {}),
+      prompt: fullPrompt,
+      ok: false,
+      exitCode: 1,
+      stopReason: "error",
+      durationMs,
+      usage: { inputTokens: 0, outputTokens: 0 },
+      turns,
+      decisions,
+      observerErrorCount: 0,
+      deniedApprovals,
+      error: message,
+      ...(code ? { errorCode: code } : {}),
+    }).catch(() => undefined);
+
+    const result: PipeRunResult = {
+      ok: false,
+      exitCode: 1,
+      text: "",
+      stopReason: "error",
+      mode,
+      model: activeModel,
+      ...(activeProfile ? { profile: activeProfile } : {}),
+      toolCalls,
+      deniedApprovals,
+      usage: { inputTokens: 0, outputTokens: 0 },
+      durationMs,
+      ...(turns.length > 0 ? { turns } : {}),
+      ...(decisions.length > 0 ? { decisions } : {}),
+      ...(traceFile ? { traceFile } : {}),
+      error: message,
+      ...(code ? { errorCode: code } : {}),
+    };
+
+    if (outputFormat === "json") {
+      stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+    } else {
+      logStderr(`[tau] ${message}`);
     }
-    extensionManager?.unloadAll();
+    return result;
+  } finally {
+    if (options.container === true) {
+      if (prevContainerEnv === undefined) {
+        delete process.env["TAU_CONTAINER_HARNESS"];
+      } else {
+        process.env["TAU_CONTAINER_HARNESS"] = prevContainerEnv;
+      }
+      if (prevPathAccessEnv === undefined) {
+        delete process.env["TAU_PATH_ACCESS"];
+      } else {
+        process.env["TAU_PATH_ACCESS"] = prevPathAccessEnv;
+      }
+    }
+    if (tracer) {
+      await tracer.flush();
+    }
+    if (disposeExtMcp) {
+      await disposeExtMcp();
+    }
   }
 }

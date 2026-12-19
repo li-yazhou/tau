@@ -4,14 +4,25 @@ import { fileURLToPath } from "node:url";
 
 const FALLBACK_VERSION = "0.0.0-dev";
 
+/** Optional build-time version injected by `tsup` when bundling standalone CLI artifacts. */
+declare const __TAU_BUILD_VERSION__: string | undefined;
+
 /**
  * Reads the canonical Tau version from the nearest Tau `package.json`.
  * Walks upward from `import.meta.url` so both source (`packages/core/src/version.ts`)
  * and bundled CLI outputs (`packages/cli/dist-bin/tau.mjs`) resolve the exact version.
  */
-export function getTauVersion(startMetaUrl: string = import.meta.url): string {
+export function getTauVersion(startMetaUrl?: string): string {
+  if (
+    startMetaUrl === undefined &&
+    typeof __TAU_BUILD_VERSION__ === "string" &&
+    __TAU_BUILD_VERSION__.trim().length > 0
+  ) {
+    return __TAU_BUILD_VERSION__.trim();
+  }
+  const effectiveUrl = startMetaUrl ?? import.meta.url;
   try {
-    let dir = dirname(fileURLToPath(startMetaUrl));
+    let dir = dirname(fileURLToPath(effectiveUrl));
     for (let depth = 0; depth < 6; depth++) {
       const candidate = join(dir, "package.json");
       if (existsSync(candidate)) {

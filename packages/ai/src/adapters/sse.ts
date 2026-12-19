@@ -15,6 +15,7 @@ export async function* parseSSEStream(
   const decoder = new TextDecoder("utf-8");
   let buffer = "";
 
+  let completedNormally = false;
   try {
     while (true) {
       if (signal?.aborted) {
@@ -23,6 +24,7 @@ export async function* parseSSEStream(
 
       const { done, value } = await reader.read();
       if (done) {
+        completedNormally = true;
         break;
       }
 
@@ -50,6 +52,9 @@ export async function* parseSSEStream(
       yield trailing;
     }
   } finally {
+    if (!completedNormally) {
+      void reader.cancel().catch(() => {});
+    }
     reader.releaseLock();
   }
 }

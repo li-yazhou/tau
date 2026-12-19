@@ -1,12 +1,27 @@
-import { readFile } from "node:fs/promises";
+import { open, readFile, stat } from "node:fs/promises";
 import { z } from "zod";
-import { defineTool } from "@tau/core";
-import { resolveSafePath } from "./path-guard.js";
+import { defineTool, resolveSafePath } from "@tau/core";
 
 const DEFAULT_LIMIT = 200;
 const MAX_LIMIT = 1000;
 const MAX_OUTPUT_BYTES = 32 * 1024;
 const MAX_LINE_CHARS = 8 * 1024;
+const MAX_READ_FILE_BYTES = 10 * 1024 * 1024;
+const BINARY_PROBE_BYTES = 8 * 1024;
+
+async function isBinaryFile(absPath: string): Promise<boolean> {
+  const fh = await open(absPath, "r");
+  try {
+    const buf = Buffer.alloc(BINARY_PROBE_BYTES);
+    const { bytesRead } = await fh.read(buf, 0, BINARY_PROBE_BYTES, 0);
+    for (let i = 0; i < bytesRead; i++) {
+      if (buf[i] === 0) return true;
+    }
+    return false;
+  } finally {
+    await fh.close();
+  }
+}
 
 export const readTool = defineTool({
   name: "read",
@@ -31,6 +46,19 @@ export const readTool = defineTool({
   }),
   async execute(args, ctx) {
     const absPath = resolveSafePath(ctx.cwd, args.path, { mode: "read" });
+    const fileStat = await stat(absPath);
+    if (fileStat.size > MAX_READ_FILE_BYTES) {
+      return {
+        content: `File "${args.path}" is too large to read directly (${fileStat.size} bytes; max ${MAX_READ_FILE_BYTES} bytes). Use \`grep\` or \`bash\` (e.g. \`sed -n\`, \`head\`, \`tail\`) to inspect targeted slices.`,
+        isError: true,
+      };
+    }
+    if (fileStat.size > 0 && (await isBinaryFile(absPath))) {
+      return {
+        content: `File "${args.path}" appears to be binary (${fileStat.size} bytes) and cannot be displayed as UTF-8 text.`,
+        isError: true,
+      };
+    }
     const raw = await readFile(absPath, "utf8");
     const lines = raw.split(/\r?\n/);
     const totalLines = lines.length;

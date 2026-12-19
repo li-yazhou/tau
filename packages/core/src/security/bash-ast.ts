@@ -1,10 +1,25 @@
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Language, Parser, type Node as SyntaxNode } from "web-tree-sitter";
 
 const MAX_NESTED_SHELL_DEPTH = 3;
+
+export type BashForbiddenCategory =
+  | "physical_delete"
+  | "destructive_git"
+  | "privilege_escalation"
+  | "system_disk"
+  | "remote_pipe_exec"
+  | "credential_dir"
+  | "secret_file"
+  | "internal_protected_path";
+
+export interface BashForbiddenViolation {
+  readonly category: BashForbiddenCategory;
+  readonly reason: string;
+}
 
 export interface ParsedBashCommand {
   /** Statically unquoted command name when resolvable (e.g. `r"m"` -> `"rm"`). */
@@ -30,7 +45,9 @@ export interface BashAstAnalysis {
   readonly hasUnsafeRedirect: boolean;
   /** All commands found anywhere in the AST (including subshells, substitutions, and `sh -c`). */
   readonly commands: readonly ParsedBashCommand[];
-  /** Immediate L3 red-line violation detected semantically from the AST. */
+  /** Categorized red-line violations detected semantically across the entire AST. */
+  readonly forbiddenViolations: readonly BashForbiddenViolation[];
+  /** Immediate L3 red-line violation detected semantically from the AST (first violation). */
   readonly forbiddenReason?: string;
   /** True only when the entire tree is a pure sequence/pipeline of simple static commands with harmless redirects. */
   readonly readOnlySafeStructure: boolean;
@@ -64,7 +81,9 @@ function resolveWasmAsset(specifier: string, fallbackFileName: string): string {
   ];
 
   try {
-    let dir = dirname(fileURLToPath(import.meta.url));
+    const selfPath = fileURLToPath(import.meta.url);
+    const realSelfPath = existsSync(selfPath) ? realpathSync(selfPath) : selfPath;
+    let dir = dirname(realSelfPath);
     const siblingWasm = join(dir, fallbackFileName);
     if (existsSync(siblingWasm)) {
       candidates.push(() => siblingWasm);
@@ -367,18 +386,30 @@ const SENSITIVE_ENV_PATH_PATTERN =
 const SENSITIVE_GIT_INTERNAL_PATTERN = /(?:^|[/\\])\.git\/(?:objects|refs|HEAD|config)(?:$|\/)/;
 const SENSITIVE_BACKUP_PATH_PATTERN = /(?:^|[/\\])\.tau\/backups(?:$|\/)/;
 
-function checkSensitivePathToken(token: string): string | undefined {
+function checkSensitivePathToken(token: string): BashForbiddenViolation | undefined {
   if (SENSITIVE_CREDENTIAL_DIR_PATTERN.test(token)) {
-    return "Accessing user credential directories (~/.ssh, ~/.aws, ~/.gnupg) is permanently forbidden";
+    return {
+      category: "credential_dir",
+      reason: "Accessing user credential directories (~/.ssh, ~/.aws, ~/.gnupg) is permanently forbidden",
+    };
   }
   if (SENSITIVE_BACKUP_PATH_PATTERN.test(token)) {
-    return "Touching tau safety backup directory (.tau/backups) from shell is permanently forbidden";
+    return {
+      category: "internal_protected_path",
+      reason: "Touching tau safety backup directory (.tau/backups) from shell is permanently forbidden",
+    };
   }
   if (SENSITIVE_GIT_INTERNAL_PATTERN.test(token)) {
-    return "Accessing git internal objects/refs from shell is permanently forbidden";
+    return {
+      category: "internal_protected_path",
+      reason: "Accessing git internal objects/refs from shell is permanently forbidden",
+    };
   }
   if (SENSITIVE_ENV_PATH_PATTERN.test(token)) {
-    return "Accessing secret .env files from shell is permanently forbidden";
+    return {
+      category: "secret_file",
+      reason: "Accessing secret .env files from shell is permanently forbidden",
+    };
   }
   return undefined;
 }
@@ -475,40 +506,63 @@ function inspectCommandForbidden(
   cmd: ParsedBashCommand,
   parser: BashAstParserAdapter,
   depth: number
-): string | undefined {
-  // Check all static argument tokens for sensitive paths first
+): BashForbiddenViolation[] {
+  const violations: BashForbiddenViolation[] = [];
+
+  // Check all static argument tokens for sensitive paths
   for (const arg of cmd.args) {
     if (arg !== null) {
       const pathViolation = checkSensitivePathToken(arg);
-      if (pathViolation) return pathViolation;
+      if (pathViolation) violations.push(pathViolation);
     }
   }
 
   const { baseName, args } = unwrapCommand(cmd);
   if (!baseName) {
-    return undefined;
+    return violations;
   }
 
   if (baseName === "rm") {
-    return "Physical file deletion (rm) is permanently forbidden by tau safety policy; ask the user to delete files manually";
-  }
-  if (HARD_FORBIDDEN_DELETE_BINS.has(baseName)) {
-    return "Physical file/directory deletion (unlink/rmdir/shred) is permanently forbidden by tau safety policy";
-  }
-  if (baseName === "truncate") {
-    return "Destructive file truncation (truncate) is permanently forbidden";
-  }
-  if (HARD_FORBIDDEN_PRIVILEGE_BINS.has(baseName)) {
-    return "Elevated privilege execution (sudo/doas/su) is permanently forbidden";
-  }
-  if (HARD_FORBIDDEN_SYSTEM_BINS.has(baseName) || baseName === "mkfs" || baseName.startsWith("mkfs.")) {
-    return "High-risk system/disk command is permanently forbidden";
-  }
-  if (baseName === "dd" && args.some((a) => a !== null && a.startsWith("if="))) {
-    return "High-risk system/disk command is permanently forbidden";
-  }
-  if (baseName === "diskutil" && args[0]?.toLowerCase().startsWith("erase")) {
-    return "High-risk system/disk command is permanently forbidden";
+    violations.push({
+      category: "physical_delete",
+      reason:
+        "Physical file deletion (rm) is permanently forbidden by tau safety policy; ask the user to delete files manually",
+    });
+  } else if (HARD_FORBIDDEN_DELETE_BINS.has(baseName)) {
+    violations.push({
+      category: "physical_delete",
+      reason:
+        "Physical file/directory deletion (unlink/rmdir/shred) is permanently forbidden by tau safety policy",
+    });
+  } else if (baseName === "truncate") {
+    violations.push({
+      category: "physical_delete",
+      reason: "Destructive file truncation (truncate) is permanently forbidden",
+    });
+  } else if (HARD_FORBIDDEN_PRIVILEGE_BINS.has(baseName)) {
+    violations.push({
+      category: "privilege_escalation",
+      reason: "Elevated privilege execution (sudo/doas/su) is permanently forbidden",
+    });
+  } else if (
+    HARD_FORBIDDEN_SYSTEM_BINS.has(baseName) ||
+    baseName === "mkfs" ||
+    baseName.startsWith("mkfs.")
+  ) {
+    violations.push({
+      category: "system_disk",
+      reason: "High-risk system/disk command is permanently forbidden",
+    });
+  } else if (baseName === "dd" && args.some((a) => a !== null && a.startsWith("if="))) {
+    violations.push({
+      category: "system_disk",
+      reason: "High-risk system/disk command is permanently forbidden",
+    });
+  } else if (baseName === "diskutil" && args[0]?.toLowerCase().startsWith("erase")) {
+    violations.push({
+      category: "system_disk",
+      reason: "High-risk system/disk command is permanently forbidden",
+    });
   }
 
   if (baseName === "xargs") {
@@ -516,7 +570,11 @@ function inspectCommandForbidden(
       if (a === null) continue;
       const b = basename(a).toLowerCase();
       if (HARD_FORBIDDEN_DELETE_BINS.has(b)) {
-        return "Piped deletion via xargs is permanently forbidden by tau safety policy";
+        violations.push({
+          category: "physical_delete",
+          reason: "Piped deletion via xargs is permanently forbidden by tau safety policy",
+        });
+        break;
       }
     }
   }
@@ -525,12 +583,21 @@ function inspectCommandForbidden(
     for (let i = 0; i < args.length; i++) {
       const a = args[i];
       if (a === "-delete") {
-        return "Deletion via find (-delete / -exec rm) is permanently forbidden by tau safety policy";
+        violations.push({
+          category: "physical_delete",
+          reason: "Deletion via find (-delete / -exec rm) is permanently forbidden by tau safety policy",
+        });
+        break;
       }
       if (a === "-exec" || a === "-execdir") {
         const execTarget = args[i + 1];
         if (execTarget && HARD_FORBIDDEN_DELETE_BINS.has(basename(execTarget).toLowerCase())) {
-          return "Deletion via find (-delete / -exec rm) is permanently forbidden by tau safety policy";
+          violations.push({
+            category: "physical_delete",
+            reason:
+              "Deletion via find (-delete / -exec rm) is permanently forbidden by tau safety policy",
+          });
+          break;
         }
       }
     }
@@ -540,39 +607,59 @@ function inspectCommandForbidden(
     const hasRecursive = args.some((a) => a === "-R" || a === "--recursive");
     const has777 = args.some((a) => a === "777" || a === "0777");
     if (hasRecursive && has777) {
-      return "Recursive world-writable chmod 777 is permanently forbidden";
+      violations.push({
+        category: "system_disk",
+        reason: "Recursive world-writable chmod 777 is permanently forbidden",
+      });
     }
   }
 
   if (baseName === "git") {
     const { subcommand, subArgs } = extractGitSubcommand(args);
     if (subcommand === "clean") {
-      return "Destructive git clean (deletes untracked files) is permanently forbidden";
-    }
-    if (subcommand === "rm") {
-      return "Destructive git rm (deletes tracked files) is permanently forbidden";
-    }
-    if (subcommand === "reset" && subArgs.includes("--hard")) {
-      return "Destructive git reset --hard discards uncommitted work and is permanently forbidden";
-    }
-    if (subcommand === "checkout" && subArgs.some((a) => a === "--" || a === ".")) {
-      return "Destructive git checkout discards uncommitted changes and is permanently forbidden";
-    }
-    if (subcommand === "restore") {
-      return "Destructive git restore may discard uncommitted changes and is permanently forbidden";
-    }
-    if (
+      violations.push({
+        category: "destructive_git",
+        reason: "Destructive git clean (deletes untracked files) is permanently forbidden",
+      });
+    } else if (subcommand === "rm") {
+      violations.push({
+        category: "destructive_git",
+        reason: "Destructive git rm (deletes tracked files) is permanently forbidden",
+      });
+    } else if (subcommand === "reset" && subArgs.includes("--hard")) {
+      violations.push({
+        category: "destructive_git",
+        reason: "Destructive git reset --hard discards uncommitted work and is permanently forbidden",
+      });
+    } else if (subcommand === "checkout" && subArgs.some((a) => a === "--" || a === ".")) {
+      violations.push({
+        category: "destructive_git",
+        reason: "Destructive git checkout discards uncommitted changes and is permanently forbidden",
+      });
+    } else if (subcommand === "restore") {
+      violations.push({
+        category: "destructive_git",
+        reason: "Destructive git restore may discard uncommitted changes and is permanently forbidden",
+      });
+    } else if (
       subcommand === "push" &&
       subArgs.some((a) => a === "-f" || a === "--force" || (a !== null && a.startsWith("--force-with-lease")))
     ) {
-      return "Force push to remote is permanently forbidden";
+      violations.push({
+        category: "destructive_git",
+        reason: "Force push to remote is permanently forbidden",
+      });
     }
   }
 
   if (SCRIPT_INTERPRETER_BINS.has(baseName)) {
     for (const a of args) {
       if (a !== null && SCRIPT_DELETE_PATTERN.test(a)) {
-        return "Scripted file deletion (Python/Node) is permanently forbidden by tau safety policy";
+        violations.push({
+          category: "physical_delete",
+          reason: "Scripted file deletion (Python/Node) is permanently forbidden by tau safety policy",
+        });
+        break;
       }
     }
   }
@@ -586,19 +673,17 @@ function inspectCommandForbidden(
         const script = args[i + 1];
         if (script) {
           const nested = analyzeBashAstWithParser(script, parser, depth + 1);
-          if (nested.forbiddenReason) {
-            return nested.forbiddenReason;
-          }
+          violations.push(...nested.forbiddenViolations);
         }
         break;
       }
     }
   }
 
-  return undefined;
+  return violations;
 }
 
-function inspectPipelineForbidden(pipelineNode: SyntaxNode): string | undefined {
+function inspectPipelineForbidden(pipelineNode: SyntaxNode): BashForbiddenViolation | undefined {
   const cmds: ParsedBashCommand[] = [];
   for (const child of pipelineNode.namedChildren) {
     if (child.type === "command") {
@@ -621,15 +706,53 @@ function inspectPipelineForbidden(pipelineNode: SyntaxNode): string | undefined 
   });
 
   if (hasRemoteFetch && hasShellSink) {
-    return "Piping remote script directly into shell is permanently forbidden";
+    return {
+      category: "remote_pipe_exec",
+      reason: "Piping remote script directly into shell is permanently forbidden",
+    };
   }
   return undefined;
+}
+
+/**
+ * Unwraps nested harmless `redirected_statement` wrappers (allowing only harmless
+ * stderr redirects). Returns `null` if any redirect is unsafe or body is missing.
+ */
+function unwrapHarmlessRedirects(node: SyntaxNode): SyntaxNode | null {
+  let current: SyntaxNode = node;
+  while (current.type === "redirected_statement") {
+    const body = current.childForFieldName("body");
+    if (!body) return null;
+    for (const child of current.namedChildren) {
+      if (child.id === body.id) continue;
+      if (!isHarmlessFileRedirect(child)) return null;
+    }
+    current = body;
+  }
+  return current;
+}
+
+function parseStaticSimpleCommandNode(node: SyntaxNode): ParsedBashCommand | null {
+  if (node.type !== "command") {
+    return null;
+  }
+  const parsed = parseCommandNode(node);
+  if (parsed.hasDynamicName || parsed.hasDynamicArgs || parsed.hasVariableAssignments) {
+    return null;
+  }
+  for (const child of node.namedChildren) {
+    if (child.type === "file_redirect" && !isHarmlessFileRedirect(child)) return null;
+    if (child.type === "heredoc_redirect" || child.type === "herestring_redirect") return null;
+  }
+  return parsed;
 }
 
 /**
  * Extracts all simple static commands from a read-only-eligible AST (composed strictly of
  * `program`, `list` with `&&`/`;`, `pipeline` with `|`, `redirected_statement` with harmless
  * stderr redirects, and static `command` nodes).
+ * Preserves pipeline boundaries so `cat a | grep b` yields `[[cat, grep]]`, while
+ * `cd /ws && cmd 2>/dev/null | head` yields `[[cd /ws], [cmd, head]]`.
  * Returns `null` if any unsupported construct or unsafe operator is encountered.
  */
 function extractReadOnlyStatements(
@@ -641,62 +764,85 @@ function extractReadOnlyStatements(
 
   const statements: ParsedBashCommand[][] = [];
 
-  const collectNode = (node: SyntaxNode): boolean => {
-    if (node.type === "command") {
-      const parsed = parseCommandNode(node);
-      if (parsed.hasDynamicName || parsed.hasDynamicArgs || parsed.hasVariableAssignments) {
+  const isSafeListOperators = (listNode: SyntaxNode): boolean => {
+    for (const child of listNode.children) {
+      if (!child.isNamed && child.text !== "&&" && child.text !== ";") {
         return false;
       }
-      for (const child of node.namedChildren) {
-        if (child.type === "file_redirect") {
-          if (!isHarmlessFileRedirect(child)) return false;
-        } else if (child.type === "heredoc_redirect" || child.type === "herestring_redirect") {
-          return false;
-        }
+    }
+    return true;
+  };
+
+  const isSafePipelineOperators = (pipelineNode: SyntaxNode): boolean => {
+    for (const child of pipelineNode.children) {
+      if (!child.isNamed && child.text !== "|") {
+        return false;
       }
+    }
+    return pipelineNode.namedChildren.length > 0;
+  };
+
+  const collectPipelineInto = (node: SyntaxNode, targetPipeline: ParsedBashCommand[]): boolean => {
+    const unwrapped = unwrapHarmlessRedirects(node);
+    if (!unwrapped) return false;
+
+    if (unwrapped.type === "command") {
+      const parsed = parseStaticSimpleCommandNode(unwrapped);
+      if (!parsed) return false;
+      targetPipeline.push(parsed);
+      return true;
+    }
+
+    if (unwrapped.type === "pipeline") {
+      if (!isSafePipelineOperators(unwrapped)) return false;
+      for (const child of unwrapped.namedChildren) {
+        if (!collectPipelineInto(child, targetPipeline)) return false;
+      }
+      return true;
+    }
+
+    // tree-sitter-bash parses `cd ... && cmd 2>/dev/null | head` with `list` under `redirected_statement`
+    // inside `pipeline`: emit earlier statements separately and pipe the final item into `targetPipeline`.
+    if (unwrapped.type === "list") {
+      if (!isSafeListOperators(unwrapped) || unwrapped.namedChildren.length === 0) return false;
+      const children = unwrapped.namedChildren;
+      for (let i = 0; i < children.length - 1; i++) {
+        const child = children[i];
+        if (!child || !collectNode(child)) return false;
+      }
+      const last = children[children.length - 1];
+      return last ? collectPipelineInto(last, targetPipeline) : false;
+    }
+
+    return false;
+  };
+
+  const collectNode = (node: SyntaxNode): boolean => {
+    const unwrapped = unwrapHarmlessRedirects(node);
+    if (!unwrapped) return false;
+
+    if (unwrapped.type === "command") {
+      const parsed = parseStaticSimpleCommandNode(unwrapped);
+      if (!parsed) return false;
       statements.push([parsed]);
       return true;
     }
 
-    if (node.type === "redirected_statement") {
-      const body = node.childForFieldName("body");
-      if (!body) return false;
-      for (const child of node.namedChildren) {
-        if (child.id === body.id) continue;
-        if (!isHarmlessFileRedirect(child)) {
-          return false;
-        }
+    if (unwrapped.type === "pipeline") {
+      if (!isSafePipelineOperators(unwrapped)) return false;
+      const pipelineCmds: ParsedBashCommand[] = [];
+      for (const child of unwrapped.namedChildren) {
+        if (!collectPipelineInto(child, pipelineCmds)) return false;
       }
-      return collectNode(body);
-    }
-
-    if (node.type === "pipeline") {
-      // Reject `|&` or `!` negation
-      for (const child of node.children) {
-        if (!child.isNamed && child.text !== "|") {
-          return false;
-        }
-      }
-      if (node.namedChildren.length === 0) return false;
-      for (const child of node.namedChildren) {
-        if (!collectNode(child)) {
-          return false;
-        }
-      }
+      if (pipelineCmds.length === 0) return false;
+      statements.push(pipelineCmds);
       return true;
     }
 
-    if (node.type === "list") {
-      // Only allow `&&` or `;` inside list; reject `||` or `&`
-      for (const child of node.children) {
-        if (!child.isNamed && child.text !== "&&" && child.text !== ";") {
-          return false;
-        }
-      }
-      for (const child of node.namedChildren) {
-        if (!collectNode(child)) {
-          return false;
-        }
+    if (unwrapped.type === "list") {
+      if (!isSafeListOperators(unwrapped)) return false;
+      for (const child of unwrapped.namedChildren) {
+        if (!collectNode(child)) return false;
       }
       return true;
     }
@@ -725,28 +871,8 @@ function extractReadOnlyStatements(
  * or `null` if the node is compound/piped/dynamic/unsafe-redirected.
  */
 function unwrapSimpleStaticCommand(node: SyntaxNode): ParsedBashCommand | null {
-  let current: SyntaxNode = node;
-  while (current.type === "redirected_statement") {
-    const body = current.childForFieldName("body");
-    if (!body) return null;
-    for (const child of current.namedChildren) {
-      if (child.id === body.id) continue;
-      if (!isHarmlessFileRedirect(child)) return null;
-    }
-    current = body;
-  }
-  if (current.type !== "command") {
-    return null;
-  }
-  const parsed = parseCommandNode(current);
-  if (parsed.hasDynamicName || parsed.hasDynamicArgs || parsed.hasVariableAssignments) {
-    return null;
-  }
-  for (const child of current.namedChildren) {
-    if (child.type === "file_redirect" && !isHarmlessFileRedirect(child)) return null;
-    if (child.type === "heredoc_redirect" || child.type === "herestring_redirect") return null;
-  }
-  return parsed;
+  const unwrapped = unwrapHarmlessRedirects(node);
+  return unwrapped ? parseStaticSimpleCommandNode(unwrapped) : null;
 }
 
 /**
@@ -766,21 +892,12 @@ function extractSingleSimpleCommand(
     return undefined;
   }
 
-  let top = root.namedChildren[0];
+  const first = root.namedChildren[0];
+  if (!first) return undefined;
+  const top = unwrapHarmlessRedirects(first);
   if (!top) return undefined;
 
-  // Allow outer harmless redirect wrapper (e.g. `cd /ws && vitest run 2>&1`)
-  while (top.type === "redirected_statement") {
-    const body = top.childForFieldName("body");
-    if (!body) return undefined;
-    for (const child of top.namedChildren) {
-      if (child.id === body.id) continue;
-      if (!isHarmlessFileRedirect(child)) return undefined;
-    }
-    top = body;
-  }
-
-  const single = unwrapSimpleStaticCommand(top);
+  const single = parseStaticSimpleCommandNode(top);
   if (single) {
     return { command: single };
   }
@@ -843,6 +960,7 @@ export function analyzeBashAstWithParser(
       hasUnsupportedConstruct: false,
       hasUnsafeRedirect: false,
       commands: [],
+      forbiddenViolations: [],
       readOnlySafeStructure: false,
       readOnlyStatements: [],
     };
@@ -857,6 +975,7 @@ export function analyzeBashAstWithParser(
       hasUnsupportedConstruct: true,
       hasUnsafeRedirect: false,
       commands: [],
+      forbiddenViolations: [],
       readOnlySafeStructure: false,
       readOnlyStatements: [],
     };
@@ -867,7 +986,7 @@ export function analyzeBashAstWithParser(
     let hasSyntaxError = root.hasError;
     let hasUnsupportedConstruct = false;
     let hasUnsafeRedirect = false;
-    let forbiddenReason: string | undefined;
+    const forbiddenViolations: BashForbiddenViolation[] = [];
     const commands: ParsedBashCommand[] = [];
 
     const walk = (node: SyntaxNode): void => {
@@ -883,8 +1002,11 @@ export function analyzeBashAstWithParser(
         const destNode = node.childForFieldName("destination");
         if (destNode) {
           const dest = extractStaticLiteral(destNode);
-          if (dest.value !== null && !forbiddenReason) {
-            forbiddenReason = checkSensitivePathToken(dest.value);
+          if (dest.value !== null) {
+            const pathViolation = checkSensitivePathToken(dest.value);
+            if (pathViolation) {
+              forbiddenViolations.push(pathViolation);
+            }
           }
         }
         if (!isHarmlessFileRedirect(node)) {
@@ -892,8 +1014,11 @@ export function analyzeBashAstWithParser(
         }
       }
 
-      if (node.type === "pipeline" && !forbiddenReason) {
-        forbiddenReason = inspectPipelineForbidden(node);
+      if (node.type === "pipeline") {
+        const pipeViolation = inspectPipelineForbidden(node);
+        if (pipeViolation) {
+          forbiddenViolations.push(pipeViolation);
+        }
       }
 
       if (node.type === "list") {
@@ -915,9 +1040,7 @@ export function analyzeBashAstWithParser(
       if (node.type === "command") {
         const parsed = parseCommandNode(node);
         commands.push(parsed);
-        if (!forbiddenReason) {
-          forbiddenReason = inspectCommandForbidden(parsed, parser, depth);
-        }
+        forbiddenViolations.push(...inspectCommandForbidden(parsed, parser, depth));
       }
 
       for (const child of node.children) {
@@ -937,13 +1060,15 @@ export function analyzeBashAstWithParser(
         ? extractSingleSimpleCommand(root)
         : undefined;
 
+    const firstViolation = forbiddenViolations[0]?.reason;
     return {
       available: true,
       hasSyntaxError,
       hasUnsupportedConstruct,
       hasUnsafeRedirect,
       commands,
-      ...(forbiddenReason ? { forbiddenReason } : {}),
+      forbiddenViolations,
+      ...(firstViolation ? { forbiddenReason: firstViolation } : {}),
       readOnlySafeStructure: readOnlyStatements !== null,
       readOnlyStatements: readOnlyStatements ?? [],
       ...(singleSimpleCommand ? { singleSimpleCommand } : {}),
@@ -973,6 +1098,7 @@ export async function analyzeBashAst(
       hasUnsupportedConstruct: true,
       hasUnsafeRedirect: false,
       commands: [],
+      forbiddenViolations: [],
       readOnlySafeStructure: false,
       readOnlyStatements: [],
     };

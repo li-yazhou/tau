@@ -160,6 +160,24 @@ export class ModelRegistry {
   }
 
   /**
+   * Resolves a named profile when defined, or treats an unknown value as a direct model ID
+   * override on top of the default profile (enabling `tau -p "..." --model <model-id>` without `.tau/config.json`).
+   */
+  resolveOrOverrideModel(nameOrModelId: string): ResolvedModel {
+    if (this.has(nameOrModelId)) {
+      return this.resolve(nameOrModelId);
+    }
+    const base = this.resolve();
+    if (base.model === nameOrModelId) {
+      return base;
+    }
+    return {
+      ...base,
+      model: nameOrModelId,
+    };
+  }
+
+  /**
    * Resolves the model for a routing role; falls back to the default profile when the
    * role is unrouted or its target cannot be resolved (e.g. missing key).
    */
@@ -182,6 +200,8 @@ export class ModelRegistry {
       const value = this.env[name]?.trim();
       if (value) return value;
     }
+    const universalKey = this.env["TAU_API_KEY"]?.trim();
+    if (universalKey) return universalKey;
     return undefined;
   }
 }

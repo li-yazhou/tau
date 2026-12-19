@@ -398,4 +398,59 @@ describe("inspectContextBudget & SystemPromptSections", () => {
     expect(formatted).toContain("Tool Results");
     expect(formatted).toContain("T1:80%");
   });
+
+  it("tail-overflow guard prunes excess oversized blocks in a single-turn multi-tool batch before compaction", async () => {
+    const pruner = new ToolResultPruner({
+      preserveRecentTurns: 1,
+      thresholdBytes: 512,
+      softThresholdTokens: 500,
+    });
+
+    const singleTurnBatch: Message[] = [
+      { role: "user", timestamp: 1, content: [{ type: "text", text: "Read 3 huge files" }] },
+      {
+        role: "assistant",
+        model: "mock",
+        timestamp: 2,
+        content: [
+          { type: "tool_use", id: "t1", name: "read", input: { path: "a.txt" } },
+          { type: "tool_use", id: "t2", name: "read", input: { path: "b.txt" } },
+          { type: "tool_use", id: "t3", name: "read", input: { path: "c.txt" } },
+        ],
+      },
+      {
+        role: "user",
+        timestamp: 3,
+        content: [
+          { type: "tool_result", toolUseId: "t1", content: "A".repeat(2500), isError: false },
+          { type: "tool_result", toolUseId: "t2", content: "B".repeat(2500), isError: false },
+          { type: "tool_result", toolUseId: "t3", content: "C".repeat(2500), isError: false },
+        ],
+      },
+    ];
+
+    const proj1 = await pruner.project(singleTurnBatch, { hardThresholdTokens: 1500 });
+    expect(proj1.prunedThisPass).toBe(2);
+    expect(proj1.estimatedTokens).toBeLessThan(1500);
+    const tailMsg = proj1.messages[2]!;
+    expect(tailMsg.content[0]?.type === "tool_result" && tailMsg.content[0].content).toContain(
+      "[Pruned earlier read result:"
+    );
+    expect(tailMsg.content[1]?.type === "tool_result" && tailMsg.content[1].content).toContain(
+      "[Pruned earlier read result:"
+    );
+    // Latest oversized block stays verbatim
+    expect(tailMsg.content[2]?.type === "tool_result" && tailMsg.content[2].content).toBe(
+      "C".repeat(2500)
+    );
+
+    // Subsequent turn reuses frozen replacements byte-identically (KV Cache safe)
+    const nextTurn: Message[] = [
+      ...singleTurnBatch,
+      { role: "assistant", model: "mock", timestamp: 4, content: [{ type: "text", text: "ok" }] },
+    ];
+    const proj2 = await pruner.project(nextTurn, { hardThresholdTokens: 1500 });
+    expect(proj2.prunedThisPass).toBe(0);
+    expect(proj2.messages[2]).toEqual(proj1.messages[2]);
+  });
 });

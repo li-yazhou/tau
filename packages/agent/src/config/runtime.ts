@@ -85,7 +85,11 @@ export function resolveRuntimeConfig(options: ResolveRuntimeConfigOptions): Runt
   const compactModel = models.resolveRole("compact", (msg) =>
     options.onWarning?.(`[config] ${msg}`)
   );
-  const attachments = new AttachmentStore(join(cwd, ".tau", "attachments"));
+  const stateDir = (options.env ?? process.env)["TAU_STATE_DIR"]?.trim();
+  const attachmentsDir = stateDir
+    ? join(resolve(stateDir), "attachments")
+    : join(cwd, ".tau", "attachments");
+  const attachments = new AttachmentStore(attachmentsDir);
 
   return {
     config,

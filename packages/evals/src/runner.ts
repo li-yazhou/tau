@@ -39,6 +39,8 @@ export interface RunEvalSuiteOptions {
   readonly profile?: string;
   /** Optional substring filter on eval case id */
   readonly filter?: string;
+  /** Optional per-case timeout in ms (defaults to 120000 in live mode; disabled when <= 0) */
+  readonly caseTimeoutMs?: number;
 }
 
 export interface MatrixProfileTarget {
@@ -92,6 +94,19 @@ export async function runEvalCase(
   };
 
   let teardown: (() => void | Promise<void>) | undefined;
+  const timeoutMs =
+    options.caseTimeoutMs !== undefined
+      ? options.caseTimeoutMs
+      : options.mode === "live"
+        ? 120_000
+        : 0;
+  const timeoutController = timeoutMs > 0 ? new AbortController() : undefined;
+  const timeoutHandle =
+    timeoutController && timeoutMs > 0
+      ? setTimeout(() => timeoutController.abort(), timeoutMs)
+      : undefined;
+  timeoutHandle?.unref?.();
+
   try {
     const trace = await defaultTauAdapter.runCase(
       {
@@ -101,7 +116,8 @@ export async function runEvalCase(
         ...(options.provider ? { provider: options.provider } : {}),
         ...(options.profile ? { profile: options.profile } : {}),
       },
-      workDir
+      workDir,
+      timeoutController?.signal
     );
     teardown = trace.teardown;
 
@@ -198,9 +214,9 @@ export async function runEvalCase(
     });
 
     const assertions: TrajectoryAssertionResult[] =
-      legacyAssertionResults.length > 0
-        ? [...legacyAssertionResults, ...nativeChecks.map(checkToLegacyAssertion)]
-        : checks.map(checkToLegacyAssertion);
+      trace.observerErrorCount > 0 || legacyAssertionResults.length === 0
+        ? checks.map(checkToLegacyAssertion)
+        : [...legacyAssertionResults, ...nativeChecks.map(checkToLegacyAssertion)];
 
     return {
       schemaVersion: EVAL_SCHEMA_VERSION,
@@ -226,6 +242,9 @@ export async function runEvalCase(
       toolCalls: trace.toolCalls,
     };
   } finally {
+    if (timeoutHandle) {
+      clearTimeout(timeoutHandle);
+    }
     try {
       await teardown?.();
     } finally {

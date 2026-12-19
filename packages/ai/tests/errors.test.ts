@@ -138,4 +138,53 @@ describe("TauError structured error classification", () => {
       }
     }
   });
+
+  it("ignores non-HTTP 3-digit numbers in error messages and reads provider cache fields", async () => {
+    const outOfRange = classifyProviderError(new Error("Exceeded token budget (999) items"));
+    expect(outOfRange.code).toBe("PROVIDER_SERVER");
+    expect(outOfRange.status).toBeUndefined();
+    expect(outOfRange.retryable).toBe(false);
+
+    const ssePayload = [
+      `data: ${JSON.stringify({
+        choices: [{ delta: { content: "ok" } }],
+        usage: { prompt_tokens: 1000, completion_tokens: 20, prompt_cache_hit_tokens: 850 },
+      })}\n\n`,
+      "data: [DONE]\n\n",
+    ].join("");
+    const encoder = new TextEncoder();
+    const provider = new OpenAIProvider({
+      apiKey: "test-key",
+      baseUrl: "https://example.test/v1",
+      fetchFn: async () =>
+        new Response(
+          new ReadableStream({
+            start(controller) {
+              controller.enqueue(encoder.encode(ssePayload));
+              controller.close();
+            },
+          }),
+          { status: 200 }
+        ),
+    });
+    const events: LLMStreamEvent[] = [];
+    for await (const ev of provider.stream({
+      model: "deepseek-chat",
+      systemPrompt: "sys",
+      messages: [{ role: "user", content: [{ type: "text", text: "hi" }], timestamp: 0 }],
+      tools: [],
+      signal: new AbortController().signal,
+    })) {
+      events.push(ev);
+    }
+    const done = events.find((e) => e.type === "message_done");
+    expect(done?.type).toBe("message_done");
+    if (done?.type === "message_done") {
+      expect(done.message.usage).toEqual({
+        inputTokens: 1000,
+        outputTokens: 20,
+        cacheReadTokens: 850,
+      });
+    }
+  });
 });

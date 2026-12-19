@@ -29,10 +29,18 @@ function sanitizeTag(name: string): string {
   return name.trim().replace(/[^A-Za-z0-9_-]+/g, "_") || "tool";
 }
 
+function resolveOutputsDir(root: string): { readonly dir: string; readonly external: boolean } {
+  const externalStateDir = process.env["TAU_STATE_DIR"]?.trim();
+  if (externalStateDir) {
+    return { dir: join(resolve(externalStateDir), "outputs"), external: true };
+  }
+  return { dir: join(root, ".tau", "outputs"), external: false };
+}
+
 /**
  * Externalizes oversized tool output (> `maxBytes`, default 32KB) to
- * `<cwd>/.tau/outputs/<timestamp>-<tool>-<id>.txt` and returns a compact
- * head+tail preview along with the workspace-relative path for targeted `read`.
+ * `<cwd>/.tau/outputs/<timestamp>-<tool>-<id>.txt` (or `$TAU_STATE_DIR/outputs/` when set)
+ * and returns a compact head+tail preview along with the path for targeted `read`.
  */
 export async function externalizeLargeOutput(
   options: ExternalizeOutputOptions
@@ -51,7 +59,7 @@ export async function externalizeLargeOutput(
   }
 
   const root = resolve(options.cwd);
-  const outputsDir = join(root, ".tau", "outputs");
+  const { dir: outputsDir, external } = resolveOutputsDir(root);
   await mkdir(outputsDir, { recursive: true });
 
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
@@ -60,7 +68,7 @@ export async function externalizeLargeOutput(
   const absPath = join(outputsDir, fileName);
   await writeFile(absPath, options.content, "utf8");
 
-  const relPath = relative(root, absPath).replace(/\\/g, "/");
+  const displayPath = external ? absPath : relative(root, absPath).replace(/\\/g, "/");
 
   // Scale preview budgets gracefully when callers pass a small custom maxBytes
   const headBudget = Math.min(
@@ -76,15 +84,15 @@ export async function externalizeLargeOutput(
   const tail = options.content.slice(Math.max(headBudget, options.content.length - tailBudget)).trimStart();
 
   const notice =
-    `... [Output externalized: ${totalBytes} bytes (${totalLines} lines) saved to ${relPath}. ` +
-    `Use \`read\` with path="${relPath}" and offset/limit to inspect specific ranges] ...`;
+    `... [Output externalized: ${totalBytes} bytes (${totalLines} lines) saved to ${displayPath}. ` +
+    `Use \`read\` with path="${displayPath}" and offset/limit to inspect specific ranges] ...`;
 
   const preview = tail.length > 0 ? `${head}\n\n${notice}\n\n${tail}` : `${head}\n\n${notice}`;
 
   return {
     content: preview,
     externalized: true,
-    filePath: relPath,
+    filePath: displayPath,
     totalBytes,
     totalLines,
   };
@@ -92,18 +100,19 @@ export async function externalizeLargeOutput(
 
 /**
  * Creates a `ToolResultExternalizer` callback for `@tau/core`'s `ToolResultPruner`
- * that spills un-externalized oversized historical tool results into `<cwd>/.tau/outputs/`.
+ * that spills un-externalized oversized historical tool results into `<cwd>/.tau/outputs/`
+ * (or `$TAU_STATE_DIR/outputs/` when `TAU_STATE_DIR` is set).
  */
 export function createToolResultExternalizer(cwd: string): ToolResultExternalizer {
   const root = resolve(cwd);
   return async ({ toolName, content }) => {
-    const outputsDir = join(root, ".tau", "outputs");
+    const { dir: outputsDir, external } = resolveOutputsDir(root);
     await mkdir(outputsDir, { recursive: true });
     const stamp = new Date().toISOString().replace(/[:.]/g, "-");
     const shortId = randomBytes(4).toString("hex");
     const fileName = `${stamp}-pruned-${sanitizeTag(toolName)}-${shortId}.txt`;
     const absPath = join(outputsDir, fileName);
     await writeFile(absPath, content, "utf8");
-    return relative(root, absPath).replace(/\\/g, "/");
+    return external ? absPath : relative(root, absPath).replace(/\\/g, "/");
   };
 }

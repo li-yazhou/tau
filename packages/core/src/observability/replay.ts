@@ -185,7 +185,10 @@ export async function createReplayProviderFromFile(
   if (targetLeafId === null) {
     for (let i = entries.length - 1; i >= 0; i--) {
       const entry = entries[i];
-      if (entry && (entry.type === "message" || entry.type === "compaction")) {
+      if (
+        entry &&
+        (entry.type === "message" || entry.type === "compaction" || entry.type === "model_change")
+      ) {
         targetLeafId = entry.id;
         break;
       }

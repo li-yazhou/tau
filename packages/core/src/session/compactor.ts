@@ -13,7 +13,7 @@ export interface CompactorOptions {
   provider: LLMProvider;
   model: string;
   reasoningEffort?: ReasoningEffort;
-  /** Rough character threshold (~4 chars per token) before auto-compaction triggers */
+  /** Rough token threshold (~3.5 chars per token) before auto-compaction triggers */
   maxEstimatedTokens?: number;
 }
 
@@ -99,8 +99,8 @@ export class SessionCompactor {
     return this.maxEstimatedTokens;
   }
 
-  shouldCompact(messages: readonly Message[]): boolean {
-    return estimateMessagesTokens(messages) >= this.maxEstimatedTokens;
+  shouldCompact(messages: readonly Message[], extraTokens = 0): boolean {
+    return estimateMessagesTokens(messages) + extraTokens >= this.maxEstimatedTokens;
   }
 
   async compact(params: {

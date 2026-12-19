@@ -53,7 +53,7 @@ export const PROVIDER_PRESETS: Readonly<Record<string, ProviderPreset>> = {
     defaultModel: "openai/gpt-4o-mini",
   },
   google: {
-    baseUrl: "https://generativelanguage.googleapis.com",
+    baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
     apiKeyEnvs: ["GEMINI_API_KEY", "GOOGLE_API_KEY"],
     defaultModel: "gemini-2.5-flash",
   },
@@ -210,7 +210,11 @@ function resolveProfile(name: string, cfg: ModelProfileConfig): ResolvedModelPro
         ` (known presets: ${Object.keys(PROVIDER_PRESETS).join(", ")})`
     );
   }
-  const apiKeyEnvs = cfg.apiKeyEnv ? [cfg.apiKeyEnv] : [...(preset?.apiKeyEnvs ?? [])];
+  const apiKeyEnvs = cfg.apiKeyEnv
+    ? [cfg.apiKeyEnv]
+    : preset
+      ? [...preset.apiKeyEnvs]
+      : ["TAU_API_KEY", "OPENAI_API_KEY"];
   return {
     name,
     adapter,
@@ -261,18 +265,32 @@ export function loadTauConfig(options: LoadTauConfigOptions): ResolvedTauConfig 
 
   const envOverrides: string[] = [];
   const warnings: string[] = [];
-  const envProvider = envValue(env, "TAU_PROVIDER", "NANO_PI_PROVIDER");
-  const envModel = envValue(env, "TAU_MODEL", "NANO_PI_MODEL");
+  const envProvider = envValue(env, "TAU_PROVIDER");
+  const envModel = envValue(env, "TAU_MODEL");
+  const envBaseUrl = envValue(env, "TAU_BASE_URL", "OPENAI_BASE_URL");
+  const envApiKeyEnv = envValue(env, "TAU_API_KEY_ENV");
+  const envReasoningRaw = envValue(env, "TAU_REASONING_EFFORT");
+  const envReasoningEffort: ReasoningEffort | undefined =
+    envReasoningRaw === "low" || envReasoningRaw === "medium" || envReasoningRaw === "high"
+      ? envReasoningRaw
+      : undefined;
+  const envContextWindowRaw = envValue(env, "TAU_CONTEXT_WINDOW");
+  const envContextWindow =
+    envContextWindowRaw && /^\d+$/.test(envContextWindowRaw)
+      ? Number.parseInt(envContextWindowRaw, 10)
+      : undefined;
   const implicit = Object.keys(merged.profiles).length === 0;
   let defaultProfile: string;
 
   if (implicit) {
     const provider = (envProvider ?? "openai").toLowerCase();
-    const baseUrl = envValue(env, "OPENAI_BASE_URL");
     merged.profiles[IMPLICIT_PROFILE_NAME] = {
       provider,
       model: envModel ?? PROVIDER_PRESETS[provider]?.defaultModel ?? "gpt-4o-mini",
-      ...(baseUrl ? { baseUrl } : {}),
+      ...(envBaseUrl ? { baseUrl: envBaseUrl } : {}),
+      ...(envApiKeyEnv ? { apiKeyEnv: envApiKeyEnv } : {}),
+      ...(envReasoningEffort ? { reasoningEffort: envReasoningEffort } : {}),
+      ...(envContextWindow && envContextWindow >= 4096 ? { contextWindow: envContextWindow } : {}),
     };
     defaultProfile = IMPLICIT_PROFILE_NAME;
   } else {
@@ -288,14 +306,31 @@ export function loadTauConfig(options: LoadTauConfigOptions): ResolvedTauConfig 
     }
     let overridden: ModelProfileConfig = base;
     if (envProvider && envProvider.toLowerCase() !== base.provider.toLowerCase()) {
-      // Switching provider invalidates profile-specific endpoint/key settings
-      const { baseUrl: _baseUrl, apiKeyEnv: _apiKeyEnv, ...rest } = overridden;
+      // Switching provider invalidates profile-specific endpoint/adapter/key settings
+      const { baseUrl: _baseUrl, apiKeyEnv: _apiKeyEnv, adapter: _adapter, api: _api, ...rest } =
+        overridden;
       overridden = { ...rest, provider: envProvider.toLowerCase() };
       envOverrides.push("TAU_PROVIDER");
     }
     if (envModel && envModel !== base.model) {
       overridden = { ...overridden, model: envModel };
       envOverrides.push("TAU_MODEL");
+    }
+    if (envBaseUrl) {
+      overridden = { ...overridden, baseUrl: envBaseUrl };
+      envOverrides.push(envValue(env, "TAU_BASE_URL") ? "TAU_BASE_URL" : "OPENAI_BASE_URL");
+    }
+    if (envApiKeyEnv) {
+      overridden = { ...overridden, apiKeyEnv: envApiKeyEnv };
+      envOverrides.push("TAU_API_KEY_ENV");
+    }
+    if (envReasoningEffort) {
+      overridden = { ...overridden, reasoningEffort: envReasoningEffort };
+      envOverrides.push("TAU_REASONING_EFFORT");
+    }
+    if (envContextWindow && envContextWindow >= 4096) {
+      overridden = { ...overridden, contextWindow: envContextWindow };
+      envOverrides.push("TAU_CONTEXT_WINDOW");
     }
     merged.profiles[defaultProfile] = overridden;
   }

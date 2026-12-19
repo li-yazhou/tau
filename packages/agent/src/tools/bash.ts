@@ -37,7 +37,7 @@ export function createBashTool(options: BashToolOptions = {}): AgentTool<typeof 
   return defineTool({
     name: "bash",
     description:
-      "Execute a shell command. Already runs in the workspace root (avoid redundant 'cd <cwd> && ...'). Prefer single read-only commands when inspecting files. Confined by macOS Seatbelt sandbox when available; streams stdout/stderr live and kills the entire process group on timeout or abort.",
+      "Execute a stateless shell command (each call starts in the workspace root without persisting cd/env changes). Avoid redundant 'cd <cwd> && ...'. Prefer single read-only commands when inspecting files. Streams stdout/stderr live and terminates the entire process group on timeout or abort.",
     parameters: bashParameters,
     async execute(args, ctx) {
       if (ctx.signal.aborted) {
@@ -70,7 +70,7 @@ export function createBashTool(options: BashToolOptions = {}): AgentTool<typeof 
 
       const isError = res.timedOut || res.aborted || res.exitCode !== 0;
       const header = statusNotes.length > 0 ? `[${statusNotes.join("; ")}]\n` : "";
-      const rawFinalText = (header + res.output).trim() || "(no output)";
+      const rawFinalText = (header + res.output).trimEnd() || "(no output)";
       const stored = await externalizeLargeOutput({
         cwd: ctx.cwd,
         toolName: "bash",

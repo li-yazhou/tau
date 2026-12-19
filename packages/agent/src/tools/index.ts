@@ -60,7 +60,7 @@ export {
   resolveSafePath,
   type PathAccessMode,
   type SafePathOptions,
-} from "./path-guard.js";
+} from "@tau/core";
 export { readTool } from "./read.js";
 export { createLoadSkillTool } from "./skill.js";
 export { createSubagentTool, type SubagentToolOptions } from "./subagent.js";

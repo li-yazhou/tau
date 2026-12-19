@@ -1,9 +1,9 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { executeToolSafely } from "@tau/core";
-import { bashTool, editTool, readTool, writeTool } from "@tau/agent";
+import { bashTool, compileGlobRegExp, editTool, readTool, writeTool } from "@tau/agent";
 
 describe("builtin coding tools", () => {
   let workDir: string;
@@ -104,5 +104,71 @@ describe("builtin coding tools", () => {
     expect(abortRes.isError).toBe(true);
     expect(abortRes.content).toContain("Command aborted by user");
     expect(elapsedMs).toBeLessThan(2000);
+  });
+
+  it("handles CRLF edits, replaceAll, no-op guard, leading bash whitespace, binary read guard, and brace globs", async () => {
+    const signal = new AbortController().signal;
+
+    // 1) CRLF edit preserves CRLF line endings when LLM passes LF snippet from readTool
+    const crlfPath = join(workDir, "win.txt");
+    await writeFile(crlfPath, "alpha\r\nbeta\r\ngamma\r\n", "utf8");
+    const crlfEdit = await executeToolSafely(
+      editTool,
+      { path: "win.txt", oldText: "alpha\nbeta", newText: "ALPHA\nBETA" },
+      { cwd: workDir, signal }
+    );
+    expect(crlfEdit.isError).toBeFalsy();
+    expect(await readFile(crlfPath, "utf8")).toBe("ALPHA\r\nBETA\r\ngamma\r\n");
+
+    // 2) No-op edit rejected without touching backups, multi-match reports line numbers & supports replaceAll
+    const noopRes = await executeToolSafely(
+      editTool,
+      { path: "win.txt", oldText: "ALPHA", newText: "ALPHA" },
+      { cwd: workDir, signal }
+    );
+    expect(noopRes.isError).toBe(true);
+    expect(noopRes.content).toContain("identical");
+
+    await writeFile(join(workDir, "multi.txt"), "x=1\ny=2\nx=1\n", "utf8");
+    const multiErr = await executeToolSafely(
+      editTool,
+      { path: "multi.txt", oldText: "x=1", newText: "x=9" },
+      { cwd: workDir, signal }
+    );
+    expect(multiErr.isError).toBe(true);
+    expect(multiErr.content).toContain("lines: 1, 3");
+
+    const replaceAllRes = await executeToolSafely(
+      editTool,
+      { path: "multi.txt", oldText: "x=1", newText: "x=9", replaceAll: true },
+      { cwd: workDir, signal }
+    );
+    expect(replaceAllRes.isError).toBeFalsy();
+    expect(await readFile(join(workDir, "multi.txt"), "utf8")).toBe("x=9\ny=2\nx=9\n");
+
+    // 3) bashTool preserves leading spaces (critical for `git status --short`)
+    const wsRes = await executeToolSafely(
+      bashTool,
+      { command: "printf ' M modified.ts\\n'" },
+      { cwd: workDir, signal }
+    );
+    expect(wsRes.isError).toBe(false);
+    expect(wsRes.content).toBe(" M modified.ts");
+
+    // 4) readTool rejects binary files with NUL bytes
+    await writeFile(join(workDir, "blob.bin"), Buffer.from([0x7f, 0x45, 0x4c, 0x46, 0x00, 0x01]));
+    const binRes = await executeToolSafely(
+      readTool,
+      { path: "blob.bin" },
+      { cwd: workDir, signal }
+    );
+    expect(binRes.isError).toBe(true);
+    expect(binRes.content).toContain("binary");
+
+    // 5) compileGlobRegExp handles brace wildcards like `{*.ts,*.tsx}` without SyntaxError
+    const compiled = compileGlobRegExp("{*.ts,*.tsx}");
+    expect(compiled.regex.test("app.ts")).toBe(true);
+    expect(compiled.regex.test("App.tsx")).toBe(true);
+    expect(compiled.regex.test("app.js")).toBe(false);
   });
 });

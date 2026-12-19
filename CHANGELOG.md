@@ -19,6 +19,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **7 条 `reliability` 套件与 CLI / CI 接入**：新增 `packages/evals/src/cases/reliability.ts`（`prune-natural`、`prune-forced`、`prune-then-compact`、`loop-interleaved`、`loop-recovery`、`halt-before-write`、`deny-and-exhaust`），在 `runner.ts` 与 `tau eval` 新增 `--suite <core|reliability|all>`，并将 `--mock --suite reliability` 接入 `.github/workflows/ci.yml`。
   - **测试与验证**：新增 `packages/evals/tests/multidim-evals.test.ts`（7 项测试覆盖五维投影、防假绿门禁、Provider 环境故障归因、原态 `deny-and-exhaust` 解耦、离线取证与子进程退出码）；全库 25 文件 161 测试、`core` 10/10、`reliability` 7/7、CLI 打包与 WebUI 构建全绿；完成首份双模型（`deepseek-v4.1-flash:1214` vs `glm-5.3-flash`）17 题五维行为锯齿实证报告（[docs/experiments/261219-multidim-eval-jagged-profile.md](docs/experiments/261219-multidim-eval-jagged-profile.md)）。
 
+- **Harbor 容器运行模式、无配置文件直配与 ATIF-ready 轨迹导出（`@tau/core`、`@tau/agent`、`@tau/cli`）**：
+  - **容器安全分层与零工作区污染**：`bash-ast.ts` 改为全量分类采集 `forbiddenViolations` 并以 `realpathSync` 加固 WASM 路径解析；`DefaultSecurityPolicy` 新增 `environmentProfile: "host" | "container"`（严格仅限显式 CLI/环境变量启用，绝不从项目配置文件加载；默认宿主机 `"host"` 红线零变化，容器模式将物理删除/破坏性 git/提权降级为不可免密 L2，L3 磁盘/管道执行/凭证目录/内部备份红线永不放开）；`backup.ts`、`output-store.ts`、`runtime.ts` 与 `path-guard.ts` 统一支持 `TAU_STATE_DIR`（外置 `.tau/` 状态并允许只读回读 `$TAU_STATE_DIR/outputs/`）。
+  - **纯环境变量直配与非交互管道增强**：`loadTauConfig` / `ModelRegistry` 支持 `TAU_BASE_URL`、`TAU_API_KEY`、`TAU_API_KEY_ENV`、`TAU_REASONING_EFFORT`、`TAU_CONTEXT_WINDOW` 与直接 `--model <model-id>` 覆盖（无需 `.tau/config.json`），并修复 `google` OpenAI-compatible 预设路径；`tau` CLI 新增 `--max-turns`、`--trace-out <file>`、`--container` 与 `serve --web-dist`；`pipe.ts` 支持 50ms 非阻塞 stdin 探测（兼顾管道输入与容器未关闭 stdin 不挂死）、启动期错误稳定输出结构化 JSON，并通过 `--trace-out` 输出含逐轮 `thinking`、完整工具结果、分步 usage/TTFT/cache 与 `decisions` 的 ATIF-ready `PipeTraceArtifact`。
+  - **独立 CLI 产物精简与编译期版本注入**：`version.ts` 与 `packages/cli/tsup.config.ts` 支持编译期注入 `TAU_VERSION`、开启 `minify` 且默认关闭超大 sourcemap，`dist-bin/tau.mjs` 由 ~29 MB 降至 4.3 MB，脱离 Git 仓库运行稳定输出真实版本号。
+
+### Changed
+- **全仓架构瘦身与模块去重（`@tau/ai`、`@tau/core`、`@tau/agent`、`@tau/cli`、`@tau/web`）**：
+  - **`@tau/core` 内核模块化与死代码清理**：将 `agent-loop.ts` 拆分为 `core/decision-emitter.ts`、`core/context-pipeline.ts`（缓存 Tool JSON Schema 并固化 Turn-0 `"system"` 扩展上下文快照以稳定 KV Cache）与 `core/tool-dispatcher.ts`（消除单只读工具重复 `securityPolicy.evaluate()`，已授权写入跳过 Diff 预计算）；删除 `policy.ts` 约 465 行遗留正则 Bash 解析器与已废弃的 `extensions/builtin/approval.ts`，抽离 `security/diff-preview.ts`；收紧 `@tau/ai` 内部适配器导出。
+  - **`@tau/agent` 统一 MCP SDK 栈与协调器去重**：抽出 `mcp/sdk-client.ts` 将 `StdioMcpClient` 与 `RemoteMcpClient` 统一至 `@modelcontextprotocol/sdk`（净减 450+ 行），并行化 `McpManager.connectServers`、将 `mcp_list_resources` 设为 `readOnly: true` 并移除死代码 `createMcpExtension`；抽出泛型 `DeferredRequestCoordinator` 统一 `ApprovalCoordinator` 与 `AskUserCoordinator`；抽离共享 `utils.ts`，删除冗余 `tools/path-guard.ts`，优化 `grep.ts` 单次打开文件并对齐 `rg`/Node 忽略目录，`subagent.ts` 新增独立用量汇总（`details.usage` / `onUsage`）与 `externalizer` 透传。
+  - **`@tau/cli` 四端引导统一**：抽出 `packages/cli/src/surface-runtime.ts` 统一 `cli` / `pipe` / `acp` / `server` 四端的扩展、MCP、标准工具集、压缩器与扩展命令分发，拆出 `acp-protocol.ts` 与 `server-http-utils.ts`，移除遗留 `NANO_PI_*` 环境变量；根 `package.json` `typecheck` 纳入 `packages/web/tsconfig.json`。
+
+### Fixed
+- **KV Cache 遥测、核心循环、工具与并发竞态修复（`@tau/ai`、`@tau/core`、`@tau/agent`、`@tau/cli`、`@tau/evals`、`@tau/web`）**：
+  - 修复 `PiAiProvider` `inputTokens`/`cacheReadTokens` 单位错位、未收录模型解析、无终态流吞错与初始化失败永久缓存；`OpenAIProvider` 补读 DeepSeek `prompt_cache_hit_tokens` 与 Kimi `cached_tokens`；`sse.ts` 早退取消 `reader`；`errors.ts` HTTP 状态码解析限定 `100–599`；`SessionTracer` 同步实际模型名并钳位 `cacheHitRate` 至 `[0, 1]`。
+  - 修复 `ToolResultPruner` 单轮多超大工具结果绕过裁剪直接触发压缩炸毁 KV Cache 的问题，并优化大文本 code point 切片复杂度；`TauAgent` 补齐 `run()`/`checkout()`/`compactNow()` 重入保护、预中断防历史污染、防连续压缩循环、`turn_start` 后移保 TTFT、`stream()` 异常兜底、审批中断归类 `ABORTED` 与生成器早退自动取消；修复 `bash-ast.ts` 管道边界被扁平化、`registry.ts` 退订幂等性与 `replay.ts` `model_change` 叶节点恢复。
+  - 修复 `edit.ts` CRLF 匹配失败并新增 no-op 保护与 `replaceAll`、`bash.ts` `.trim()` 破坏前导空格、`read.ts` 10 MB/二进制防护、`executor.ts` UTF-8 分块解码/`/bin/sh` 兜底/超时宽限、`glob.ts` 花括号通配符编译、`SessionManager` 并发水合竞态、`acp.ts` 在途请求排空与并发 prompt 互斥、`server.ts` SSE 首帧订阅竞态。
+  - 修复 `@tau/evals` 异常丢失部分轨迹、缺单用例超时、`observerErrorCount > 0` 断言投影、`prune-forced` 落盘与多工具回读判定、`createMcpDenialCase` 共享状态、`v030-suite` 永真断言、Markdown 单元格转义与 `MCP_DISCONNECTED` 环境归因；修复 `@tau/web` 协议类型漂移、`client.ts` `onDirtyRef` 过期闭包、统一 `event-bus.ts` 工具进度尾部截断、去重 `formatTokens` 并替换硬编码示例提示词。
+  - **测试与验证**：新增 29 项 R1/R2 回归单测，全库 25 文件 173 测试、17/17 离线轨迹 Eval、`typecheck`（含 `@tau/web`）、CLI 独立打包与 WebUI 构建全绿。
+
 ## [0.3.0] - 2026-12-12
 
 ### Added

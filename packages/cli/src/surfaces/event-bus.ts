@@ -192,7 +192,7 @@ export class SessionEventBus {
         if (!activity) return;
         const tool = activity.tools.find((t) => t.toolUseId === event.toolUseId);
         if (tool) {
-          tool.progress = trimPreview(tool.progress + event.chunk, MAX_TOOL_PROGRESS_CHARS);
+          tool.progress = (tool.progress + event.chunk).slice(-MAX_TOOL_PROGRESS_CHARS);
         }
         return;
       }

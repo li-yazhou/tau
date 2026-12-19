@@ -42,6 +42,7 @@ import { MessageList } from "./components/MessageList";
 import { Sidebar } from "./components/Sidebar";
 import { TauNautilusIcon } from "./components/TauNautilusIcon";
 import { TopBar } from "./components/TopBar";
+import { getWorkspaceLabel } from "./utils/format";
 
 const SIDEBAR_WIDTH_KEY = "tau.web.sidebarWidth";
 const DEFAULT_SIDEBAR_WIDTH = 268;
@@ -49,8 +50,8 @@ const MIN_SIDEBAR_WIDTH = 240;
 const MAX_SIDEBAR_WIDTH = 380;
 
 const QUICK_PROMPTS = [
-  "用 glob 列出 packages/ 目录并简要总结各包职责",
-  "读取 package.json 并总结常用开发与验证脚本",
+  "探索当前工作区目录结构并简要概述各模块职责",
+  "检查项目配置与脚本，总结常用开发与测试命令",
 ];
 
 function readSessionFromHash(): string | null {
@@ -77,13 +78,6 @@ function readStoredSidebarWidth(): number {
     // Ignore storage errors
   }
   return DEFAULT_SIDEBAR_WIDTH;
-}
-
-function getWorkspaceLabel(cwd: string): string {
-  if (!cwd) return "";
-  const trimmed = cwd.replace(/[\\/]+$/, "");
-  const parts = trimmed.split(/[\\/]/);
-  return parts[parts.length - 1] || trimmed;
 }
 
 export function App() {

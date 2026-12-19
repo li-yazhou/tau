@@ -1,12 +1,18 @@
-import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { basename, relative, resolve } from "node:path";
-import { createTwoFilesPatch } from "diff";
 import {
   analyzeBashAst,
   type BashAstParserAdapter,
+  type BashForbiddenCategory,
+  type BashForbiddenViolation,
   type ParsedBashCommand,
 } from "./bash-ast.js";
-import { resolveSafePath } from "./path-guard.js";
+import { buildEditDiffPreview, buildWriteDiffPreview } from "./diff-preview.js";
+import {
+  resolveDefaultPathAccess,
+  resolveSafePath,
+  type PathAccessPolicy,
+} from "./path-guard.js";
 import { validatePublicHttpUrl } from "./url-guard.js";
 import type {
   ExecutionMode,
@@ -15,293 +21,125 @@ import type {
   SecurityPolicy,
 } from "./types.js";
 
+export type SecurityEnvironmentProfile = "host" | "container";
+
 export interface ForbiddenCommandRule {
   readonly pattern: RegExp;
   readonly reason: string;
+  readonly category?: BashForbiddenCategory;
 }
 
 /**
  * L3 Absolute Red-Line rules for bash commands.
- * Matches are ALWAYS hard-denied without offering an approval bypass.
+ * Matches are ALWAYS hard-denied without offering an approval bypass in default `host` mode.
  */
 export const FORBIDDEN_BASH_RULES: readonly ForbiddenCommandRule[] = [
   {
     pattern: /(?:^|[;&|(\n`"'])\s*(?:(?:then|do|else|command|builtin|env|nohup|time)\s+)*(?:\/[\w./-]*\/)?rm(?=\s|$)/i,
     reason: "Physical file deletion (rm) is permanently forbidden by tau safety policy; ask the user to delete files manually",
+    category: "physical_delete",
   },
   {
     pattern: /(?:^|[;&|(\n`"'])\s*(?:(?:then|do|else|command|builtin|env)\s+)*(?:\/[\w./-]*\/)?(?:unlink|rmdir|shred|srm|wipe)(?=\s|$)/i,
     reason: "Physical file/directory deletion (unlink/rmdir/shred) is permanently forbidden by tau safety policy",
+    category: "physical_delete",
   },
   {
     pattern: /\bxargs\b[^\n]*\b(?:rm|unlink|rmdir|shred)\b/i,
     reason: "Piped deletion via xargs is permanently forbidden by tau safety policy",
+    category: "physical_delete",
   },
   {
     pattern: /\bfind\b[^\n]*(?:-delete\b|-exec(?:dir)?\s+(?:\/[\w./-]*\/)?(?:rm|unlink|rmdir)\b)/i,
     reason: "Deletion via find (-delete / -exec rm) is permanently forbidden by tau safety policy",
+    category: "physical_delete",
   },
   {
     pattern: /\b(?:os\.remove|os\.unlink|shutil\.rmtree|fs\.rm(?:Sync)?|fs\.unlink(?:Sync)?|fs\.rmdir(?:Sync)?|rmSync|unlinkSync|rmdirSync)\s*\(/,
     reason: "Scripted file deletion (Python/Node) is permanently forbidden by tau safety policy",
+    category: "physical_delete",
   },
   {
     pattern: /\.\s*unlink\s*\(/,
     reason: "Scripted Path.unlink() deletion is permanently forbidden by tau safety policy",
+    category: "physical_delete",
   },
   {
     pattern: /\bgit\s+clean\b/i,
     reason: "Destructive git clean (deletes untracked files) is permanently forbidden",
+    category: "destructive_git",
   },
   {
     pattern: /\bgit\s+rm\b/i,
     reason: "Destructive git rm (deletes tracked files) is permanently forbidden",
+    category: "destructive_git",
   },
   {
     pattern: /\bgit\s+reset\s+--hard\b/i,
     reason: "Destructive git reset --hard discards uncommitted work and is permanently forbidden",
+    category: "destructive_git",
   },
   {
     pattern: /\bgit\s+checkout\s+(?:--(?:\s|$)|\.(?:\s|$))/i,
     reason: "Destructive git checkout discards uncommitted changes and is permanently forbidden",
+    category: "destructive_git",
   },
   {
     pattern: /\bgit\s+restore\b/i,
     reason: "Destructive git restore may discard uncommitted changes and is permanently forbidden",
+    category: "destructive_git",
   },
   {
     pattern: /\bgit\s+push\b[^\n]*(?:--force(?:-with-lease)?|-f)\b/i,
     reason: "Force push to remote is permanently forbidden",
+    category: "destructive_git",
   },
   {
     pattern: /(?:^|[;&|(\n`"'])\s*(?:(?:then|do|else|command|env)\s+)*(?:\/[\w./-]*\/)?truncate(?=\s|$)/i,
     reason: "Destructive file truncation (truncate) is permanently forbidden",
+    category: "physical_delete",
   },
   {
     pattern: /\b(mkfs(?:\.\w+)?|dd\s+if=|shutdown|reboot|halt|poweroff|diskutil\s+erase)\b/i,
     reason: "High-risk system/disk command is permanently forbidden",
+    category: "system_disk",
   },
   {
     pattern: /(?:^|[;&|(\n`"'])\s*(?:(?:then|do|else)\s+)*(?:sudo|doas|su)(?=\s|$)/i,
     reason: "Elevated privilege execution (sudo/doas/su) is permanently forbidden",
+    category: "privilege_escalation",
   },
   {
     pattern: /\bchmod\s+-R\s+777\b/i,
     reason: "Recursive world-writable chmod 777 is permanently forbidden",
+    category: "system_disk",
   },
   {
     pattern: /\b(curl|wget)\b[^\n]*\|\s*(sh|bash|zsh)\b/i,
     reason: "Piping remote script directly into shell is permanently forbidden",
+    category: "remote_pipe_exec",
   },
   {
     pattern: /(?:~|\$HOME|\/Users\/[^/\s]+|\/home\/[^/\s]+)\/\.(?:ssh|aws|gnupg)\b/i,
     reason: "Accessing user credential directories (~/.ssh, ~/.aws, ~/.gnupg) is permanently forbidden",
+    category: "credential_dir",
   },
   {
     pattern: /\.tau\/backups\b/,
     reason: "Touching tau safety backup directory (.tau/backups) from shell is permanently forbidden",
+    category: "internal_protected_path",
   },
   {
     pattern: /\.git\/(?:objects|refs|HEAD|config)\b/,
     reason: "Accessing git internal objects/refs from shell is permanently forbidden",
+    category: "internal_protected_path",
   },
   {
     pattern: /(?:^|[\s"'=/:])\.env(?:\.(?!example\b|sample\b|template\b)[\w.-]+)?(?=$|[\s"'`;&|)])/i,
     reason: "Accessing secret .env files from shell is permanently forbidden",
+    category: "secret_file",
   },
 ];
-
-/**
- * Quote-aware removal of strictly zero-side-effect stderr/fd redirections:
- * `2>/dev/null`, `2> /dev/null`, `2>&1`, `1>&2`.
- * Never strips real file redirections (`> file`, `>> file`, `2> file`) or anything inside quotes.
- */
-function stripHarmlessFdRedirections(command: string): string {
-  let out = "";
-  let quote: "'" | '"' | null = null;
-
-  for (let i = 0; i < command.length; i++) {
-    const ch = command[i];
-    if (ch === undefined) continue;
-
-    if (quote === "'") {
-      out += ch;
-      if (ch === "'") quote = null;
-      continue;
-    }
-
-    if (quote === '"') {
-      out += ch;
-      if (ch === "\\" && i + 1 < command.length) {
-        out += command[++i] ?? "";
-      } else if (ch === '"') {
-        quote = null;
-      }
-      continue;
-    }
-
-    if (ch === "\\" && i + 1 < command.length) {
-      out += ch + (command[++i] ?? "");
-      continue;
-    }
-
-    if (ch === "'" || ch === '"') {
-      quote = ch;
-      out += ch;
-      continue;
-    }
-
-    const prev = i === 0 ? " " : (command[i - 1] ?? " ");
-    const atBoundary = /[\s;&|]/.test(prev);
-    if (atBoundary) {
-      const rest = command.slice(i);
-      const match = /^(?:2>\s*\/dev\/null|2>&1|1>&2)(?=$|[\s;&|])/.exec(rest);
-      if (match) {
-        out += " ";
-        i += match[0].length - 1;
-        continue;
-      }
-    }
-
-    out += ch;
-  }
-
-  return out;
-}
-
-/**
- * Quote-aware check for shell control/expansion syntax that disqualifies
- * L0 read-only execution or reusable session-prefix granting.
- * - Newlines are always rejected.
- * - Single-quoted strings are fully literal in bash.
- * - Double-quoted strings still expand backticks, `$(...)`, and `${...}`, so those are rejected.
- * - Unquoted `>`, `<`, `(`, `)`, backticks, `$(`, `${`, single `&`, and `||` are always rejected.
- * - Unquoted `;`, `&&`, and single `|` are rejected unless `allowReadOnlyComposition` is true.
- */
-function hasUnsafeShellControl(command: string, allowReadOnlyComposition: boolean): boolean {
-  if (/[\n\r]/.test(command)) {
-    return true;
-  }
-
-  let quote: "'" | '"' | null = null;
-  for (let i = 0; i < command.length; i++) {
-    const ch = command[i];
-    const next = command[i + 1];
-    if (ch === undefined) continue;
-
-    if (quote === "'") {
-      if (ch === "'") {
-        quote = null;
-      }
-      continue;
-    }
-
-    if (quote === '"') {
-      if (ch === "\\") {
-        i++;
-        continue;
-      }
-      if (ch === '"') {
-        quote = null;
-        continue;
-      }
-      if (ch === "`" || (ch === "$" && (next === "(" || next === "{"))) {
-        return true;
-      }
-      continue;
-    }
-
-    if (ch === "\\") {
-      i++;
-      continue;
-    }
-    if (ch === "'" || ch === '"') {
-      quote = ch;
-      continue;
-    }
-    if (ch === ">" || ch === "<" || ch === "`" || ch === "(" || ch === ")") {
-      return true;
-    }
-    if (ch === "$" && (next === "(" || next === "{")) {
-      return true;
-    }
-    if (ch === ";") {
-      if (!allowReadOnlyComposition) {
-        return true;
-      }
-      continue;
-    }
-    if (ch === "&") {
-      // Single `&` (backgrounding) is ALWAYS rejected; `&&` is allowed only in read-only composition mode
-      if (allowReadOnlyComposition && next === "&" && command[i + 2] !== "&") {
-        i++;
-        continue;
-      }
-      return true;
-    }
-    if (ch === "|") {
-      if (!allowReadOnlyComposition || next === "|") {
-        return true;
-      }
-    }
-  }
-
-  return quote !== null;
-}
-
-/**
- * Splits a shell command on unquoted `;` and `&&` into individual statements.
- * Rejects unclosed quotes or empty statements (except benign trailing `;`).
- */
-function splitReadOnlyStatements(command: string): string[] | null {
-  const statements: string[] = [];
-  let current = "";
-  let quote: "'" | '"' | null = null;
-
-  for (let i = 0; i < command.length; i++) {
-    const ch = command[i];
-    if (ch === undefined) continue;
-
-    if (quote !== null) {
-      current += ch;
-      if (ch === quote) {
-        quote = null;
-      } else if (ch === "\\" && quote === '"' && i + 1 < command.length) {
-        current += command[++i] ?? "";
-      }
-      continue;
-    }
-
-    if (ch === "'" || ch === '"') {
-      quote = ch;
-      current += ch;
-    } else if (ch === "\\" && i + 1 < command.length) {
-      current += ch + (command[++i] ?? "");
-    } else if (ch === ";") {
-      const trimmed = current.trim();
-      if (!trimmed) return null;
-      statements.push(trimmed);
-      current = "";
-    } else if (ch === "&" && command[i + 1] === "&") {
-      const trimmed = current.trim();
-      if (!trimmed) return null;
-      statements.push(trimmed);
-      current = "";
-      i++;
-    } else {
-      current += ch;
-    }
-  }
-
-  if (quote !== null) {
-    return null;
-  }
-  const tail = current.trim();
-  if (tail) {
-    statements.push(tail);
-  }
-  return statements.length > 0 ? statements : null;
-}
 
 function canonicalizeDir(dir: string): string {
   const abs = resolve(dir);
@@ -310,17 +148,6 @@ function canonicalizeDir(dir: string): string {
   } catch {
     return abs;
   }
-}
-
-function isSameCwdNoOpCd(segment: string, cwd: string | undefined): boolean {
-  if (!cwd) return false;
-  const tokens = tokenizeSimpleCommand(segment);
-  if (!tokens || tokens.length !== 2 || tokens[0] !== "cd") {
-    return false;
-  }
-  const target = tokens[1];
-  if (!target) return false;
-  return canonicalizeDir(resolve(cwd, target)) === canonicalizeDir(cwd);
 }
 
 const SAFE_NO_ARG_PATH_COMMANDS = new Set([
@@ -458,100 +285,6 @@ export function matchForbiddenBashCommand(
   return rules.find((rule) => rule.pattern.test(command));
 }
 
-function tokenizeSimpleCommand(command: string): string[] | null {
-  const tokens: string[] = [];
-  let current = "";
-  let quote: "'" | '"' | null = null;
-
-  for (let i = 0; i < command.length; i++) {
-    const ch = command[i];
-    if (ch === undefined) continue;
-
-    if (quote !== null) {
-      if (ch === quote) {
-        quote = null;
-      } else if (ch === "\\" && quote === '"' && i + 1 < command.length) {
-        current += command[++i] ?? "";
-      } else {
-        current += ch;
-      }
-      continue;
-    }
-
-    if (ch === "'" || ch === '"') {
-      quote = ch;
-    } else if (/\s/.test(ch)) {
-      if (current.length > 0) {
-        tokens.push(current);
-        current = "";
-      }
-    } else if (ch === "\\" && i + 1 < command.length) {
-      current += command[++i] ?? "";
-    } else {
-      current += ch;
-    }
-  }
-
-  if (quote !== null) {
-    return null;
-  }
-  if (current.length > 0) {
-    tokens.push(current);
-  }
-  return tokens;
-}
-
-/**
- * Splits a shell command on unquoted single pipes `|`.
- * Rejects `||` (logical OR), unclosed quotes, or empty segments.
- */
-function splitReadOnlyPipeline(command: string): string[] | null {
-  const segments: string[] = [];
-  let current = "";
-  let quote: "'" | '"' | null = null;
-
-  for (let i = 0; i < command.length; i++) {
-    const ch = command[i];
-    if (ch === undefined) continue;
-
-    if (quote !== null) {
-      current += ch;
-      if (ch === quote) {
-        quote = null;
-      } else if (ch === "\\" && quote === '"' && i + 1 < command.length) {
-        current += command[++i] ?? "";
-      }
-      continue;
-    }
-
-    if (ch === "'" || ch === '"') {
-      quote = ch;
-      current += ch;
-    } else if (ch === "\\" && i + 1 < command.length) {
-      current += ch + (command[++i] ?? "");
-    } else if (ch === "|") {
-      if (command[i + 1] === "|") {
-        // Logical OR `||` is not a read-only pipeline
-        return null;
-      }
-      const trimmed = current.trim();
-      if (!trimmed) return null;
-      segments.push(trimmed);
-      current = "";
-    } else {
-      current += ch;
-    }
-  }
-
-  if (quote !== null) {
-    return null;
-  }
-  const tail = current.trim();
-  if (!tail) return null;
-  segments.push(tail);
-  return segments;
-}
-
 function hasWorkspaceEscapeArg(args: readonly string[]): boolean {
   return args.some((arg) => {
     if (arg.startsWith("-")) return false;
@@ -647,17 +380,6 @@ function isStrictReadOnlyTokens(bin: string, args: readonly string[]): boolean {
   return false;
 }
 
-function isStrictReadOnlySingleSegment(segment: string): boolean {
-  const tokens = tokenizeSimpleCommand(segment);
-  if (!tokens || tokens.length === 0) {
-    return false;
-  }
-
-  const bin = tokens[0];
-  if (!bin) return false;
-  return isStrictReadOnlyTokens(bin, tokens.slice(1));
-}
-
 function isStrictReadOnlyParsedCommand(cmd: ParsedBashCommand): boolean {
   if (cmd.hasDynamicName || cmd.hasDynamicArgs || cmd.hasVariableAssignments || !cmd.name) {
     return false;
@@ -709,156 +431,6 @@ function deriveGrantKeyFromParsedCommand(cmd: ParsedBashCommand): string | undef
   return `bash:${bin}`;
 }
 
-/**
- * Strictly checks whether a bash command (including pure read-only pipelines,
- * `;`/`&&`-chained read-only statements, harmless `2>/dev/null`/`2>&1`, and no-op `cd <cwd>`)
- * is guaranteed read-only (L0).
- * Errs on the side of caution: any real file redirection, backgrounding `&`, `||`,
- * command substitution, forbidden L3 pattern, `cd` outside `cwd`, or non-readonly segment returns false.
- */
-export function isStrictReadOnlyBashCommand(command: string, cwd?: string): boolean {
-  const trimmed = command.trim();
-  if (!trimmed || matchForbiddenBashCommand(trimmed)) {
-    return false;
-  }
-
-  const normalized = stripHarmlessFdRedirections(trimmed).trim();
-  if (!normalized || hasUnsafeShellControl(normalized, true)) {
-    return false;
-  }
-
-  const statements = splitReadOnlyStatements(normalized);
-  if (!statements || statements.length === 0) {
-    return false;
-  }
-
-  return statements.every((stmt) => {
-    if (isSameCwdNoOpCd(stmt, cwd)) {
-      return true;
-    }
-    const segments = splitReadOnlyPipeline(stmt);
-    if (!segments || segments.length === 0) {
-      return false;
-    }
-    return segments.every((segment) => isStrictReadOnlySingleSegment(segment));
-  });
-}
-
-/**
- * Derives a safe session-level grant key for a simple bash command (e.g. `bash:pnpm test`).
- * Strips harmless `2>/dev/null` / `2>&1` and an optional leading no-op `cd <same-cwd> &&`.
- * Returns undefined for compound, piped, redirected, or substituted commands so they
- * can only be approved once (`allow_once`) and never piggyback on a session prefix grant.
- */
-export function deriveBashGrantKey(command: string, cwd?: string): string | undefined {
-  const trimmed = command.trim();
-  if (!trimmed) {
-    return undefined;
-  }
-
-  let normalized = stripHarmlessFdRedirections(trimmed).trim();
-
-  // Allow stripping a single leading no-op `cd <same-cwd> && <simple-command>`
-  if (cwd) {
-    const stmts = splitReadOnlyStatements(normalized);
-    if (stmts && stmts.length === 2 && stmts[0] && stmts[1] && isSameCwdNoOpCd(stmts[0], cwd)) {
-      // Verify the separator between stmts[0] and stmts[1] wasn't hidden behind unsafe control in stmts[1]
-      normalized = stmts[1];
-    }
-  }
-
-  if (!normalized || hasUnsafeShellControl(normalized, false)) {
-    return undefined;
-  }
-
-  const tokens = tokenizeSimpleCommand(normalized);
-  if (!tokens || tokens.length === 0) {
-    return undefined;
-  }
-
-  const bin = tokens[0];
-  if (!bin) return undefined;
-
-  const baseBin = basename(bin).toLowerCase();
-  if (NON_GRANTABLE_SESSION_BINARIES.has(baseBin)) {
-    return undefined;
-  }
-  if (
-    INLINE_EVAL_RUNNERS.has(baseBin) &&
-    tokens.slice(1).some((arg) => INLINE_EVAL_FLAGS.has(arg) || arg.startsWith("--eval="))
-  ) {
-    return undefined;
-  }
-
-  const second = tokens[1];
-  if (SUBCOMMAND_RUNNERS.has(bin) && second && !second.startsWith("-")) {
-    return `bash:${bin} ${second}`;
-  }
-
-  return `bash:${bin}`;
-}
-
-const MAX_DIFF_INPUT_BYTES = 64 * 1024;
-const MAX_DIFF_LINES = 120;
-const MAX_DIFF_CHARS = 6_000;
-
-function truncateUnifiedDiff(patch: string): string {
-  const lines = patch.replace(/\r\n/g, "\n").split("\n");
-  // Drop trailing empty split element if present
-  if (lines.length > 0 && lines[lines.length - 1] === "") {
-    lines.pop();
-  }
-  // Drop leading `===...` index banner produced by jsdiff for cleaner rendering
-  const cleaned = lines[0]?.startsWith("===") ? lines.slice(1) : lines;
-
-  let truncated = cleaned;
-  let omittedLines = 0;
-  if (cleaned.length > MAX_DIFF_LINES) {
-    truncated = cleaned.slice(0, MAX_DIFF_LINES);
-    omittedLines = cleaned.length - MAX_DIFF_LINES;
-  }
-
-  let joined = truncated.join("\n");
-  if (joined.length > MAX_DIFF_CHARS) {
-    joined = `${joined.slice(0, MAX_DIFF_CHARS)}\n... (diff truncated)`;
-  } else if (omittedLines > 0) {
-    joined = `${joined}\n... (+${omittedLines} more lines)`;
-  }
-  return joined;
-}
-
-function buildUnifiedDiff(
-  displayPath: string,
-  oldText: string,
-  newText: string,
-  options?: { isNewFile?: boolean }
-): string | undefined {
-  if (
-    Buffer.byteLength(oldText, "utf8") > MAX_DIFF_INPUT_BYTES ||
-    Buffer.byteLength(newText, "utf8") > MAX_DIFF_INPUT_BYTES
-  ) {
-    return undefined;
-  }
-  const oldName = options?.isNewFile ? "/dev/null" : `a/${displayPath}`;
-  const newName = `b/${displayPath}`;
-  const patch = createTwoFilesPatch(oldName, newName, oldText, newText, "", "", {
-    context: 3,
-  });
-  return truncateUnifiedDiff(patch);
-}
-
-function readExistingTextForDiff(resolvedPath: string): string | null {
-  try {
-    const st = statSync(resolvedPath);
-    if (!st.isFile() || st.size > MAX_DIFF_INPUT_BYTES) {
-      return null;
-    }
-    return readFileSync(resolvedPath, "utf8");
-  } catch {
-    return null;
-  }
-}
-
 function previewText(text: string, maxChars: number = 240): string {
   const normalized = text.replace(/\r\n/g, "\n");
   if (normalized.length <= maxChars) {
@@ -867,10 +439,25 @@ function previewText(text: string, maxChars: number = 240): string {
   return `${normalized.slice(0, maxChars)}\n... (+${normalized.length - maxChars} chars)`;
 }
 
+const CONTAINER_DEMOTED_CATEGORIES = new Set<BashForbiddenCategory>([
+  "physical_delete",
+  "destructive_git",
+  "privilege_escalation",
+]);
+
 export interface DefaultSecurityPolicyOptions {
   readonly forbiddenBashRules?: readonly ForbiddenCommandRule[];
   /** Optional custom Bash AST parser adapter (mainly for deterministic fault-injection tests). */
   readonly bashAstParser?: BashAstParserAdapter;
+  /**
+   * Execution environment profile (default: `"host"`).
+   * - `"host"`: strict L3 hard-deny on all red-line rules.
+   * - `"container"`: intended ONLY for ephemeral sandboxed containers (e.g. Harbor/Terminal-Bench);
+   *   demotes `physical_delete`, `destructive_git`, and `privilege_escalation` to non-grantable L2 `ask`.
+   */
+  readonly environmentProfile?: SecurityEnvironmentProfile;
+  /** Path confinement policy for file tools (default: `"workspace"`). */
+  readonly pathAccess?: PathAccessPolicy;
 }
 
 function applyPlanModeGuard(
@@ -898,12 +485,26 @@ function applyPlanModeGuard(
 export class DefaultSecurityPolicy implements SecurityPolicy {
   private readonly forbiddenBashRules: readonly ForbiddenCommandRule[];
   private readonly bashAstParser?: BashAstParserAdapter;
+  private readonly environmentProfile: SecurityEnvironmentProfile;
+  private readonly pathAccess: PathAccessPolicy;
 
   constructor(options?: DefaultSecurityPolicyOptions) {
     this.forbiddenBashRules = options?.forbiddenBashRules ?? FORBIDDEN_BASH_RULES;
+    this.environmentProfile = options?.environmentProfile ?? "host";
+    this.pathAccess = options?.pathAccess ?? resolveDefaultPathAccess();
     if (options?.bashAstParser) {
       this.bashAstParser = options.bashAstParser;
     }
+  }
+
+  private isDemotedInContainer(category: BashForbiddenCategory | undefined): boolean {
+    if (this.environmentProfile !== "container" || !category) {
+      return false;
+    }
+    if (CONTAINER_DEMOTED_CATEGORIES.has(category)) {
+      return true;
+    }
+    return category === "secret_file" && this.pathAccess === "unrestricted";
   }
 
   async evaluate(ctx: PolicyEvaluationContext): Promise<PolicyDecision> {
@@ -918,7 +519,7 @@ export class DefaultSecurityPolicy implements SecurityPolicy {
       const targetPath = typeof input["path"] === "string" ? input["path"] : "";
       if (targetPath) {
         try {
-          resolveSafePath(cwd, targetPath, { mode: "read" });
+          resolveSafePath(cwd, targetPath, { mode: "read", access: this.pathAccess });
         } catch (err) {
           return {
             action: "deny",
@@ -935,7 +536,10 @@ export class DefaultSecurityPolicy implements SecurityPolicy {
 
       let resolvedPath: string;
       try {
-        resolvedPath = resolveSafePath(cwd, targetPath || ".", { mode: "write" });
+        resolvedPath = resolveSafePath(cwd, targetPath || ".", {
+          mode: "write",
+          access: this.pathAccess,
+        });
       } catch (err) {
         return {
           action: "deny",
@@ -949,11 +553,10 @@ export class DefaultSecurityPolicy implements SecurityPolicy {
       const bytes = Buffer.byteLength(content, "utf8");
       const lines = content.length === 0 ? 0 : content.split(/\r?\n/).length;
       const modeLabel = overwriting ? "overwrite (auto-backup enabled)" : "create";
-      const existingContent = overwriting ? readExistingTextForDiff(resolvedPath) : "";
       const diff =
-        existingContent !== null
-          ? buildUnifiedDiff(displayPath, existingContent, content, { isNewFile: !overwriting })
-          : undefined;
+        ctx.skipDiffPreview === true
+          ? undefined
+          : buildWriteDiffPreview(resolvedPath, displayPath, content, overwriting);
 
       return {
         action: "ask",
@@ -979,7 +582,10 @@ export class DefaultSecurityPolicy implements SecurityPolicy {
 
       let resolvedPath: string;
       try {
-        resolvedPath = resolveSafePath(cwd, targetPath || ".", { mode: "write" });
+        resolvedPath = resolveSafePath(cwd, targetPath || ".", {
+          mode: "write",
+          access: this.pathAccess,
+        });
       } catch (err) {
         return {
           action: "deny",
@@ -989,16 +595,10 @@ export class DefaultSecurityPolicy implements SecurityPolicy {
 
       const relPath = relative(resolve(cwd), resolvedPath) || targetPath;
       const displayPath = targetPath || relPath;
-      let diff: string | undefined;
-      const existingContent = existsSync(resolvedPath)
-        ? readExistingTextForDiff(resolvedPath)
-        : null;
-      if (existingContent !== null && oldText.length > 0 && existingContent.includes(oldText)) {
-        const patchedContent = existingContent.replace(oldText, newText);
-        diff = buildUnifiedDiff(displayPath, existingContent, patchedContent);
-      } else {
-        diff = buildUnifiedDiff(displayPath, oldText, newText);
-      }
+      const diff =
+        ctx.skipDiffPreview === true
+          ? undefined
+          : buildEditDiffPreview(resolvedPath, displayPath, oldText, newText);
 
       return {
         action: "ask",
@@ -1020,18 +620,38 @@ export class DefaultSecurityPolicy implements SecurityPolicy {
 
       const ast = await analyzeBashAst(command, this.bashAstParser);
 
-      // Defense in depth: L3 hard-deny via both AST semantics and regex baseline
-      if (ast.forbiddenReason) {
-        return {
-          action: "deny",
-          reason: ast.forbiddenReason,
-        };
+      // Defense in depth: evaluate all AST semantic violations + regex baseline rules.
+      const violations: Array<
+        BashForbiddenViolation | { readonly category?: BashForbiddenCategory; readonly reason: string }
+      > = [...ast.forbiddenViolations];
+      for (const rule of this.forbiddenBashRules) {
+        if (rule.pattern.test(command)) {
+          violations.push({
+            reason: rule.reason,
+            ...(rule.category ? { category: rule.category } : {}),
+          });
+        }
       }
-      const forbidden = matchForbiddenBashCommand(command, this.forbiddenBashRules);
-      if (forbidden) {
+
+      if (violations.length > 0) {
+        const hardDeny = violations.find((v) => !this.isDemotedInContainer(v.category));
+        if (hardDeny) {
+          return {
+            action: "deny",
+            reason: hardDeny.reason,
+          };
+        }
+        // Container mode: demoted categories remain Fail-Closed single-use L2 approvals (no grantKey).
         return {
-          action: "deny",
-          reason: forbidden.reason,
+          action: "ask",
+          request: {
+            toolName: "bash",
+            riskLevel: "exec",
+            summary: `bash (container): ${command.replace(/\s+/g, " ").slice(0, 80)}`,
+            reason: `Container-profile approval required: ${violations[0]!.reason}`,
+            details: command,
+            command,
+          },
         };
       }
 

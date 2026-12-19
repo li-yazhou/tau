@@ -61,6 +61,13 @@ export async function backupBeforeWrite(
   absTargetPath: string,
   maxBackups: number = DEFAULT_MAX_BACKUPS
 ): Promise<BackupRecord | null> {
+  if (
+    process.env["TAU_DISABLE_BACKUPS"] === "1" ||
+    (process.env["TAU_CONTAINER_HARNESS"] === "1" && process.env["TAU_ENABLE_BACKUPS"] !== "1")
+  ) {
+    return null;
+  }
+
   if (!existsSync(absTargetPath)) {
     return null;
   }
@@ -74,7 +81,12 @@ export async function backupBeforeWrite(
   }
 
   const relTarget = relative(root, realTarget);
-  if (!relTarget || relTarget.startsWith("..") || relTarget === "..") {
+  const externalStateDir = process.env["TAU_STATE_DIR"]?.trim();
+  const isOutsideWorkspace = !relTarget || relTarget.startsWith("..") || relTarget === "..";
+  if (isOutsideWorkspace) {
+    if (process.env["TAU_CONTAINER_HARNESS"] === "1") {
+      return null;
+    }
     throw new Error(`Refusing to back up file outside workspace root: "${absTargetPath}"`);
   }
 
@@ -82,7 +94,9 @@ export async function backupBeforeWrite(
   const seq = String(backupSequence).padStart(4, "0");
   const snapshotId = `${formatTimestamp(new Date())}-${seq}`;
 
-  const backupRoot = join(root, BACKUP_ROOT_REL);
+  const backupRoot = externalStateDir
+    ? join(resolve(externalStateDir), "backups")
+    : join(root, BACKUP_ROOT_REL);
   const backupPath = join(backupRoot, snapshotId, relTarget);
   await mkdir(dirname(backupPath), { recursive: true });
   await copyFile(realTarget, backupPath);
@@ -92,7 +106,7 @@ export async function backupBeforeWrite(
   return {
     id: snapshotId,
     backupPath,
-    relativeBackupPath: relative(root, backupPath),
+    relativeBackupPath: externalStateDir ? backupPath : relative(root, backupPath),
   };
 }
 

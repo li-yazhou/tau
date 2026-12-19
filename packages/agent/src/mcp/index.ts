@@ -1,6 +1,5 @@
 export {
   createMcpBridgeTool,
-  createMcpExtension,
   formatMcpCallResult,
   formatMcpToolName,
   isHttpMcpServerConfig,

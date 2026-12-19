@@ -468,6 +468,212 @@ describe("Pipe prompt helpers and non-interactive `runPipePrompt`", () => {
     expect(res.exitCode).toBe(2);
     expect(res.error).toContain("No prompt provided");
   });
+
+  it("parses --max-turns, --trace-out, --container, and serve --web-dist options", async () => {
+    const pipeCalls: PipeRunOptions[] = [];
+    let serveOpts: StartTauHttpServerOptions | undefined;
+    const dummyResult: PipeRunResult = {
+      ok: true,
+      exitCode: 0,
+      text: "ok",
+      stopReason: "completed",
+      mode: "code",
+      model: "mock",
+      toolCalls: [],
+      deniedApprovals: [],
+      usage: { inputTokens: 0, outputTokens: 0 },
+      durationMs: 1,
+    };
+
+    const program = createCliProgram({
+      pipe: async (opts) => {
+        pipeCalls.push(opts);
+        return dummyResult;
+      },
+      serve: (opts) => {
+        serveOpts = opts;
+      },
+    });
+    program.exitOverride();
+
+    await program.parseAsync([
+      "node",
+      "tau",
+      "-p",
+      "solve task",
+      "--max-turns",
+      "25",
+      "--trace-out",
+      "/tmp/trace.json",
+      "--container",
+      "--yes",
+    ]);
+
+    expect(pipeCalls[0]).toMatchObject({
+      prompt: "solve task",
+      maxTurns: 25,
+      traceOut: "/tmp/trace.json",
+      container: true,
+      yes: true,
+    });
+
+    await program.parseAsync(["node", "tau", "serve", "--web-dist", "/tmp/custom-web"]);
+    expect(serveOpts?.webDistDir).toBe("/tmp/custom-web");
+  });
+
+  it("writes complete ATIF-ready PipeTraceArtifact via --trace-out without hanging on idle open stdin", async () => {
+    const cwd = makeTempDir("tau-pipe-trace-");
+    const stateDir = makeTempDir("tau-pipe-state-");
+    const traceFile = join(stateDir, "trace.json");
+    writeFileSync(join(cwd, "sample.txt"), "hello harbor\n", "utf8");
+
+    const provider = new ReplayProvider([
+      assistantTurn(
+        [
+          { type: "thinking", thinking: "Let me inspect sample.txt first." },
+          { type: "tool_use", id: "tc_1", name: "read", input: { path: "sample.txt" } },
+        ],
+        { inputTokens: 120, outputTokens: 35, cacheReadTokens: 60 }
+      ),
+      assistantTurn(
+        [
+          { type: "thinking", thinking: "Got the file contents." },
+          { type: "text", text: "File says: hello harbor" },
+        ],
+        { inputTokens: 200, outputTokens: 20, cacheReadTokens: 140 }
+      ),
+    ]);
+
+    // Simulate a container subprocess harness that leaves stdin open without sending EOF
+    const openIdleStdin = new PassThrough();
+    const out = createCaptureStream();
+    const err = createCaptureStream();
+
+    const prevStateDir = process.env["TAU_STATE_DIR"];
+    process.env["TAU_STATE_DIR"] = stateDir;
+    try {
+      const res = await runPipePrompt({
+        prompt: "read sample.txt",
+        stdin: openIdleStdin,
+        cwd,
+        outputFormat: "json",
+        traceOut: traceFile,
+        provider,
+        tools: [readTool],
+        stdout: out.stream,
+        stderr: err.stream,
+        skipExtensions: true,
+        skipMcp: true,
+      });
+
+      expect(res.ok).toBe(true);
+      expect(res.exitCode).toBe(0);
+      expect(res.traceFile).toBe(traceFile);
+      expect(existsSync(traceFile)).toBe(true);
+      expect(existsSync(join(cwd, ".tau"))).toBe(false);
+
+      const artifact = JSON.parse(readFileSync(traceFile, "utf8")) as {
+        schemaVersion: number;
+        agent: { name: string; version: string };
+        turns: Array<{
+          thinking: string;
+          text: string;
+          toolCalls: Array<{ name: string; output?: string }>;
+          usage?: TokenUsage;
+        }>;
+        decisions: unknown[];
+      };
+      expect(artifact.schemaVersion).toBe(1);
+      expect(artifact.agent).toEqual({ name: "tau", version: TAU_VERSION });
+      expect(artifact.turns).toHaveLength(2);
+      expect(artifact.turns[0]?.thinking).toContain("inspect sample.txt");
+      expect(artifact.turns[0]?.toolCalls[0]?.name).toBe("read");
+      expect(artifact.turns[0]?.toolCalls[0]?.output).toContain("hello harbor");
+      expect(artifact.turns[1]?.text).toBe("File says: hello harbor");
+      expect(Array.isArray(artifact.decisions)).toBe(true);
+    } finally {
+      openIdleStdin.end();
+      if (prevStateDir === undefined) delete process.env["TAU_STATE_DIR"];
+      else process.env["TAU_STATE_DIR"] = prevStateDir;
+    }
+  });
+
+  it("emits valid structured JSON on stdout even when startup config fails in --output-format json", async () => {
+    const cwd = makeTempDir("tau-pipe-cfg-err-");
+    mkdirSync(join(cwd, ".tau"), { recursive: true });
+    writeFileSync(
+      join(cwd, ".tau", "config.json"),
+      JSON.stringify({
+        defaultProfile: "broken",
+        profiles: {
+          broken: { provider: "openai", model: "gpt-4o", apiKey: "sk-plaintext-not-allowed" },
+        },
+      }),
+      "utf8"
+    );
+
+    const out = createCaptureStream();
+    const err = createCaptureStream();
+    const res = await runPipePrompt({
+      prompt: "hello",
+      stdinText: "",
+      cwd,
+      outputFormat: "json",
+      stdout: out.stream,
+      stderr: err.stream,
+      skipExtensions: true,
+      skipMcp: true,
+    });
+
+    expect(res.ok).toBe(false);
+    expect(res.exitCode).toBe(1);
+    const parsed = JSON.parse(out.read()) as PipeRunResult;
+    expect(parsed.ok).toBe(false);
+    expect(parsed.stopReason).toBe("error");
+    expect(parsed.error).toContain("apiKey");
+  });
+
+  it("allows workspace file cleanup via rm in --container --yes mode while keeping workspace .tau-free", async () => {
+    const cwd = makeTempDir("tau-pipe-container-");
+    const stateDir = makeTempDir("tau-pipe-container-state-");
+    writeFileSync(join(cwd, "temp.txt"), "discard me", "utf8");
+
+    const provider = new ReplayProvider([
+      assistantTurn([
+        { type: "tool_use", id: "tc_rm", name: "bash", input: { command: "rm temp.txt" } },
+      ]),
+      assistantTurn([{ type: "text", text: "Removed temp.txt" }]),
+    ]);
+
+    const out = createCaptureStream();
+    const err = createCaptureStream();
+    const prevStateDir = process.env["TAU_STATE_DIR"];
+    process.env["TAU_STATE_DIR"] = stateDir;
+    try {
+      const res = await runPipePrompt({
+        prompt: "remove temp.txt",
+        stdinText: "",
+        cwd,
+        container: true,
+        yes: true,
+        outputFormat: "json",
+        provider,
+        tools: [createBashTool({ executor: new LocalExecutor() })],
+        stdout: out.stream,
+        stderr: err.stream,
+        skipExtensions: true,
+        skipMcp: true,
+      });
+
+      expect(res.ok).toBe(true);
+      expect(res.toolCalls[0]?.isError).toBe(false);
+      expect(existsSync(join(cwd, "temp.txt"))).toBe(false);
+      expect(existsSync(join(cwd, ".tau"))).toBe(false);
+    } finally {
+      if (prevStateDir === undefined) delete process.env["TAU_STATE_DIR"];
+      else process.env["TAU_STATE_DIR"] = prevStateDir;
+    }
+  });
 });
 
 describe("Runtime path resolution and bundled CLI binary", () => {

@@ -141,6 +141,8 @@ importers:
         specifier: ^3.24.2
         version: 3.25.76
 
+  packages/forensics: {}
+
   packages/web:
     dependencies:
       lucide-react:

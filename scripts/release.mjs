@@ -12,6 +12,7 @@ const WORKSPACE_PACKAGE_FILES = [
   resolve(ROOT, "packages/agent/package.json"),
   resolve(ROOT, "packages/cli/package.json"),
   resolve(ROOT, "packages/evals/package.json"),
+  resolve(ROOT, "packages/forensics/package.json"),
   resolve(ROOT, "packages/web/package.json"),
 ];
 const PACKAGE_FILES = [
@@ -95,9 +96,11 @@ function parseLockfileImporters(raw) {
     const indent = line.length - line.trimStart().length;
     const trimmed = line.trim();
 
-    if (indent === 2 && trimmed.endsWith(":")) {
-      const key = unquoteYamlScalar(trimmed.slice(0, -1));
-      currentImporter = key;
+    if (indent === 2 && (trimmed.endsWith(":") || trimmed.endsWith(": {}"))) {
+      const isEmptyInline = trimmed.endsWith(": {}");
+      const rawKey = isEmptyInline ? trimmed.slice(0, -4) : trimmed.slice(0, -1);
+      const key = unquoteYamlScalar(rawKey);
+      currentImporter = isEmptyInline ? null : key;
       currentSection = null;
       currentDep = null;
       importers.set(key, {

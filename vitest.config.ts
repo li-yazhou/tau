@@ -11,6 +11,7 @@ export default defineConfig({
       "@tau/agent": fromRoot("./packages/agent/src/index.ts"),
       "@tau/cli": fromRoot("./packages/cli/src/index.ts"),
       "@tau/evals": fromRoot("./packages/evals/src/index.ts"),
+      "@tau/forensics": fromRoot("./packages/forensics/src/index.ts"),
     },
   },
   test: {

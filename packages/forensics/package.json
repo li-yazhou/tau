@@ -1,0 +1,19 @@
+{
+  "name": "@tau/forensics",
+  "version": "0.3.0",
+  "description": "Zero-dependency offline ATIF v2.0 trajectory forensics, KV Cache diagnostics, and paired A/B evaluation engine for Harbor jobs.",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --config ../../vitest.config.ts tests"
+  },
+  "dependencies": {}
+}

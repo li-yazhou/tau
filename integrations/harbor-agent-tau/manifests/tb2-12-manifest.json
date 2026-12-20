@@ -1,0 +1,234 @@
+{
+  "schema_version": 1,
+  "dataset": "terminal-bench@2.0",
+  "created_at": "2026-12-20T03:18:41Z",
+  "oracle_gate": "12/12 (100% pass)",
+  "environment": {
+    "docker_server_version": "29.8.2",
+    "host_arch": "arm64",
+    "emulation": "OrbStack Rosetta 2"
+  },
+  "summary": {
+    "total": 12,
+    "by_difficulty": {
+      "medium": 7,
+      "hard": 5
+    },
+    "by_category": {
+      "data-processing": 2,
+      "debugging": 2,
+      "security": 2,
+      "software-engineering": 3,
+      "system-administration": 3
+    }
+  },
+  "tasks": [
+    {
+      "task_name": "log-summary-date-ranges",
+      "category": "data-processing",
+      "difficulty": "medium",
+      "tags": [
+        "log-analysis",
+        "report-generation",
+        "data-processing"
+      ],
+      "task_checksum": "fe600befce59ff43dd85cb1db864652d4e6fa4706c6dd8a1d82118c1a76561ae",
+      "docker_image": "alexgshaw/log-summary-date-ranges:20251031",
+      "image_digest": "alexgshaw/log-summary-date-ranges@sha256:cbeb6ba905c2fec294f16cd5e16e3ea7f2e04d38ac2484d51a11de262aa7dc51",
+      "agent_timeout_sec": 900.0,
+      "verifier_timeout_sec": 900.0,
+      "oracle_reward": 1.0,
+      "oracle_exec_sec": 71.31,
+      "oracle_verifier_sec": 11.28
+    },
+    {
+      "task_name": "regex-log",
+      "category": "data-processing",
+      "difficulty": "medium",
+      "tags": [
+        "regex",
+        "string-parsing",
+        "log-analysis"
+      ],
+      "task_checksum": "21c195b5984842dcef348132035504459514fc9ba31d1d813a82e59aa784dcc9",
+      "docker_image": "alexgshaw/regex-log:20251031",
+      "image_digest": "alexgshaw/regex-log@sha256:90101b2e815323a8da20528a1439bebc407eb9761c9c68a3d557730856c878e9",
+      "agent_timeout_sec": 900.0,
+      "verifier_timeout_sec": 900.0,
+      "oracle_reward": 1.0,
+      "oracle_exec_sec": 0.33,
+      "oracle_verifier_sec": 38.24
+    },
+    {
+      "task_name": "polyglot-c-py",
+      "category": "software-engineering",
+      "difficulty": "medium",
+      "tags": [
+        "coding"
+      ],
+      "task_checksum": "c900ff5db07ad231170f95c658891924a779b0866a4eabfeaa87c932bbce7d9f",
+      "docker_image": "alexgshaw/polyglot-c-py:20251031",
+      "image_digest": "alexgshaw/polyglot-c-py@sha256:0f1c3b7816d70cf5551573fd6aeef76893f2ae3000be2419997b6871b5d987ed",
+      "agent_timeout_sec": 900.0,
+      "verifier_timeout_sec": 900.0,
+      "oracle_reward": 1.0,
+      "oracle_exec_sec": 0.33,
+      "oracle_verifier_sec": 32.23
+    },
+    {
+      "task_name": "cancel-async-tasks",
+      "category": "software-engineering",
+      "difficulty": "hard",
+      "tags": [
+        "async",
+        "concurrency",
+        "python"
+      ],
+      "task_checksum": "283c70ca90688dc09a969d24e3ed137ba0f00d23018df68771bdf86526b82047",
+      "docker_image": "alexgshaw/cancel-async-tasks:20251031",
+      "image_digest": "alexgshaw/cancel-async-tasks@sha256:84c7fae6b256dcc56a350790e2a9715eefc7dad662a9d8e8a472363aa71ef18d",
+      "agent_timeout_sec": 900.0,
+      "verifier_timeout_sec": 900.0,
+      "oracle_reward": 1.0,
+      "oracle_exec_sec": 0.35,
+      "oracle_verifier_sec": 27.35
+    },
+    {
+      "task_name": "write-compressor",
+      "category": "software-engineering",
+      "difficulty": "hard",
+      "tags": [
+        "coding"
+      ],
+      "task_checksum": "1b2f5f4e1df7950c0bfc0f9e1c2cc75072a0d6fe22b74755469d87bfeb3a57c0",
+      "docker_image": "alexgshaw/write-compressor:20251031",
+      "image_digest": "alexgshaw/write-compressor@sha256:3618e1f8a997b437c09cd3dbaac736705809c05f6f12f584b65722175970ebe1",
+      "agent_timeout_sec": 900.0,
+      "verifier_timeout_sec": 900.0,
+      "oracle_reward": 1.0,
+      "oracle_exec_sec": 37.23,
+      "oracle_verifier_sec": 33.64
+    },
+    {
+      "task_name": "fix-code-vulnerability",
+      "category": "security",
+      "difficulty": "hard",
+      "tags": [
+        "security",
+        "code-vulnerability",
+        "common-weakness-enumeration"
+      ],
+      "task_checksum": "13c4e35adbd7e55707f273aabd8f4108672f0fb790c96af543fbcbdcc977b119",
+      "docker_image": "alexgshaw/fix-code-vulnerability:20251031",
+      "image_digest": "alexgshaw/fix-code-vulnerability@sha256:cac325252991f823713b2d0441502972901dd782bd67f66c03d9b1e410dac5c0",
+      "agent_timeout_sec": 900.0,
+      "verifier_timeout_sec": 900.0,
+      "oracle_reward": 1.0,
+      "oracle_exec_sec": 0.43,
+      "oracle_verifier_sec": 4.04
+    },
+    {
+      "task_name": "password-recovery",
+      "category": "security",
+      "difficulty": "hard",
+      "tags": [
+        "system",
+        "file-operations",
+        "troubleshooting"
+      ],
+      "task_checksum": "55e4df1aaefa8c3b2910a6a19ada0187b55ebf29358a05b22d52716029817cdb",
+      "docker_image": "alexgshaw/password-recovery:20251031",
+      "image_digest": "alexgshaw/password-recovery@sha256:15fcd84bf3b06270ee148211cc6da6599b13ec2f41ac1d0894cf75c2225872ee",
+      "agent_timeout_sec": 900.0,
+      "verifier_timeout_sec": 900.0,
+      "oracle_reward": 1.0,
+      "oracle_exec_sec": 0.79,
+      "oracle_verifier_sec": 21.1
+    },
+    {
+      "task_name": "custom-memory-heap-crash",
+      "category": "debugging",
+      "difficulty": "medium",
+      "tags": [
+        "cpp",
+        "memory-management",
+        "debugging"
+      ],
+      "task_checksum": "fba0e3be977223b1f8c182da8411663258f83b3563dd5dcd12beae87762ccabf",
+      "docker_image": "alexgshaw/custom-memory-heap-crash:20251031",
+      "image_digest": "alexgshaw/custom-memory-heap-crash@sha256:1895d7d6240d5fb2ec774d6bfdd1057d170f8d199c15c582e4585d3c63802557",
+      "agent_timeout_sec": 1800.0,
+      "verifier_timeout_sec": 1800.0,
+      "oracle_reward": 1.0,
+      "oracle_exec_sec": 6.09,
+      "oracle_verifier_sec": 30.11
+    },
+    {
+      "task_name": "sqlite-db-truncate",
+      "category": "debugging",
+      "difficulty": "medium",
+      "tags": [
+        "file-operations"
+      ],
+      "task_checksum": "2346f11dbe5b7bad30e9a9bcb27e5276a73f324d62c452d898e4ce0e472583b1",
+      "docker_image": "alexgshaw/sqlite-db-truncate:20251031",
+      "image_digest": "alexgshaw/sqlite-db-truncate@sha256:aabac93c93bd1f310e6a6fb893911d7735026ed18491c72133c9196a09092ca4",
+      "agent_timeout_sec": 900.0,
+      "verifier_timeout_sec": 900.0,
+      "oracle_reward": 1.0,
+      "oracle_exec_sec": 0.42,
+      "oracle_verifier_sec": 13.44
+    },
+    {
+      "task_name": "configure-git-webserver",
+      "category": "system-administration",
+      "difficulty": "hard",
+      "tags": [
+        "system",
+        "version-control",
+        "web"
+      ],
+      "task_checksum": "3ebefab7ff093813f99af237de90b1ed73363a4eb42ea8a17096939922a16bcf",
+      "docker_image": "alexgshaw/configure-git-webserver:20251031",
+      "image_digest": "alexgshaw/configure-git-webserver@sha256:9e48389b917fd4650dda1f64406bd7198bbf20dc1c6b0e5c4d81a3c16369f88c",
+      "agent_timeout_sec": 900.0,
+      "verifier_timeout_sec": 900.0,
+      "oracle_reward": 1.0,
+      "oracle_exec_sec": 47.11,
+      "oracle_verifier_sec": 29.75
+    },
+    {
+      "task_name": "sqlite-with-gcov",
+      "category": "system-administration",
+      "difficulty": "medium",
+      "tags": [
+        "software-installation",
+        "system"
+      ],
+      "task_checksum": "5901f1d2fc3b9b97ab1b215461175a59f0568e224b67caa6f4cbbc38f6f33a04",
+      "docker_image": "alexgshaw/sqlite-with-gcov:20251031",
+      "image_digest": "alexgshaw/sqlite-with-gcov@sha256:f986820b00c74ce75db7288719d364df313fde7c7917bea6eb6352a08431a89f",
+      "agent_timeout_sec": 900.0,
+      "verifier_timeout_sec": 900.0,
+      "oracle_reward": 1.0,
+      "oracle_exec_sec": 60.75,
+      "oracle_verifier_sec": 28.95
+    },
+    {
+      "task_name": "nginx-request-logging",
+      "category": "system-administration",
+      "difficulty": "medium",
+      "tags": [
+        "web-server"
+      ],
+      "task_checksum": "86a8bd681301002456da831adfae62fa7a538e8187d654e11335e92b81b0c2b3",
+      "docker_image": "alexgshaw/nginx-request-logging:20251031",
+      "image_digest": "alexgshaw/nginx-request-logging@sha256:693e64431a0dbf45952e8b91a298d54fd60247e501c6623fb8fa3ebc07fc3d3d",
+      "agent_timeout_sec": 900.0,
+      "verifier_timeout_sec": 900.0,
+      "oracle_reward": 1.0,
+      "oracle_exec_sec": 8.63,
+      "oracle_verifier_sec": 12.22
+    }
+  ]
+}

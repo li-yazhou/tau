@@ -38,6 +38,12 @@ sessions/
 .bun/
 tmp/
 
+# Python (Harbor integration)
+__pycache__/
+*.pyc
+*.egg-info/
+.pytest_cache/
+
 # OS & Editors
 .DS_Store
 Thumbs.db

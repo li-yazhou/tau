@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "harbor-agent-tau"
+version = "0.3.0"
+description = "Thin Harbor BaseInstalledAgent adapter and native ATIF v2.0 exporter for Tau"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "atif>=2.0.0",
+    "harbor>=0.30.0",
+]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["harbor_agent_tau*"]

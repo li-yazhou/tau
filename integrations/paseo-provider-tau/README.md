@@ -56,4 +56,4 @@ Environment variables:
 
 You can also override `agents.providers.tau.command` directly in `~/.paseo/config.json`.
 
-See [docs/features/261204-paseo-acp-integration.md](../../docs/features/261204-paseo-acp-integration.md) and [docs/features/261209-cli-acp-remote-mcp.md](../../docs/features/261209-cli-acp-remote-mcp.md) for the ACP protocol design details.
+See [docs/architecture.md](../../docs/architecture.md) and [packages/cli/src/surfaces/acp.ts](../../packages/cli/src/surfaces/acp.ts) for the ACP protocol architecture and implementation.

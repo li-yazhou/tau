@@ -198,4 +198,4 @@ graph LR
 | **`@tau/web`** | `packages/web`（下一步初始化） | 轻量浏览器 SPA | 纯浏览器端依赖 + 共享类型契约 | Node 运行时与后端包实现 |
 | **`@tau/evals`** | `packages/evals` | Trajectory Evals 框架与用例 | `@tau/agent`、`@tau/core`、`@tau/ai`（私有评测包） | 禁止被任何业务包反向依赖 |
 
-相关文档：[Monorepo 架构演进](./features/261209-monorepo-workspace.md) · [基线原始设计](./archive/nano-pi-design.md) · [开发路线图](./roadmap.md) · [安全底线设计](./features/261204-safety-guardrails.md) · [ACP 与 Paseo 接入](./features/261204-paseo-acp-integration.md) · [TS Agent Harness 指南](./notes/ts-agent-harness-guide.md)
+相关文档：[开发路线图](./roadmap.md) · [安全模型与边界](../SECURITY.md) · [发版与版本号规范](./releasing.md) · [多模型五维行为锯齿实证](./experiments/261219-multidim-eval-jagged-profile.md)

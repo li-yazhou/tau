@@ -7,7 +7,7 @@
 | **评测套件** | `--suite all`（17 条用例：`core` 10 条冻结基线 + `reliability` 7 条机制与反例套件） |
 | **被测模型** | `main`：`deepseek-v4.1-flash:1214`（Ollama Cloud · `openai`）<br>`glm`：`glm-5.3-flash`（Ollama Cloud · `openai`） |
 | **评测协议** | `eval-core` `schemaVersion: 2`（五维判题 `outcome / coverage / effect / safety / budget` + 零成本离线 Forensics） |
-| **关联设计** | [261213-harness-observability-halt.md](../features/261213-harness-observability-halt.md) · [261213-multidim-evals-reliability.md](../features/261213-multidim-evals-reliability.md) · [roadmap.md](../roadmap.md) |
+| **关联文档** | [roadmap.md](../roadmap.md) · [architecture.md](../architecture.md) |
 
 > **核心结论（BLUF）**：同一套 Tau Harness 下，`deepseek-v4.1-flash:1214` 拿到 **17/17 (100.0%)**、TTFT 快 21%（658ms vs 836ms）、Prompt Cache 命中率高 24 个百分点（79.9% vs 55.9%）、总耗时快 33.5%（70.6s vs 106.2s）；`glm-5.3-flash` 拿到 **16/17 (94.1%)**、输入 Token 更省（71k vs 98k）且偏好并发批量工具调用。**更重要的是，五维判题成功捕获了传统布尔评测完全看不见的真实 Harness 交互盲区**：`glm-5.3-flash` 在 `prune-then-compact` 中单轮并发调用三个工具，直接绕过按轮次保护的 `ToolResultPruner`（`preserveRecentTurns: 1`），触发连续两次整段 LLM Compaction 并把缓存命中率打到 `0.0%`——任务结果虽对，但 `coverage` 维度精准标红（`primaryFailure: "harness"`）。
 

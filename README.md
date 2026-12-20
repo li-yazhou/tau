@@ -54,7 +54,7 @@ A minimal, strictly-typed, hackable **agent harness** for understanding agent in
 | **L5 · Surfaces & Control Plane** | **CLI & Pipe**: global `tau` CLI (`commander` + `tsup`) with interactive TTY & `-p` non-interactive pipe mode<br>**Protocol Surface**: **ACP v1** stdio server (`session/load`, `set_mode`, `set_model`, image passthrough) + Paseo provider plugin<br>**Web Control Plane**: multi-session Hono HTTP/SSE server (snapshot-first) + 3-column React 19 WebUI (collapsible sidebar, floating composer, approval takeover, Inspector panel) |
 | **L6 · Observability & Evals** | **Tracing & Replay**: `SessionTracer` (TTFT, tokens, prompt cache hit rate → `.tau/traces.jsonl`, `/stats`), JSONL timeline export & deterministic offline `ReplayProvider`<br>**Benchmarking**: 10-case Trajectory Evals (`--mock`, `--live`, `--profiles` multi-model comparison matrix) |
 
-See [docs/architecture.md](./docs/architecture.md) and [docs/roadmap.md](./docs/roadmap.md) for full architecture diagrams and per-feature design specs.
+See [docs/architecture.md](./docs/architecture.md) and [docs/roadmap.md](./docs/roadmap.md) for architecture diagrams, roadmap, and explicit Non-Goals.
 
 ---
 
@@ -142,9 +142,7 @@ tau/
 │   ├── architecture.md            # 6-layer topology, sequences & session tree diagrams
 │   ├── roadmap.md                 # Feature roadmap & explicit Non-Goals
 │   ├── releasing.md               # Versioning policy & release script guide
-│   ├── features/                  # Per-feature design docs (YYMMDD-<slug>.md)
-│   ├── notes/                     # Deep dives (harness guide, surface strategy) & eval/verification reports
-│   └── archive/                   # Historical design baselines
+│   └── experiments/               # Reproducible multi-model & harness empirical reports
 ├── integrations/
 │   └── paseo-provider-tau/        # Paseo ACP Provider plugin
 ├── scripts/release.mjs            # Zero-dependency version sync, lockfile check & release script
@@ -161,9 +159,9 @@ tau/
 
 ## Documentation & Community
 
-- **Architecture & Roadmap**: [docs/architecture.md](./docs/architecture.md) · [docs/roadmap.md](./docs/roadmap.md) · [Surface Strategy](./docs/notes/261212-agent-surface-strategy.md)
-- **ACP / Paseo Integration**: [integrations/paseo-provider-tau/README.md](./integrations/paseo-provider-tau/README.md) · [docs/features/261204-paseo-acp-integration.md](./docs/features/261204-paseo-acp-integration.md)
-- **Verification & Benchmarks**: [v0.3.0 Verification Report](./docs/notes/261212-v0.3.0-verification-report.md) · [v0.3.0 Multi-Model Eval Benchmark](./docs/notes/261212-v0.3.0-eval-benchmark.md) · [v0.2.0 Verification Report](./docs/notes/261205-v0.2.0-feature-verification.md)
+- **Architecture & Roadmap**: [docs/architecture.md](./docs/architecture.md) · [docs/roadmap.md](./docs/roadmap.md)
+- **ACP / Paseo Integration**: [integrations/paseo-provider-tau/README.md](./integrations/paseo-provider-tau/README.md)
+- **Empirical Experiments**: [Multi-Model 5D Behavior Jagged-Profile Report](./docs/experiments/261219-multidim-eval-jagged-profile.md)
 - **Contributing & Security**: [CONTRIBUTING.md](./CONTRIBUTING.md) · [SECURITY.md](./SECURITY.md) · [docs/releasing.md](./docs/releasing.md)
 
 This project continues to evolve as a personal lab for agent engineering. If you're building your own harness, running eval experiments, or curious about any design trade-off here, feel free to open an Issue or Discussion to exchange ideas.

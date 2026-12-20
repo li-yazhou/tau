@@ -9,25 +9,25 @@
 - **项目名称**：Tau（$\tau = 2\pi$，the full loop），由学习原型 `nano-pi` 演进而来，定位为**面向个人“学习沉淀 + 实战干活”的高度定制化 TypeScript Agent Harness**。
 - **已完成基线**：
   - **核心 Harness 基座（`v0.1.0` 里程碑）**：OpenAI-compatible SSE 适配、核心 `TauAgent` 循环与队列控制面、四件套工具、JSONL 树状持久化与摘要压缩、插件钩子、终端 CLI 与 Headless HTTP/SSE 调试台。
-  - **安全底线与纵深防御（P0 生命线）**：内核级 Fail-Closed 分级策略（L0/L1/L2/L3）、物理删除绝对红线、写前自动快照（`.tau/backups/`）、`realpath` 防符号链接逃逸与 macOS `SeatbeltExecutor`（见 [docs/features/261204-safety-guardrails.md](docs/features/261204-safety-guardrails.md)）。
-  - **审批体验优化与会话级授权**：`[y/s/N]` 内存级 `SessionGrantStore`（对齐 ACP 权限语义，`/grants` 查看与撤销）+ 引号感知的 L0 纯只读管道精准扩容（见 [docs/features/261204-approval-ux-session-grants.md](docs/features/261204-approval-ux-session-grants.md)）。
-  - **ACP Surface 与 Paseo 接入（MVP）**：标准 JSON-RPC 2.0 ACP v1 stdio Surface（`packages/cli/src/surfaces/acp.ts`、`pnpm acp`）与 Paseo Provider 插件（`integrations/paseo-provider-tau/`，基于 `runAcpProvider`，见 [docs/features/261204-paseo-acp-integration.md](docs/features/261204-paseo-acp-integration.md)）。
-  - **联网搜索与网页抓取工具**：可插拔 DeepSeek / Ollama `WebSearchProvider` 与 `web_search` / `web_fetch`（L2 审批、SSRF 拦截、防 Prompt Injection 包装，见 [docs/features/261205-web-search-tools.md](docs/features/261205-web-search-tools.md)）。
-  - **动态插件加载、Skills 渐进式披露与项目记忆**：可逆热加载 `.tau/extensions/`、`SKILL.md` 渐进式披露与 `load_skill`（L0 只读）、`AGENTS.md`/`TAU.md` 自动发现与 `.tau/memory.md`（见 [docs/features/261204-extensions-skills-memory.md](docs/features/261204-extensions-skills-memory.md)）。
-  - **极简 stdio MCP 客户端**：零重型依赖 `stdio` JSON-RPC 2.0 MCP 客户端（`packages/agent/src/mcp/`）、`rawInputSchema` 透传、`.tau/mcp.json` 与 ACP `mcpServers` 桥接（L2 审批 + 优雅关闭，见 [docs/features/261204-stdio-mcp-client.md](docs/features/261204-stdio-mcp-client.md)）。
-  - **只读检索、输出外部化、韧性护栏与子 Agent 并发**：`glob`/`grep` 只读检索、超长输出落盘 `.tau/outputs/`、`RetryingProvider` 指数退避重试、`DoomLoopDetector` 熔断、相邻只读并发批次与 `delegate_explore` 只读子 Agent（见 [docs/features/261204-retrieval-resilience-subagent.md](docs/features/261204-retrieval-resilience-subagent.md)）。
-  - **多会话控制面、异步审批与 Docker 沙箱扩展**：跨平台 `DockerExecutor`（`TAU_SANDBOX=docker`）、`SessionManager` 多会话隔离、`ApprovalCoordinator` 异步审批挂起恢复与新版 Headless SSE Control Plane（见 [docs/features/261204-control-plane-sandbox.md](docs/features/261204-control-plane-sandbox.md)）。
-  - **可观测性、离线回放与 Trajectory Evals（`v0.2.0` 六层闭环收官）**：`SessionTracer`（TTFT/Token/Cache 命中率 + `.tau/traces.jsonl` + CLI `/stats`）、JSONL 时间线与确定性离线 `ReplayProvider`、`packages/evals/` Trajectory Evals 框架（`pnpm eval` / `pnpm eval:live`，见 [docs/features/261204-observability-evals.md](docs/features/261204-observability-evals.md)），以及 `packages/core/src/version.ts`（读取根 `package.json`）版本号单源与 `scripts/release.mjs` 发版脚本。
-  - **`pi` 风格 Monorepo（`v0.3.0`）**：`@tau/ai` → `@tau/core` → `@tau/agent` → `@tau/cli` 严格单向依赖 + 私有 `@tau/evals` / `@tau/web`，TS Project References（`tsc -b`）编译期锁死分层（见 [docs/features/261209-monorepo-workspace.md](docs/features/261209-monorepo-workspace.md)）。
-  - **轻量 WebUI 与 Snapshot-First 控制面（`v0.3.0`）**：Hono 控制面、首帧 `snapshot` 持久 SSE、统一 Unified Diff 审批与 Vite + React 19 的 `@tau/web`（见 [docs/features/261209-lightweight-webui.md](docs/features/261209-lightweight-webui.md)）。
-  - **多模型底座、配置体系与多模态（`v0.3.0`）**：`PiAiProvider`（`pi-ai`）、分层 `.tau/config.json` 多 Profile 与 `/model` 切换、`explore`/`compact` 模型路由、内容寻址图片附件（见 [docs/features/261209-multi-model-multimodal.md](docs/features/261209-multi-model-multimodal.md)）。
-  - **安全护栏二期与交互模式（`v0.3.0`）**：WASM Bash AST 语义审查、Diff 预览与 `/undo`、`code`/`plan` 模式、`todo_write` / `ask_user`（见 [docs/features/261209-security-v2-plan-mode.md](docs/features/261209-security-v2-plan-mode.md)）。
-  - **上下文工程深化与工具提质（`v0.3.0`）**：Prompt-Cache 友好 `ToolResultPruner`、`/context` 预算透视（CLI + Server + WebUI）、`tinyglobby` + `ignore` 嵌套 `.gitignore`、`web_fetch` 本地 Readability/Markdown 清洗与 DNS/重定向 SSRF 加固（见 [docs/features/261209-context-engineering-v2.md](docs/features/261209-context-engineering-v2.md)）。
-  - **全局 CLI 产品化、ACP 二期与 Remote MCP（`v0.3.0`）**：`commander` + `tsup` 全局 `tau` 二进制（`packages/cli/dist-bin/tau.mjs`）与 `-p` 非交互管道模式、`jiti` 动态 `.ts` 扩展热加载、ACP `session/load`/`set_mode`/`set_model`/`available_commands_update`/图片透传，以及 `@modelcontextprotocol/sdk` Streamable HTTP/SSE Remote MCP（含 `resources`/`prompts` 与 L2 Fail-Closed 审批，见 [docs/features/261209-cli-acp-remote-mcp.md](docs/features/261209-cli-acp-remote-mcp.md)）。
-  - **扩展契约精炼与 Evals 多模型基准台（`v0.3.0` 质量收官）**：全链路结构化 `TauError`、`ExtensionAPI` 的 `registerCommand` 与 Prompt-Cache 友好 `registerContextProvider`（CLI / ACP / Server 接入）、10 场景 Trajectory Evals 与 `--profiles` 多模型矩阵对比报表（见 [docs/features/261209-extensions-evals-benchmark.md](docs/features/261209-extensions-evals-benchmark.md)）。
-  - **WebUI 布局与交互体验改版升级（`v0.3.0`）**：对齐 DeepSeek Harness 三栏范式与表面层级（纯白画布 + `#F9FAFB` 可折叠图标轨/拖拽调宽侧栏、极简 `TopBar` + 右侧三 Tab `InspectorPanel`、悬浮 `Composer` + `TodoDock` / `StatusDock` + Hero 居中态、审批 Takeover 与 `DisclosureRow` 过程流，见 [docs/features/261212-webui-layout-redesign.md](docs/features/261212-webui-layout-redesign.md)）。
-- **当前状态**：`v0.3.0` 已正式发布并推送 Tag（CI 全绿：23 文件 144 测试 + 10/10 离线 Trajectory Evals + CLI & WebUI 构建门禁）。在具备完整 Agent 基础能力后，Tau 不追求做大而全的通用 Agent，下一阶段聚焦**白盒、可验证、可持续迭代的 Agent Harness**（Agent Harness × 场景化 Agent Eval × 服务于 Harness 持续迭代的 Self-Evolution / Model-Adaptive Harness），先推进第一批「内核纠偏与可信评测底座」（见 [docs/features/261213-harness-observability-halt.md](docs/features/261213-harness-observability-halt.md) 与 [docs/features/261213-multidim-evals-reliability.md](docs/features/261213-multidim-evals-reliability.md)）。
-- **特性路线图**：[docs/roadmap.md](docs/roadmap.md) 首轮规划的 L1–L6（`v0.2.1`）及新一轮 **`v0.3.0` 全景蓝图**已全部收官（**✅ 5 包 `pi` 风格 Monorepo 架构演进** → **✅ 轻量自建 WebUI 与 Snapshot-First 控制面** → **✅ 多模型底座（`pi-ai`）、配置体系与多模态输入** → **✅ 安全护栏二期与交互模式（Bash AST / Diff & Undo / Plan Mode / `todo_write` / `ask_user`）** → **✅ 上下文 Pruner、`/context` 与工具提质** → **✅ 全局 `tau` CLI / ACP 二期 / Remote MCP** → **⏸️ `pi-tui` 交互终端（暂缓，单主前端策略）** → **✅ 扩展契约与 Evals 多模型基准台**）。Surface 策略收敛为“Protocol-First + Web 主前端 + 轻量 CLI/`-p` 底座 + ACP 接入 Paseo / Orca”（`pi-tui` 与 Electron 桌面端均保持 `⏸️ 暂缓`，分别留档于 [docs/features/261209-pi-tui-surface.md](docs/features/261209-pi-tui-surface.md) 与 [docs/features/261203-electron-desktop-surface.md](docs/features/261203-electron-desktop-surface.md)）。
+  - **安全底线与纵深防御（P0 生命线）**：内核级 Fail-Closed 分级策略（L0/L1/L2/L3）、物理删除绝对红线、写前自动快照（`.tau/backups/`）、`realpath` 防符号链接逃逸与 macOS `SeatbeltExecutor`（安全边界详见 [SECURITY.md](SECURITY.md)）。
+  - **审批体验优化与会话级授权**：`[y/s/N]` 内存级 `SessionGrantStore`（对齐 ACP 权限语义，`/grants` 查看与撤销）+ 引号感知的 L0 纯只读管道精准扩容。
+  - **ACP Surface 与 Paseo 接入（MVP）**：标准 JSON-RPC 2.0 ACP v1 stdio Surface（`packages/cli/src/surfaces/acp.ts`、`pnpm acp`）与 Paseo Provider 插件（`integrations/paseo-provider-tau/`，基于 `runAcpProvider`）。
+  - **联网搜索与网页抓取工具**：可插拔 DeepSeek / Ollama `WebSearchProvider` 与 `web_search` / `web_fetch`（L2 审批、SSRF 拦截、防 Prompt Injection 包装）。
+  - **动态插件加载、Skills 渐进式披露与项目记忆**：可逆热加载 `.tau/extensions/`、`SKILL.md` 渐进式披露与 `load_skill`（L0 只读）、`AGENTS.md`/`TAU.md` 自动发现与 `.tau/memory.md`。
+  - **极简 stdio MCP 客户端**：零重型依赖 `stdio` JSON-RPC 2.0 MCP 客户端（`packages/agent/src/mcp/`）、`rawInputSchema` 透传、`.tau/mcp.json` 与 ACP `mcpServers` 桥接（L2 审批 + 优雅关闭）。
+  - **只读检索、输出外部化、韧性护栏与子 Agent 并发**：`glob`/`grep` 只读检索、超长输出落盘 `.tau/outputs/`、`RetryingProvider` 指数退避重试、`DoomLoopDetector` 熔断、相邻只读并发批次与 `delegate_explore` 只读子 Agent。
+  - **多会话控制面、异步审批与 Docker 沙箱扩展**：跨平台 `DockerExecutor`（`TAU_SANDBOX=docker`）、`SessionManager` 多会话隔离、`ApprovalCoordinator` 异步审批挂起恢复与新版 Headless SSE Control Plane。
+  - **可观测性、离线回放与 Trajectory Evals（`v0.2.0` 六层闭环收官）**：`SessionTracer`（TTFT/Token/Cache 命中率 + `.tau/traces.jsonl` + CLI `/stats`）、JSONL 时间线与确定性离线 `ReplayProvider`、`packages/evals/` Trajectory Evals 框架（`pnpm eval` / `pnpm eval:live`），以及 `packages/core/src/version.ts`（读取根 `package.json`）版本号单源与 `scripts/release.mjs` 发版脚本。
+  - **`pi` 风格 Monorepo（`v0.3.0`）**：`@tau/ai` → `@tau/core` → `@tau/agent` → `@tau/cli` 严格单向依赖 + 私有 `@tau/evals` / `@tau/web` / `@tau/forensics`，TS Project References（`tsc -b`）编译期锁死分层。
+  - **轻量 WebUI 与 Snapshot-First 控制面（`v0.3.0`）**：Hono 控制面、首帧 `snapshot` 持久 SSE、统一 Unified Diff 审批与 Vite + React 19 的 `@tau/web`。
+  - **多模型底座、配置体系与多模态（`v0.3.0`）**：`PiAiProvider`（`pi-ai`）、分层 `.tau/config.json` 多 Profile 与 `/model` 切换、`explore`/`compact` 模型路由、内容寻址图片附件。
+  - **安全护栏二期与交互模式（`v0.3.0`）**：WASM Bash AST 语义审查、Diff 预览与 `/undo`、`code`/`plan` 模式、`todo_write` / `ask_user`。
+  - **上下文工程深化与工具提质（`v0.3.0`）**：Prompt-Cache 友好 `ToolResultPruner`、`/context` 预算透视（CLI + Server + WebUI）、`tinyglobby` + `ignore` 嵌套 `.gitignore`、`web_fetch` 本地 Readability/Markdown 清洗与 DNS/重定向 SSRF 加固。
+  - **全局 CLI 产品化、ACP 二期与 Remote MCP（`v0.3.0`）**：`commander` + `tsup` 全局 `tau` 二进制（`packages/cli/dist-bin/tau.mjs`）与 `-p` 非交互管道模式、`jiti` 动态 `.ts` 扩展热加载、ACP `session/load`/`set_mode`/`set_model`/`available_commands_update`/图片透传，以及 `@modelcontextprotocol/sdk` Streamable HTTP/SSE Remote MCP（含 `resources`/`prompts` 与 L2 Fail-Closed 审批）。
+  - **扩展契约精炼与 Evals 多模型基准台（`v0.3.0` 质量收官）**：全链路结构化 `TauError`、`ExtensionAPI` 的 `registerCommand` 与 Prompt-Cache 友好 `registerContextProvider`（CLI / ACP / Server 接入）、10 场景 Trajectory Evals 与 `--profiles` 多模型矩阵对比报表。
+  - **WebUI 布局与交互体验改版升级（`v0.3.0`）**：对齐 DeepSeek Harness 三栏范式与表面层级（纯白画布 + `#F9FAFB` 可折叠图标轨/拖拽调宽侧栏、极简 `TopBar` + 右侧三 Tab `InspectorPanel`、悬浮 `Composer` + `TodoDock` / `StatusDock` + Hero 居中态、审批 Takeover 与 `DisclosureRow` 过程流）。
+- **当前状态**：`v0.3.0` 已正式发布并推送 Tag。在具备完整 Agent 基础能力后，Tau 不追求做大而全的通用 Agent，下一阶段聚焦**白盒、可验证、可持续迭代的 Agent Harness**（Agent Harness × 场景化 Agent Eval × 服务于 Harness 持续迭代的 Self-Evolution / Model-Adaptive Harness），已完成第一批「内核纠偏与可信评测底座」（熔断即时止派 / 空摘要保护 / `onDecision` 机制可观测性、五维分拆判题 `eval-core` 与 `reliability` 套件，实证报告见 [docs/experiments/261219-multidim-eval-jagged-profile.md](docs/experiments/261219-multidim-eval-jagged-profile.md)），并新增 Harbor 适配器（`integrations/harbor-agent-tau/`）与离线 ATIF v2.0 法医包（`packages/forensics/`）。
+- **特性路线图**：[docs/roadmap.md](docs/roadmap.md) 首轮规划的 L1–L6（`v0.2.1`）及新一轮 **`v0.3.0` 全景蓝图**已全部收官。Surface 策略收敛为“Protocol-First + Web 主前端 + 轻量 CLI/`-p` 底座 + ACP 接入 Paseo / Orca”（`pi-tui` 与 Electron 桌面端均保持 `⏸️ 暂缓`）。
 
 ---
 
@@ -56,7 +56,7 @@
 
 - **单向分层与聚焦依赖策略**：严格遵守 [docs/architecture.md](docs/architecture.md) 中的依赖方向表——核心层（`@tau/core`：`packages/core/src/{core,security,session}/`）保持自研可控、只依赖抽象接口，不耦合具体厂商、存储、沙箱或 UI；外围层（协议适配、Web 控制面、轻量 WebUI、CLI/工具链）允许按需引入成熟、聚焦的轻量依赖，但禁止引入庞大第三方 Agent 编排框架。
 - **内核生产级质量基线**：核心层（`@tau/core`）按接近生产级工程标准设计而非玩具原型——避免隐式全局初始化导致的时序耦合与静默退化、确保异步挂起与 WASM/子进程资源零泄漏；先做健壮抽象，待代码量显著膨胀时再做取舍。
-- **安全底线红线（不可回归）**：任何文件修改/命令执行默认走 Fail-Closed 审批（未注入审批器即拒绝）、覆写前强制自动备份、物理删除（`rm` / `unlink` / `git clean` 等）永久硬禁、macOS 下默认启用 `SeatbeltExecutor` 锁死工作区写边界（详见 [docs/features/261204-safety-guardrails.md](docs/features/261204-safety-guardrails.md)）。
+- **安全底线红线（不可回归）**：任何文件修改/命令执行默认走 Fail-Closed 审批（未注入审批器即拒绝）、覆写前强制自动备份、物理删除（`rm` / `unlink` / `git clean` 等）永久硬禁、macOS 下默认启用 `SeatbeltExecutor` 锁死工作区写边界（详见 [SECURITY.md](SECURITY.md)）。
 - **明确不做（Non-Goals）**：
   1. 不做重型沙箱内核（Firecracker / 自研 seccomp / 容器编排集群），仅做轻量 `CommandExecutor` 包装。
   2. 不做完整 LSP 客户端集成。
@@ -89,8 +89,8 @@
 
 ## 5. 开发与提交流程
 
-- **文档组织约定**：路线图以特性为单位组织（不预设版本号或 Phase 编号）；中大型特性的详细设计、技术选型与暂缓评估均以 `YYMMDD-<slug>.md` 写入 `docs/features/` 并由 [docs/roadmap.md](docs/roadmap.md) 引用；可复现的对照实验与多模型行为锯齿体检报告放 `docs/experiments/`；学习笔记、架构调研与决策备忘放 `docs/notes/`；历史设计基线放 `docs/archive/`。
+- **文档组织约定**：保持公开仓库精炼——`docs/` 仅保留对外核心工程文档（[docs/architecture.md](docs/architecture.md)、[docs/roadmap.md](docs/roadmap.md)、[docs/releasing.md](docs/releasing.md)）与可复现的公开实证实验报告（`docs/experiments/`）；个人过程性特性设计稿、研发笔记与历史归档不纳入本仓库。
 - **工作节奏**：
-  1. **设计先落盘**：启动中大型特性前，先对齐待讨论项与取舍，并将采纳方案写入对应 `docs/features/YYMMDD-<slug>.md`（含备选对比与理由，便于日后追溯）；
-  2. **实现后复盘**：每完成一个特性，先跑通类型检查与测试，再同步更新 [docs/roadmap.md](docs/roadmap.md) 状态、在对应 `docs/features/` 文档中勾选实现清单并补齐「关键设计决策与取舍 / 落地模块与工程坑点」、在 [CHANGELOG.md](CHANGELOG.md) 的 `[Unreleased]` 区块记录摘要。
+  1. **设计先对齐**：启动中大型特性前，先对齐目标、边界与 Non-Goals，再分阶段实现与补齐单测；
+  2. **实现后复盘**：每完成一个特性，先跑通类型检查与全量测试，再同步更新 [docs/roadmap.md](docs/roadmap.md) 状态、[docs/architecture.md](docs/architecture.md) / 本文件（当架构边界或关键坑点变更时）以及 [CHANGELOG.md](CHANGELOG.md) 的 `[Unreleased]` 区块。
 - **Git 提交与发版纪律**：采用 Conventional Commits（如 `feat(acp): ...`、`fix:`、`docs:`），除非用户明确要求，不要擅自 `git commit` 或 `git push`。日常建议按特性小步推送 `main` 让 GitHub Actions CI 随时兜底；切版本发版前必须先确认 `main` 最新 CI 绿灯，再执行 `pnpm release` 打 Tag。

@@ -54,7 +54,7 @@
 | **L5 · 多端交互控制面** | **命令行与管道**：全局 `tau` CLI（交互 TTY + `-p` 非交互管道模式）<br>**开放协议接入**：标准 **ACP v1** stdio 服务（`session/load`、`set_mode`、`set_model`、图片透传）与 Paseo Provider 插件<br>**Web 控制面**：多会话 Hono HTTP/SSE 控制面（Snapshot-First）+ 三栏 React 19 WebUI（可折叠侧栏、悬浮输入区、审批 Takeover、右侧检视面板） |
 | **L6 · 可观测性与评测** | **追踪与回放**：`SessionTracer`（TTFT、Token、Prompt Cache 命中率 → `.tau/traces.jsonl`，`/stats`）、JSONL 时间线导出与离线确定性 `ReplayProvider`<br>**评测基准**：10 场景 Trajectory Evals（`--mock`、`--live` 与 `--profiles` 多模型矩阵对比报表） |
 
-完整架构图与各特性详细设计见 [docs/architecture.md](./docs/architecture.md) 与 [docs/roadmap.md](./docs/roadmap.md)。
+完整架构图、演进路线与 Non-Goals 见 [docs/architecture.md](./docs/architecture.md) 与 [docs/roadmap.md](./docs/roadmap.md)。
 
 ---
 
@@ -142,9 +142,7 @@ tau/
 │   ├── architecture.md            # 六层拓扑、时序与树状会话架构图
 │   ├── roadmap.md                 # 按特性组织的开发路线图总索引（含 Non-Goals）
 │   ├── releasing.md               # 版本号单源管控与发版指南
-│   ├── features/                  # 独立功能设计与技术选型（YYMMDD-<slug>.md）
-│   ├── notes/                     # 专题笔记（Harness 指南、前端选型决策）与实机验收/评测报告
-│   └── archive/                   # 历史设计基线归档
+│   └── experiments/               # 公开可复现的多模型与 Harness 实证实验报告
 ├── integrations/
 │   └── paseo-provider-tau/        # Paseo ACP Provider 插件
 ├── scripts/release.mjs            # 零依赖版本锁步、锁文件校验与发版脚本
@@ -161,9 +159,9 @@ tau/
 
 ## 文档导航与交流
 
-- **架构与路线图**：[docs/architecture.md](./docs/architecture.md) · [docs/roadmap.md](./docs/roadmap.md) · [交互前端选型与决策](./docs/notes/261212-agent-surface-strategy.md)
-- **ACP 与 Paseo 接入**：[integrations/paseo-provider-tau/README.md](./integrations/paseo-provider-tau/README.md) · [docs/features/261204-paseo-acp-integration.md](./docs/features/261204-paseo-acp-integration.md)
-- **实机验收与评测基准**：[v0.3.0 实机验收报告](./docs/notes/261212-v0.3.0-verification-report.md) · [v0.3.0 多模型 Eval 基准](./docs/notes/261212-v0.3.0-eval-benchmark.md) · [v0.2.0 实机验收记录](./docs/notes/261205-v0.2.0-feature-verification.md)
+- **架构与路线图**：[docs/architecture.md](./docs/architecture.md) · [docs/roadmap.md](./docs/roadmap.md)
+- **ACP 与 Paseo 接入**：[integrations/paseo-provider-tau/README.md](./integrations/paseo-provider-tau/README.md)
+- **实证实验报告**：[多模型五维行为锯齿体检报告](./docs/experiments/261219-multidim-eval-jagged-profile.md)
 - **开发与安全说明**：[CONTRIBUTING.md](./CONTRIBUTING.md) · [SECURITY.md](./SECURITY.md) · [docs/releasing.md](./docs/releasing.md)
 
 本项目作为个人 Agent 工程实验台长期维护演进。如果你也对 Agent Harness 底层设计、安全护栏、Eval 评测或定制个人 Agent 感兴趣，欢迎通过 Issue / Discussion 一起交流探讨。

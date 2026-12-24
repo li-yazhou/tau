@@ -7,6 +7,7 @@ import type { LLMProvider, LLMStreamEvent, LLMStreamParams, Message } from "@tau
 import {
   composeSystemPromptWithSections,
   defineTool,
+  estimateMessagesTokens,
   extractExistingExternalizedPath,
   formatContextBudgetReport,
   inspectContextBudget,
@@ -452,5 +453,230 @@ describe("inspectContextBudget & SystemPromptSections", () => {
     const proj2 = await pruner.project(nextTurn, { hardThresholdTokens: 1500 });
     expect(proj2.prunedThisPass).toBe(0);
     expect(proj2.messages[2]).toEqual(proj1.messages[2]);
+  });
+
+  it("excludes prior-turn unsent thinking from token estimates while counting active-turn thinking", () => {
+    const hugeThinking = "T".repeat(14_000); // ~4,000 tokens
+    const activeThinking = "A".repeat(3_500); // ~1,000 tokens
+    const messages: Message[] = [
+      { role: "user", timestamp: 1, content: [{ type: "text", text: "Turn 1" }] },
+      {
+        role: "assistant",
+        model: "deepseek",
+        timestamp: 2,
+        content: [
+          { type: "thinking", thinking: hugeThinking },
+          { type: "text", text: "Done 1" },
+        ],
+      },
+      { role: "user", timestamp: 3, content: [{ type: "text", text: "Turn 2" }] },
+      {
+        role: "assistant",
+        model: "deepseek",
+        timestamp: 4,
+        content: [
+          { type: "thinking", thinking: activeThinking },
+          { type: "tool_use", id: "c1", name: "read", input: { path: "x" } },
+        ],
+      },
+      {
+        role: "user",
+        timestamp: 5,
+        content: [{ type: "tool_result", toolUseId: "c1", content: "ok", isError: false }],
+      },
+    ];
+
+    // Prior-turn 14K-char thinking is omitted; active-turn 3.5K-char thinking (~1000 tok) is counted
+    const estimated = estimateMessagesTokens(messages);
+    expect(estimated).toBeGreaterThanOrEqual(1000);
+    expect(estimated).toBeLessThan(1300);
+
+    const budget = inspectContextBudget({
+      systemPrompt: "sys",
+      tools: [],
+      messages,
+      contextWindow: 128_000,
+    });
+    const convSection = budget.sections.find((s) => s.key === "conversationText")!;
+    expect(convSection.tokens).toBeGreaterThanOrEqual(1000);
+    expect(convSection.tokens).toBeLessThan(1300);
+  });
+
+  it("applies hysteresis cooldown so irreducible high context does not thrash KV Cache every turn", async () => {
+    const pruner = new ToolResultPruner({
+      preserveRecentTurns: 2,
+      thresholdBytes: 512,
+      softThresholdTokens: 1_000,
+      rearmDeltaTokens: 5_000,
+    });
+
+    // Irreducible active-turn thinking (~2,000 tok) keeps context permanently above 1,000 soft threshold
+    const baseHistory: Message[] = [
+      { role: "user", timestamp: 1, content: [{ type: "text", text: "solve" }] },
+      {
+        role: "assistant",
+        model: "deepseek",
+        timestamp: 2,
+        content: [
+          { type: "thinking", thinking: "R".repeat(7_000) },
+          { type: "tool_use", id: "t1", name: "read", input: { path: "1" } },
+        ],
+      },
+      {
+        role: "user",
+        timestamp: 3,
+        content: [{ type: "tool_result", toolUseId: "t1", content: "1".repeat(2_000), isError: false }],
+      },
+      ...makeToolTurn("t2", "read", "2".repeat(2_000)),
+      ...makeToolTurn("t3", "read", "3".repeat(2_000)),
+    ];
+
+    // First pass crosses softThreshold -> prunes t1 and arms cooldown (~3,150 + 5,000 = ~8,150)
+    const p1 = await pruner.project(baseHistory);
+    expect(p1.prunedThisPass).toBe(1);
+
+    // Subsequent turn adds t4 (~570 tok): t2 slides out of preserveRecentTurns,
+    // but cooldown MUST block retroactive prefix rewrite to preserve KV Cache stability
+    const turn4: Message[] = [...baseHistory, ...makeToolTurn("t4", "read", "4".repeat(2_000))];
+    const p2 = await pruner.project(turn4);
+    expect(p2.prunedThisPass).toBe(0);
+    // Previously verbatim t2 remains byte-identical
+    const t2Block = p2.messages[4]!.content[0]!;
+    expect(t2Block.type === "tool_result" && t2Block.content).toBe("2".repeat(2_000));
+
+    // Another turn adds t5 (~570 tok): still under cooldown -> still zero prefix invalidations
+    const turn5: Message[] = [...turn4, ...makeToolTurn("t5", "read", "5".repeat(2_000))];
+    const p3 = await pruner.project(turn5);
+    expect(p3.prunedThisPass).toBe(0);
+  });
+
+  it("scales SessionCompactor and ToolResultPruner thresholds dynamically with contextWindow and switchModel", async () => {
+    const noopProvider: LLMProvider = {
+      name: "noop",
+      async *stream(): AsyncGenerator<LLMStreamEvent, void, void> {
+        yield {
+          type: "message_done",
+          message: { role: "assistant", model: "noop", timestamp: 1, content: [{ type: "text", text: "ok" }] },
+        };
+      },
+    };
+
+    const dynamicCompactor = new SessionCompactor({
+      provider: noopProvider,
+      model: "compact-model",
+    });
+    const pinnedCompactor = new SessionCompactor({
+      provider: noopProvider,
+      model: "compact-model",
+      maxEstimatedTokens: 5_000,
+    });
+
+    const agent = new TauAgent({
+      provider: noopProvider,
+      model: "m-128k",
+      contextWindow: 128_000,
+      systemPrompt: "sys",
+      compactor: dynamicCompactor,
+    });
+
+    // 128K window -> compactor 80% (102,400), pruner 72% (92,160)
+    expect(dynamicCompactor.getMaxEstimatedTokens()).toBe(102_400);
+    expect(agent.getPruner()?.getStats().softThresholdTokens).toBe(92_160);
+
+    // Switching to a 64K model keeps both compactor and pruner synchronized
+    await agent.switchModel({
+      provider: noopProvider,
+      model: "m-64k",
+      contextWindow: 64_000,
+      persist: false,
+    });
+    expect(dynamicCompactor.getMaxEstimatedTokens()).toBe(51_200);
+    expect(agent.getPruner()?.getStats().softThresholdTokens).toBe(46_080);
+
+    // Explicitly pinned compactor is never overridden by contextWindow sync
+    pinnedCompactor.updateMaxTokensFromContextWindow(200_000);
+    expect(pinnedCompactor.getMaxEstimatedTokens()).toBe(5_000);
+  });
+
+  it("triggers compaction when provider-reported usage.inputTokens exceeds threshold despite small char estimate", async () => {
+    let callCount = 0;
+    const provider: LLMProvider = {
+      name: "mock-usage",
+      async *stream(): AsyncGenerator<LLMStreamEvent, void, void> {
+        callCount += 1;
+        if (callCount === 1) {
+          yield {
+            type: "message_done",
+            message: {
+              role: "assistant",
+              model: "mock-usage",
+              timestamp: Date.now(),
+              // Server reports 12,000 real tokens even though text is short (e.g. dense tokenization)
+              usage: { inputTokens: 12_000, outputTokens: 20 },
+              content: [{ type: "tool_use", id: "u1", name: "ping", input: {} }],
+            },
+          };
+          return;
+        }
+        yield {
+          type: "message_done",
+          message: {
+            role: "assistant",
+            model: "mock-usage",
+            timestamp: Date.now(),
+            usage: { inputTokens: 500, outputTokens: 10 },
+            content: [{ type: "text", text: "done" }],
+          },
+        };
+      },
+    };
+
+    let compactCount = 0;
+    const compactProvider: LLMProvider = {
+      name: "compact",
+      async *stream(): AsyncGenerator<LLMStreamEvent, void, void> {
+        compactCount += 1;
+        yield { type: "text_delta", delta: "Compact summary" };
+        yield {
+          type: "message_done",
+          message: {
+            role: "assistant",
+            model: "compact",
+            timestamp: Date.now(),
+            content: [{ type: "text", text: "Compact summary" }],
+          },
+        };
+      },
+    };
+
+    const pingTool = defineTool({
+      name: "ping",
+      description: "Returns pong",
+      readOnly: true,
+      parameters: z.object({}),
+      async execute() {
+        return { content: "pong" };
+      },
+    });
+
+    const agent = new TauAgent({
+      provider,
+      model: "mock-usage",
+      systemPrompt: "sys",
+      tools: [pingTool],
+      pruner: false,
+      compactor: new SessionCompactor({
+        provider: compactProvider,
+        model: "compact",
+        maxEstimatedTokens: 10_000,
+      }),
+    });
+
+    for await (const _ev of agent.run("short prompt")) {
+      // drain
+    }
+
+    expect(callCount).toBe(2);
+    expect(compactCount).toBe(1);
   });
 });

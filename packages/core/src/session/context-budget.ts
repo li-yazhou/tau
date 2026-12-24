@@ -1,4 +1,4 @@
-import type { JSONSchemaToolDef, Message } from "@tau/ai";
+import { findActiveUserTurnStartIndex, type JSONSchemaToolDef, type Message } from "@tau/ai";
 import type { SessionTracer } from "../observability/tracer.js";
 import {
   estimateMessagesTokens,
@@ -72,17 +72,21 @@ function estimateConversationAndToolResultTokens(messages: readonly Message[]): 
   readonly conversationText: number;
   readonly toolResults: number;
 } {
+  const activeUserTurnStart = findActiveUserTurnStartIndex(messages);
   let conversationChars = 0;
   let toolResultChars = 0;
 
-  for (const msg of messages) {
+  for (let msgIndex = 0; msgIndex < messages.length; msgIndex++) {
+    const msg = messages[msgIndex]!;
     for (const block of msg.content) {
       switch (block.type) {
         case "text":
           conversationChars += block.text.length;
           break;
         case "thinking":
-          conversationChars += block.thinking.length;
+          if (msgIndex > activeUserTurnStart) {
+            conversationChars += block.thinking.length;
+          }
           break;
         case "tool_use":
           conversationChars += block.name.length + JSON.stringify(block.input).length;

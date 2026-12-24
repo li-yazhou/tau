@@ -1246,7 +1246,9 @@ export async function startTauHttpServer(
           createAskUserTool({ onAsk: onAskUser }),
         ],
         sessionStore,
-        compactor: createSurfaceCompactor(runtime.compactModel),
+        compactor: createSurfaceCompactor(runtime.compactModel, {
+          contextWindow: runtime.defaultModel.contextWindow,
+        }),
         pruner: {
           externalizer: createToolResultExternalizer(cwd),
         },

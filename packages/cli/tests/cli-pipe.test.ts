@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { PassThrough, Readable } from "node:stream";
 import { afterEach, describe, expect, it } from "vitest";
 import type { ContentBlock, TokenUsage } from "@tau/ai";
-import { ReplayProvider, TAU_VERSION } from "@tau/core";
+import { ReplayProvider, TAU_VERSION, defineTool } from "@tau/core";
+import { z } from "zod";
 import { createBashTool, LocalExecutor, readTool, writeTool } from "@tau/agent";
 import {
   composePipePrompt,
@@ -673,6 +674,101 @@ describe("Pipe prompt helpers and non-interactive `runPipePrompt`", () => {
       if (prevStateDir === undefined) delete process.env["TAU_STATE_DIR"];
       else process.env["TAU_STATE_DIR"] = prevStateDir;
     }
+  });
+
+  it("flushes --trace-out atomically after each turn so mid-run snapshots survive abrupt kills", async () => {
+    const cwd = makeTempDir("tau-pipe-inc-trace-");
+    const traceFile = join(makeTempDir("tau-pipe-inc-out-"), "tau-trace.json");
+
+    let observedMidRunSnapshot: {
+      stopReason: string;
+      turnsLength: number;
+      firstTurnThinking: string;
+    } | null = null;
+
+    const inspectTool = defineTool({
+      name: "inspect_trace",
+      description: "Checks on-disk trace artifact during execution",
+      readOnly: true,
+      parameters: z.object({ step: z.number() }),
+      async execute(args) {
+        if (args.step === 2) {
+          // Wait briefly for the async incremental flush from Turn 0 -> Turn 1 boundary
+          for (let attempt = 0; attempt < 20; attempt++) {
+            if (existsSync(traceFile)) {
+              const snap = JSON.parse(readFileSync(traceFile, "utf8")) as {
+                stopReason: string;
+                turns: Array<{ thinking: string }>;
+              };
+              if (snap.turns.length >= 1) {
+                observedMidRunSnapshot = {
+                  stopReason: snap.stopReason,
+                  turnsLength: snap.turns.length,
+                  firstTurnThinking: snap.turns[0]?.thinking ?? "",
+                };
+                break;
+              }
+            }
+            await new Promise((r) => setTimeout(r, 15));
+          }
+        }
+        return { content: `step-${args.step}-ok` };
+      },
+    });
+
+    const provider = new ReplayProvider([
+      assistantTurn(
+        [
+          { type: "thinking", thinking: "Turn 0 reasoning persisted incrementally" },
+          { type: "tool_use", id: "c1", name: "inspect_trace", input: { step: 1 } },
+        ],
+        { inputTokens: 100, outputTokens: 30 }
+      ),
+      assistantTurn(
+        [
+          { type: "thinking", thinking: "Turn 1 reasoning" },
+          { type: "tool_use", id: "c2", name: "inspect_trace", input: { step: 2 } },
+        ],
+        { inputTokens: 160, outputTokens: 25, cacheReadTokens: 90 }
+      ),
+      assistantTurn([{ type: "text", text: "All done" }], {
+        inputTokens: 220,
+        outputTokens: 15,
+        cacheReadTokens: 150,
+      }),
+    ]);
+
+    const out = createCaptureStream();
+    const err = createCaptureStream();
+    const res = await runPipePrompt({
+      prompt: "run two steps",
+      stdinText: "",
+      cwd,
+      outputFormat: "json",
+      traceOut: traceFile,
+      provider,
+      tools: [inspectTool],
+      stdout: out.stream,
+      stderr: err.stream,
+      skipExtensions: true,
+      skipMcp: true,
+    });
+
+    expect(res.ok).toBe(true);
+    expect(observedMidRunSnapshot).toEqual({
+      stopReason: "running",
+      turnsLength: 1,
+      firstTurnThinking: "Turn 0 reasoning persisted incrementally",
+    });
+
+    const finalArtifact = JSON.parse(readFileSync(traceFile, "utf8")) as {
+      stopReason: string;
+      ok: boolean;
+      turns: unknown[];
+    };
+    expect(finalArtifact.stopReason).toBe("completed");
+    expect(finalArtifact.ok).toBe(true);
+    expect(finalArtifact.turns).toHaveLength(3);
   });
 });
 

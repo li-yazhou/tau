@@ -93,7 +93,9 @@ export async function runInteractiveCli(options: InteractiveCliOptions = {}): Pr
   const baseSystemPrompt =
     "You are tau, a concise and pragmatic personal coding & learning assistant. You have access to read, glob, grep, write, edit, bash, and delegate_explore tools in the current workspace. Prefer glob/grep over bash for file and code search, use delegate_explore for broad read-only codebase investigations, inspect files before editing, keep changes minimal, and report results accurately. Safety policy: physical file deletion is permanently forbidden—never attempt rm, unlink, rmdir, or git clean; if a file needs to be deleted, instruct the user to delete it manually.";
 
-  const compactor = createSurfaceCompactor(runtime.compactModel);
+  const compactor = createSurfaceCompactor(runtime.compactModel, {
+    contextWindow: runtime.defaultModel.contextWindow,
+  });
   const tracer = new SessionTracer({
     sessionId: "cli",
     model: runtime.defaultModel.model,

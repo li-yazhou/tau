@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
+  findActiveUserTurnStartIndex,
   isTauError,
   TauError,
   type JSONSchemaToolDef,
@@ -9,12 +10,19 @@ import {
 } from "@tau/ai";
 import type { SessionEntry } from "./types.js";
 
+export const DEFAULT_COMPACTION_THRESHOLD_TOKENS = 24_000;
+export const DEFAULT_COMPACTION_WINDOW_RATIO = 0.8;
+
 export interface CompactorOptions {
   provider: LLMProvider;
   model: string;
   reasoningEffort?: ReasoningEffort;
-  /** Rough token threshold (~3.5 chars per token) before auto-compaction triggers */
+  /** Explicit rough token threshold before auto-compaction triggers (overrides `contextWindow * compactionRatio`) */
   maxEstimatedTokens?: number;
+  /** Optional model context window used to derive auto-compaction threshold when `maxEstimatedTokens` is omitted */
+  contextWindow?: number;
+  /** Fraction of `contextWindow` used as auto-compaction threshold (default: 0.80) */
+  compactionRatio?: number;
 }
 
 const COMPACTION_SYSTEM_PROMPT =
@@ -41,18 +49,25 @@ export function estimateToolsTokens(tools: readonly JSONSchemaToolDef[]): number
 }
 
 /**
- * Rough token estimator (~3.5 chars per token for mixed English/code, conservative for CJK).
+ * Rough token estimator (~3.5 chars per token for mixed English/code, conservative for CJK)
+ * aligned with wire serialization: `thinking` blocks are only counted within the active
+ * user turn (where `OpenAIProvider` replays `reasoning_content`), excluding prior user
+ * turns whose thinking is not sent over the wire.
  */
 export function estimateMessagesTokens(messages: readonly Message[]): number {
+  const activeUserTurnStart = findActiveUserTurnStartIndex(messages);
   let chars = 0;
-  for (const msg of messages) {
+  for (let msgIndex = 0; msgIndex < messages.length; msgIndex++) {
+    const msg = messages[msgIndex]!;
     for (const block of msg.content) {
       switch (block.type) {
         case "text":
           chars += block.text.length;
           break;
         case "thinking":
-          chars += block.thinking.length;
+          if (msgIndex > activeUserTurnStart) {
+            chars += block.thinking.length;
+          }
           break;
         case "tool_use":
           chars += block.name.length + JSON.stringify(block.input).length;
@@ -70,6 +85,17 @@ export function estimateMessagesTokens(messages: readonly Message[]): number {
   return Math.ceil(chars / 3.5);
 }
 
+function clampCompactionRatio(ratio: number | undefined): number {
+  if (ratio === undefined || !Number.isFinite(ratio)) {
+    return DEFAULT_COMPACTION_WINDOW_RATIO;
+  }
+  return Math.min(0.95, Math.max(0.1, ratio));
+}
+
+function deriveCompactionThreshold(contextWindow: number, ratio: number): number {
+  return Math.max(1024, Math.floor(Math.max(1024, Math.floor(contextWindow)) * ratio));
+}
+
 /**
  * Compacts long conversation histories by generating a summary entry (SessionEntry type: "compaction")
  * without deleting any historical nodes in the append-only tree.
@@ -77,13 +103,26 @@ export function estimateMessagesTokens(messages: readonly Message[]): number {
 export class SessionCompactor {
   private readonly provider: LLMProvider;
   private readonly model: string;
-  private readonly maxEstimatedTokens: number;
+  private maxEstimatedTokens: number;
+  private readonly hasExplicitMaxTokens: boolean;
+  private readonly compactionRatio: number;
   private readonly reasoningEffort?: ReasoningEffort;
 
   constructor(options: CompactorOptions) {
     this.provider = options.provider;
     this.model = options.model;
-    this.maxEstimatedTokens = options.maxEstimatedTokens ?? 24_000;
+    this.compactionRatio = clampCompactionRatio(options.compactionRatio);
+    this.hasExplicitMaxTokens = options.maxEstimatedTokens !== undefined;
+    if (options.maxEstimatedTokens !== undefined) {
+      this.maxEstimatedTokens = Math.max(1, Math.floor(options.maxEstimatedTokens));
+    } else if (options.contextWindow !== undefined) {
+      this.maxEstimatedTokens = deriveCompactionThreshold(
+        options.contextWindow,
+        this.compactionRatio
+      );
+    } else {
+      this.maxEstimatedTokens = DEFAULT_COMPACTION_THRESHOLD_TOKENS;
+    }
     if (options.reasoningEffort) {
       this.reasoningEffort = options.reasoningEffort;
     }
@@ -99,8 +138,26 @@ export class SessionCompactor {
     return this.maxEstimatedTokens;
   }
 
-  shouldCompact(messages: readonly Message[], extraTokens = 0): boolean {
-    return estimateMessagesTokens(messages) + extraTokens >= this.maxEstimatedTokens;
+  /**
+   * Synchronizes the compaction threshold with the active model's context window.
+   * No-op when caller explicitly pinned `maxEstimatedTokens` in constructor options.
+   */
+  updateMaxTokensFromContextWindow(contextWindow: number): void {
+    if (this.hasExplicitMaxTokens) return;
+    this.maxEstimatedTokens = deriveCompactionThreshold(contextWindow, this.compactionRatio);
+  }
+
+  shouldCompact(
+    messages: readonly Message[],
+    extraTokens = 0,
+    reportedTotalTokens?: number
+  ): boolean {
+    const estimatedTotal = estimateMessagesTokens(messages) + extraTokens;
+    const effectiveTotal =
+      reportedTotalTokens !== undefined && Number.isFinite(reportedTotalTokens)
+        ? Math.max(estimatedTotal, reportedTotalTokens)
+        : estimatedTotal;
+    return effectiveTotal >= this.maxEstimatedTokens;
   }
 
   async compact(params: {

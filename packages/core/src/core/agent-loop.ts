@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
+  findActiveUserTurnStartIndex,
   getTauErrorCode,
   TauError,
   type ContentBlock,
@@ -19,7 +20,7 @@ import type {
   SessionGrantReaderWriter,
 } from "../security/types.js";
 import type { SessionTracer } from "../observability/tracer.js";
-import type { SessionCompactor } from "../session/compactor.js";
+import { estimateMessagesTokens, type SessionCompactor } from "../session/compactor.js";
 import {
   inspectContextBudget,
   type ContextBudgetReport,
@@ -151,6 +152,11 @@ export class TauAgent implements AgentRuntime {
   private activeAbortController: AbortController | null = null;
   private lastExtensionSystemContext = "";
   private lastDecisionEmitter: DecisionRunEmitter | null = null;
+  private lastUsageAnchor: {
+    readonly inputTokens: number;
+    readonly messageCount: number;
+    readonly activeUserTurnStart: number;
+  } | null = null;
 
   constructor(config: AgentLoopConfig) {
     this.provider = config.provider;
@@ -171,6 +177,7 @@ export class TauAgent implements AgentRuntime {
     }
     if (config.compactor) {
       this.compactor = config.compactor;
+      this.compactor.updateMaxTokensFromContextWindow(this.contextWindow);
     }
     if (config.pruner !== false) {
       if (config.pruner instanceof ToolResultPruner) {
@@ -316,11 +323,13 @@ export class TauAgent implements AgentRuntime {
     this.supportsImages = options.supportsImages;
     if (options.contextWindow !== undefined) {
       this.contextWindow = Math.max(1024, Math.floor(options.contextWindow));
+      this.compactor?.updateMaxTokensFromContextWindow(this.contextWindow);
       this.pruner?.updateSoftThresholdFromContextWindow(
         this.contextWindow,
         this.compactor?.getMaxEstimatedTokens()
       );
     }
+    this.lastUsageAnchor = null;
 
     if (options.persist !== false && this.sessionStore) {
       const entry: SessionEntry = {
@@ -416,6 +425,7 @@ export class TauAgent implements AgentRuntime {
     this.lastCompactedLeafId = null;
     this.messages.length = 0;
     this.messages.push(...rebuilt);
+    this.lastUsageAnchor = null;
     this.pruner?.reset();
   }
 
@@ -474,6 +484,7 @@ export class TauAgent implements AgentRuntime {
     }
 
     this.lastCompactedLeafId = entry.id;
+    this.lastUsageAnchor = null;
     this.pruner?.reset();
     return entry;
   }
@@ -606,6 +617,18 @@ export class TauAgent implements AgentRuntime {
         const toolMap = this.getActiveToolMap();
         const toolDefs = [...toolMap.values()].map(toCachedJSONSchemaToolDef);
 
+        const currentActiveUserTurnStart = findActiveUserTurnStartIndex(this.messages);
+        let reportedTotalTokens: number | undefined;
+        if (
+          this.lastUsageAnchor &&
+          this.messages.length >= this.lastUsageAnchor.messageCount &&
+          currentActiveUserTurnStart === this.lastUsageAnchor.activeUserTurnStart
+        ) {
+          const deltaMessages = this.messages.slice(this.lastUsageAnchor.messageCount);
+          reportedTotalTokens =
+            this.lastUsageAnchor.inputTokens + estimateMessagesTokens(deltaMessages);
+        }
+
         const prepared = await prepareTurnContext({
           turnIndex: turn,
           turnId,
@@ -628,7 +651,14 @@ export class TauAgent implements AgentRuntime {
           ...(frozenExtensionSystemContext !== undefined
             ? { frozenExtensionSystemContext }
             : {}),
+          ...(reportedTotalTokens !== undefined ? { reportedTotalTokens } : {}),
         });
+
+        if (prepared.prefixMutated) {
+          this.lastUsageAnchor = null;
+        }
+        const preCallMessageCount = this.messages.length;
+        const preCallActiveUserTurnStart = findActiveUserTurnStartIndex(this.messages);
 
         if (frozenExtensionSystemContext === undefined) {
           frozenExtensionSystemContext = prepared.extensionSystemContext;
@@ -700,6 +730,14 @@ export class TauAgent implements AgentRuntime {
             ...(errorCode ? { errorCode } : {}),
           };
           return;
+        }
+
+        if (assistantMessage.usage && assistantMessage.usage.inputTokens > 0) {
+          this.lastUsageAnchor = {
+            inputTokens: assistantMessage.usage.inputTokens,
+            messageCount: preCallMessageCount,
+            activeUserTurnStart: preCallActiveUserTurnStart,
+          };
         }
 
         await this.appendMessage(assistantMessage);

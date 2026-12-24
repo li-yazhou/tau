@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import type { LLMProvider, TauErrorCode, TokenUsage } from "@tau/ai";
@@ -79,7 +80,7 @@ export interface PipeTraceArtifact {
   readonly prompt: string;
   readonly ok: boolean;
   readonly exitCode: number;
-  readonly stopReason: PipeRunResult["stopReason"];
+  readonly stopReason: PipeRunResult["stopReason"] | "running";
   readonly durationMs: number;
   readonly usage: TokenUsage;
   readonly turns: readonly PipeTurnRecord[];
@@ -288,12 +289,54 @@ export async function runPipePrompt(options: PipeRunOptions): Promise<PipeRunRes
         : await readPipedStdin(stdinStream);
   const fullPrompt = composePipePrompt(promptArg, stdinText);
 
-  const writeTraceArtifact = async (artifact: PipeTraceArtifact): Promise<string | undefined> => {
-    if (!options.traceOut) return undefined;
-    const outPath = resolve(cwd, options.traceOut);
+  const resolvedTracePath = options.traceOut ? resolve(cwd, options.traceOut) : undefined;
+  let traceWriteChain: Promise<void> = Promise.resolve();
+
+  const writeTraceArtifactAtomic = async (
+    artifact: PipeTraceArtifact
+  ): Promise<string | undefined> => {
+    if (!resolvedTracePath) return undefined;
+    const outPath = resolvedTracePath;
+    const tmpPath = `${outPath}.tmp.${process.pid}.${randomUUID().slice(0, 8)}`;
     await mkdir(dirname(outPath), { recursive: true });
-    await writeFile(outPath, `${JSON.stringify(artifact, null, 2)}\n`, "utf8");
+    try {
+      await writeFile(tmpPath, `${JSON.stringify(artifact, null, 2)}\n`, "utf8");
+      await rename(tmpPath, outPath);
+    } catch (err) {
+      await rm(tmpPath, { force: true }).catch(() => {});
+      throw err;
+    }
     return outPath;
+  };
+
+  const writeTraceArtifactSyncBestEffort = (artifact: PipeTraceArtifact): void => {
+    if (!resolvedTracePath) return;
+    const outPath = resolvedTracePath;
+    const tmpPath = `${outPath}.tmp.${process.pid}.sig`;
+    try {
+      mkdirSync(dirname(outPath), { recursive: true });
+      writeFileSync(tmpPath, `${JSON.stringify(artifact, null, 2)}\n`, "utf8");
+      renameSync(tmpPath, outPath);
+    } catch {
+      // Best-effort snapshot on process termination signals
+    }
+  };
+
+  const scheduleIncrementalTraceWrite = (artifact: PipeTraceArtifact): void => {
+    if (!resolvedTracePath) return;
+    traceWriteChain = traceWriteChain
+      .then(async () => {
+        await writeTraceArtifactAtomic(artifact);
+      })
+      .catch(() => {
+        // Incremental flush errors must not abort the agent run; final write still reports errors
+      });
+  };
+
+  const writeTraceArtifact = async (artifact: PipeTraceArtifact): Promise<string | undefined> => {
+    if (!resolvedTracePath) return undefined;
+    await traceWriteChain;
+    return writeTraceArtifactAtomic(artifact);
   };
 
   if (!fullPrompt) {
@@ -377,7 +420,9 @@ export async function runPipePrompt(options: PipeRunOptions): Promise<PipeRunRes
       activeProfile = selected.profile;
       activeReasoningEffort = selected.reasoningEffort;
       activeContextWindow = selected.contextWindow;
-      compactor = createSurfaceCompactor(runtime.compactModel);
+      compactor = createSurfaceCompactor(runtime.compactModel, {
+        contextWindow: activeContextWindow,
+      });
       exploreModelConfig = runtime.exploreModel;
     }
 
@@ -510,152 +555,206 @@ export async function runPipePrompt(options: PipeRunOptions): Promise<PipeRunRes
       usage?: TokenUsage;
     }
     let currentTurn: MutablePipeTurn | null = null;
-    const finalizeTurn = (): void => {
-      if (!currentTurn) return;
+    const snapshotTurn = (turn: MutablePipeTurn): PipeTurnRecord => {
       const finishedAt = Date.now();
       const ttftMs =
-        currentTurn.firstTokenAt !== null
-          ? Math.max(0, currentTurn.firstTokenAt - currentTurn.startedAt)
-          : null;
+        turn.firstTokenAt !== null ? Math.max(0, turn.firstTokenAt - turn.startedAt) : null;
       const cacheHitRate =
-        currentTurn.usage && currentTurn.usage.inputTokens > 0
-          ? Math.min(
-              1,
-              Math.max(0, (currentTurn.usage.cacheReadTokens ?? 0) / currentTurn.usage.inputTokens)
-            )
+        turn.usage && turn.usage.inputTokens > 0
+          ? Math.min(1, Math.max(0, (turn.usage.cacheReadTokens ?? 0) / turn.usage.inputTokens))
           : null;
-      turns.push({
-        turnIndex: currentTurn.turnIndex,
-        turnId: currentTurn.turnId,
-        startedAt: currentTurn.startedAt,
+      return {
+        turnIndex: turn.turnIndex,
+        turnId: turn.turnId,
+        startedAt: turn.startedAt,
         finishedAt,
         ttftMs,
-        totalMs: Math.max(0, finishedAt - currentTurn.startedAt),
-        model: currentTurn.model,
-        thinking: currentTurn.thinking,
-        text: currentTurn.text,
-        toolCalls: [...currentTurn.toolCalls],
-        ...(currentTurn.usage ? { usage: currentTurn.usage } : {}),
+        totalMs: Math.max(0, finishedAt - turn.startedAt),
+        model: turn.model,
+        thinking: turn.thinking,
+        text: turn.text,
+        toolCalls: [...turn.toolCalls],
+        ...(turn.usage ? { usage: turn.usage } : {}),
         cacheHitRate,
-      });
-      currentTurn = null;
+      };
     };
 
-    for await (const event of agent.run(fullPrompt, options.signal)) {
-      tracer.observe(event);
-      switch (event.type) {
-        case "turn_start": {
-          finalizeTurn();
-          currentTurn = {
-            turnIndex: turns.length,
-            turnId: event.turnId,
-            startedAt: Date.now(),
-            firstTokenAt: null,
-            model: activeModel,
-            thinking: "",
-            text: "",
-            toolCalls: [],
-          };
-          break;
-        }
-        case "llm_event": {
-          const ev = event.event;
-          if (
-            currentTurn &&
-            currentTurn.firstTokenAt === null &&
-            (ev.type === "text_delta" ||
-              ev.type === "thinking_delta" ||
-              ev.type === "tool_call_complete" ||
-              ev.type === "message_done")
-          ) {
-            currentTurn.firstTokenAt = Date.now();
+    const buildInProgressArtifact = (includeActiveTurn: boolean): PipeTraceArtifact => {
+      const snapshotTurns =
+        includeActiveTurn && currentTurn ? [...turns, snapshotTurn(currentTurn)] : [...turns];
+      return {
+        schemaVersion: 1,
+        sessionId,
+        agent: { name: "tau", version: TAU_VERSION },
+        cwd,
+        mode,
+        environmentProfile,
+        model: activeModel,
+        ...(activeProviderLabel ? { provider: activeProviderLabel } : {}),
+        ...(activeProfile ? { profile: activeProfile } : {}),
+        prompt: fullPrompt,
+        ok: false,
+        exitCode: 1,
+        stopReason: "running",
+        durationMs: Date.now() - startMs,
+        usage: {
+          inputTokens: totalInputTokens,
+          outputTokens: totalOutputTokens,
+          ...(totalCacheReadTokens > 0 ? { cacheReadTokens: totalCacheReadTokens } : {}),
+        },
+        turns: snapshotTurns,
+        decisions: [...decisions],
+        observerErrorCount: agent.getLastDecisionReport().observerErrorCount,
+        deniedApprovals: [...deniedApprovals],
+      };
+    };
+
+    const finalizeTurn = (flushIncremental = true): void => {
+      if (!currentTurn) return;
+      turns.push(snapshotTurn(currentTurn));
+      currentTurn = null;
+      if (flushIncremental && resolvedTracePath) {
+        scheduleIncrementalTraceWrite(buildInProgressArtifact(false));
+      }
+    };
+
+    // Persist an initial running trace skeleton and keep flushing after every turn so
+    // external container timeouts (SIGTERM / SIGKILL) preserve full trajectory history.
+    if (resolvedTracePath) {
+      scheduleIncrementalTraceWrite(buildInProgressArtifact(false));
+    }
+
+    const onTerminationSignal = (): void => {
+      writeTraceArtifactSyncBestEffort(buildInProgressArtifact(true));
+      agent.abort();
+    };
+    if (resolvedTracePath) {
+      process.once("SIGTERM", onTerminationSignal);
+      process.once("SIGINT", onTerminationSignal);
+    }
+
+    try {
+      for await (const event of agent.run(fullPrompt, options.signal)) {
+        tracer.observe(event);
+        switch (event.type) {
+          case "turn_start": {
+            finalizeTurn();
+            currentTurn = {
+              turnIndex: turns.length,
+              turnId: event.turnId,
+              startedAt: Date.now(),
+              firstTokenAt: null,
+              model: activeModel,
+              thinking: "",
+              text: "",
+              toolCalls: [],
+            };
+            break;
           }
-          if (ev.type === "thinking_delta" && ev.delta.length > 0) {
-            if (currentTurn) currentTurn.thinking += ev.delta;
-          } else if (ev.type === "text_delta" && ev.delta.length > 0) {
-            accumulatedText += ev.delta;
-            if (currentTurn) currentTurn.text += ev.delta;
-            streamedTextChunks += 1;
+          case "llm_event": {
+            const ev = event.event;
+            if (
+              currentTurn &&
+              currentTurn.firstTokenAt === null &&
+              (ev.type === "text_delta" ||
+                ev.type === "thinking_delta" ||
+                ev.type === "tool_call_complete" ||
+                ev.type === "message_done")
+            ) {
+              currentTurn.firstTokenAt = Date.now();
+            }
+            if (ev.type === "thinking_delta" && ev.delta.length > 0) {
+              if (currentTurn) currentTurn.thinking += ev.delta;
+            } else if (ev.type === "text_delta" && ev.delta.length > 0) {
+              accumulatedText += ev.delta;
+              if (currentTurn) currentTurn.text += ev.delta;
+              streamedTextChunks += 1;
+              if (outputFormat === "text") {
+                stdout.write(ev.delta);
+              }
+            } else if (ev.type === "message_done") {
+              if (currentTurn) {
+                if (ev.message.model) currentTurn.model = ev.message.model;
+                if (!currentTurn.thinking) {
+                  currentTurn.thinking = ev.message.content
+                    .filter((b) => b.type === "thinking")
+                    .map((b) => b.thinking)
+                    .join("");
+                }
+                if (!currentTurn.text) {
+                  currentTurn.text = ev.message.content
+                    .filter((b) => b.type === "text")
+                    .map((b) => b.text)
+                    .join("");
+                }
+                if (ev.message.usage) {
+                  currentTurn.usage = ev.message.usage;
+                }
+              }
+              const usage = ev.message.usage;
+              if (usage) {
+                totalInputTokens += usage.inputTokens;
+                totalOutputTokens += usage.outputTokens;
+                totalCacheReadTokens += usage.cacheReadTokens ?? 0;
+              }
+            } else if (ev.type === "error") {
+              errorMessage = ev.error.message;
+              errorCode = getTauErrorCode(ev.error) ?? errorCode;
+              const tag = errorCode ? `LLM error · ${errorCode}` : "LLM error";
+              logStderr(`[tau] ${tag}: ${ev.error.message}`);
+            }
+            break;
+          }
+          case "tool_start": {
+            pendingInputs.set(event.toolUseId, event.input);
             if (outputFormat === "text") {
-              stdout.write(ev.delta);
+              logStderr(`[tool:${event.name}]`);
             }
-          } else if (ev.type === "message_done") {
-            if (currentTurn) {
-              if (ev.message.model) currentTurn.model = ev.message.model;
-              if (!currentTurn.thinking) {
-                currentTurn.thinking = ev.message.content
-                  .filter((b) => b.type === "thinking")
-                  .map((b) => b.thinking)
-                  .join("");
-              }
-              if (!currentTurn.text) {
-                currentTurn.text = ev.message.content
-                  .filter((b) => b.type === "text")
-                  .map((b) => b.text)
-                  .join("");
-              }
-              if (ev.message.usage) {
-                currentTurn.usage = ev.message.usage;
-              }
+            break;
+          }
+          case "tool_end": {
+            const preview =
+              event.result.content.length > MAX_TOOL_PREVIEW_CHARS
+                ? `${event.result.content.slice(0, MAX_TOOL_PREVIEW_CHARS)}...`
+                : event.result.content;
+            const record: PipeToolCallRecord = {
+              toolUseId: event.toolUseId,
+              name: event.name,
+              input: pendingInputs.get(event.toolUseId) ?? {},
+              isError: Boolean(event.result.isError),
+              ...(event.result.errorCode ? { errorCode: event.result.errorCode } : {}),
+              durationMs: event.durationMs,
+              outputPreview: preview,
+              ...(options.traceOut ? { output: event.result.content } : {}),
+              ...(event.result.details ? { details: event.result.details } : {}),
+            };
+            toolCalls.push(record);
+            currentTurn?.toolCalls.push({
+              ...record,
+              output: event.result.content,
+            });
+            pendingInputs.delete(event.toolUseId);
+            break;
+          }
+          case "turn_end": {
+            finalizeTurn(false);
+            stopReason = event.reason;
+            if (event.errorCode) {
+              errorCode = event.errorCode;
             }
-            const usage = ev.message.usage;
-            if (usage) {
-              totalInputTokens += usage.inputTokens;
-              totalOutputTokens += usage.outputTokens;
-              totalCacheReadTokens += usage.cacheReadTokens ?? 0;
-            }
-          } else if (ev.type === "error") {
-            errorMessage = ev.error.message;
-            errorCode = getTauErrorCode(ev.error) ?? errorCode;
-            const tag = errorCode ? `LLM error · ${errorCode}` : "LLM error";
-            logStderr(`[tau] ${tag}: ${ev.error.message}`);
+            break;
           }
-          break;
+          default:
+            break;
         }
-        case "tool_start": {
-          pendingInputs.set(event.toolUseId, event.input);
-          if (outputFormat === "text") {
-            logStderr(`[tool:${event.name}]`);
-          }
-          break;
-        }
-        case "tool_end": {
-          const preview =
-            event.result.content.length > MAX_TOOL_PREVIEW_CHARS
-              ? `${event.result.content.slice(0, MAX_TOOL_PREVIEW_CHARS)}...`
-              : event.result.content;
-          const record: PipeToolCallRecord = {
-            toolUseId: event.toolUseId,
-            name: event.name,
-            input: pendingInputs.get(event.toolUseId) ?? {},
-            isError: Boolean(event.result.isError),
-            ...(event.result.errorCode ? { errorCode: event.result.errorCode } : {}),
-            durationMs: event.durationMs,
-            outputPreview: preview,
-            ...(options.traceOut ? { output: event.result.content } : {}),
-            ...(event.result.details ? { details: event.result.details } : {}),
-          };
-          toolCalls.push(record);
-          currentTurn?.toolCalls.push({
-            ...record,
-            output: event.result.content,
-          });
-          pendingInputs.delete(event.toolUseId);
-          break;
-        }
-        case "turn_end": {
-          finalizeTurn();
-          stopReason = event.reason;
-          if (event.errorCode) {
-            errorCode = event.errorCode;
-          }
-          break;
-        }
-        default:
-          break;
+      }
+      finalizeTurn(false);
+    } finally {
+      if (resolvedTracePath) {
+        process.off("SIGTERM", onTerminationSignal);
+        process.off("SIGINT", onTerminationSignal);
       }
     }
-    finalizeTurn();
 
     const ok = stopReason === "completed" && !errorMessage;
     const exitCode = ok ? 0 : stopReason === "aborted" ? 130 : 1;

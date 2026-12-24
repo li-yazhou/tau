@@ -246,6 +246,7 @@ class TestAtifV2Conversion(unittest.TestCase):
             ("max_turns", "max_steps"),
             ("doom_loop", "failed"),
             ("aborted", "cancelled"),
+            ("running", "running"),
         ):
             with self.subTest(stop_reason=stop_reason):
                 trace = _sample_trace(ok=False, stop_reason=stop_reason)

@@ -186,14 +186,26 @@ export function createStandardToolSet(options: StandardToolSetOptions): {
   return { tools, executor };
 }
 
+export interface SurfaceCompactorOptions {
+  readonly contextWindow?: number;
+  readonly maxEstimatedTokens?: number;
+}
+
 /**
  * Builds a `SessionCompactor` from a resolved compact model binding.
  */
-export function createSurfaceCompactor(compactModel: SurfaceModelBinding): SessionCompactor {
+export function createSurfaceCompactor(
+  compactModel: SurfaceModelBinding,
+  options?: SurfaceCompactorOptions
+): SessionCompactor {
   return new SessionCompactor({
     provider: compactModel.provider,
     model: compactModel.model,
     ...(compactModel.reasoningEffort ? { reasoningEffort: compactModel.reasoningEffort } : {}),
+    ...(options?.contextWindow !== undefined ? { contextWindow: options.contextWindow } : {}),
+    ...(options?.maxEstimatedTokens !== undefined
+      ? { maxEstimatedTokens: options.maxEstimatedTokens }
+      : {}),
   });
 }
 

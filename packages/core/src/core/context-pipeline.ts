@@ -87,6 +87,8 @@ export interface PrepareTurnContextParams {
   readonly decisionEmitter: DecisionRunEmitter;
   /** Snapshot of Turn-0 `"system"` extension context chunks to keep KV Cache prefixes stable within a run. */
   readonly frozenExtensionSystemContext?: string;
+  /** Optional provider-reported input token anchor (`lastInputTokens + deltaEstimate`) for accurate budget checks. */
+  readonly reportedTotalTokens?: number;
 }
 
 export interface PreparedTurnContext {
@@ -94,6 +96,8 @@ export interface PreparedTurnContext {
   readonly systemPrompt: string;
   readonly messages: readonly Message[];
   readonly extensionSystemContext: string;
+  /** True when pruning or compaction altered the projected prefix (invalidating prior usage anchors). */
+  readonly prefixMutated: boolean;
 }
 
 /**
@@ -138,14 +142,22 @@ export async function prepareTurnContext(
 
   const compactorMaxTokens = params.compactor?.getMaxEstimatedTokens();
   let callMessages: readonly Message[] = params.messages;
+  let prefixMutated = false;
+  let activeReportedTotalTokens = params.reportedTotalTokens;
 
   if (params.pruner) {
     const projection = await params.pruner.project(params.messages, {
       extraTokens: staticExtraTokens,
       ...(compactorMaxTokens !== undefined ? { hardThresholdTokens: compactorMaxTokens } : {}),
+      ...(activeReportedTotalTokens !== undefined
+        ? { reportedTotalTokens: activeReportedTotalTokens }
+        : {}),
     });
     callMessages = projection.messages;
     if (projection.prunedThisPass > 0) {
+      prefixMutated = true;
+      // Prior provider-reported token count predates this prune pass; fall back to post-prune estimate.
+      activeReportedTotalTokens = undefined;
       params.decisionEmitter.emit(params.turnId, {
         kind: "prune",
         prunedThisPass: projection.prunedThisPass,
@@ -164,11 +176,12 @@ export async function prepareTurnContext(
 
   if (
     params.canCompactCurrentLeaf &&
-    params.compactor?.shouldCompact(callMessages, compactorExtraTokens)
+    params.compactor?.shouldCompact(callMessages, compactorExtraTokens, activeReportedTotalTokens)
   ) {
     try {
       const compacted = await params.performCompaction(params.signal);
       if (compacted) {
+        prefixMutated = true;
         callMessages = params.getLatestMessages();
         params.decisionEmitter.emit(params.turnId, {
           kind: "compact",
@@ -188,6 +201,7 @@ export async function prepareTurnContext(
           systemPrompt: callSystemPrompt,
           messages: callMessages,
           extensionSystemContext,
+          prefixMutated,
         };
       }
       const isEmptySummary =
@@ -218,5 +232,6 @@ export async function prepareTurnContext(
     systemPrompt: callSystemPrompt,
     messages: callMessages,
     extensionSystemContext,
+    prefixMutated,
   };
 }

@@ -463,4 +463,80 @@ describe("@tau/forensics — paired AB/BA stats, blockedPairs, timeout isolation
     expect(ci1).toEqual(ci2);
     expect(ci1![0]).toBeLessThanOrEqual(ci1![1]);
   });
+
+  it("attributes missing-trajectory AgentTimeoutError to budget (unblocked) while keeping AgentSetupTimeoutError in environment (blocked)", () => {
+    const baseJob = makeTempDir("timeout-base-");
+    const candJob = makeTempDir("timeout-cand-");
+
+    const simpleOkAtif = (agentName: string): Record<string, unknown>[] => [
+      { type: "meta", meta: { schema_version: "ATIF-v2.0" } },
+      {
+        type: "trajectory",
+        trajectory: { status: "completed", agent: { name: agentName, version: "1.0" } },
+      },
+      { type: "step", step: { step_id: 1, source: "user" } },
+      {
+        type: "step",
+        step: {
+          step_id: 2,
+          source: "agent",
+          metrics: { input_tokens: 1000, output_tokens: 100, cache_read_tokens: 0 },
+          actions: [],
+        },
+      },
+    ];
+
+    // Task 1: Baseline passed; Candidate hit AgentTimeoutError with no trajectory -> must be `budget`, NOT blocked!
+    writeMockTrial(baseJob, {
+      taskName: "timeout-task",
+      trialSuffix: "b1",
+      agentName: "deepseek-harness",
+      reward: 1,
+      atifV2Lines: simpleOkAtif("deepseek-harness"),
+    });
+    writeMockTrial(candJob, {
+      taskName: "timeout-task",
+      trialSuffix: "c1",
+      agentName: "tau",
+      reward: 0,
+      execSec: 900,
+      exceptionType: "AgentTimeoutError",
+      exceptionMessage: "Agent execution timed out after 900 seconds",
+      // No atifV2Lines -> produces `missing_trajectory` repair
+    });
+
+    // Task 2: Baseline hit AgentSetupTimeoutError with no trajectory -> must stay `environment` & blocked!
+    writeMockTrial(baseJob, {
+      taskName: "setup-crash-task",
+      trialSuffix: "b2",
+      agentName: "deepseek-harness",
+      reward: 0,
+      exceptionType: "AgentSetupTimeoutError",
+      exceptionMessage: "npm install timed out",
+    });
+    writeMockTrial(candJob, {
+      taskName: "setup-crash-task",
+      trialSuffix: "c2",
+      agentName: "tau",
+      reward: 1,
+      atifV2Lines: simpleOkAtif("tau"),
+    });
+
+    const report = compareHarborJobs({
+      baselineDirs: [baseJob],
+      candidateDirs: [candJob],
+      baselineLabel: "DSH",
+      candidateLabel: "Tau",
+      rateCard: BUILTIN_RATE_CARDS["deepseek-api"]!,
+    });
+
+    const timeoutPair = report.pairs.find((p) => p.taskName === "timeout-task")!;
+    expect(timeoutPair.blocked).toBe(false);
+    expect(timeoutPair.candidateRuns[0]!.attribution.layer).toBe("budget");
+    expect(timeoutPair.candidateRuns[0]!.trial.timedOut).toBe(true);
+
+    const setupCrashPair = report.pairs.find((p) => p.taskName === "setup-crash-task")!;
+    expect(setupCrashPair.blocked).toBe(true);
+    expect(setupCrashPair.baselineRuns[0]!.attribution.layer).toBe("environment");
+  });
 });

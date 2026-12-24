@@ -1235,7 +1235,9 @@ function createDefaultAcpAgentFactory(stderr: Writable): AcpServerOptions["creat
         }
       },
     });
-    const compactor = createSurfaceCompactor(runtime.compactModel);
+    const compactor = createSurfaceCompactor(runtime.compactModel, {
+      contextWindow: runtime.defaultModel.contextWindow,
+    });
     const sessionPath = join(cwd, ".tau", "acp-sessions", `${sessionId}.jsonl`);
     const persistedSessionExists = existsSync(sessionPath);
     const sessionStore = new JsonlSessionStore(sessionPath, {

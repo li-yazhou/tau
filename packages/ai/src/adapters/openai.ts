@@ -17,6 +17,7 @@ type OpenAIUserContentPart =
 interface OpenAIMessage {
   role: "system" | "user" | "assistant" | "tool";
   content?: string | OpenAIUserContentPart[] | null;
+  reasoning_content?: string;
   tool_calls?: Array<{
     id: string;
     type: "function";
@@ -252,13 +253,33 @@ export class OpenAIProvider implements LLMProvider {
   }
 }
 
-export function toOpenAIMessages(systemPrompt: string, messages: Message[]): OpenAIMessage[] {
+/**
+ * Locates the start index of the active user turn — the most recent `user` message
+ * that represents a fresh user turn rather than a `tool_result` continuation
+ * (including `tool_result` messages with appended steering/doom-loop/ephemeral text).
+ *
+ * Returns `-1` if no non-tool-result user message exists in `messages`.
+ */
+export function findActiveUserTurnStartIndex(messages: readonly Message[]): number {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const msg = messages[i];
+    if (msg && msg.role === "user" && !msg.content.some((b) => b.type === "tool_result")) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+export function toOpenAIMessages(systemPrompt: string, messages: readonly Message[]): OpenAIMessage[] {
   const result: OpenAIMessage[] = [];
   if (systemPrompt.trim()) {
     result.push({ role: "system", content: systemPrompt });
   }
 
-  for (const msg of messages) {
+  const activeUserTurnStart = findActiveUserTurnStartIndex(messages);
+
+  for (let msgIndex = 0; msgIndex < messages.length; msgIndex++) {
+    const msg = messages[msgIndex]!;
     if (msg.role === "user") {
       const textParts: string[] = [];
       const imageParts: OpenAIUserContentPart[] = [];
@@ -293,10 +314,15 @@ export function toOpenAIMessages(systemPrompt: string, messages: Message[]): Ope
         result.push({ role: "user", content: textParts.join("\n") });
       }
     } else {
+      const thinkingParts: string[] = [];
       const textParts: string[] = [];
       const toolCalls: NonNullable<OpenAIMessage["tool_calls"]> = [];
       for (const block of msg.content) {
-        if (block.type === "text") {
+        if (block.type === "thinking") {
+          if (block.thinking) {
+            thinkingParts.push(block.thinking);
+          }
+        } else if (block.type === "text") {
           textParts.push(block.text);
         } else if (block.type === "tool_use") {
           toolCalls.push({
@@ -313,6 +339,12 @@ export function toOpenAIMessages(systemPrompt: string, messages: Message[]): Ope
         role: "assistant",
         content: textParts.length > 0 ? textParts.join("\n") : null,
       };
+      // Replay reasoning_content verbatim within the active user turn (preserving DeepSeek
+      // reasoning continuity and byte-identical KV Cache prefixes across tool calls),
+      // while omitting older completed user turns' thinking to avoid unbounded context bloat.
+      if (msgIndex > activeUserTurnStart && thinkingParts.length > 0) {
+        assistantMsg.reasoning_content = thinkingParts.join("");
+      }
       if (toolCalls.length > 0) {
         assistantMsg.tool_calls = toolCalls;
       }

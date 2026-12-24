@@ -13,21 +13,28 @@ export type ToolResultExternalizer = (params: {
 }) => Promise<string | undefined> | string | undefined;
 
 export interface ToolResultPrunerOptions {
-  /** Number of most-recent tool-result turns kept completely intact (default: 2) */
+  /** Number of most-recent tool-result turns kept completely intact (default: 4) */
   readonly preserveRecentTurns?: number;
   /** UTF-8 byte threshold above which eligible older tool_results are pruned (default: 4096) */
   readonly thresholdBytes?: number;
   /**
    * Soft context token watermark that triggers advancing the deterministic prune anchor.
-   * When omitted, derived from `contextWindow * softWatermarkRatio` (default: 14_400).
+   * When omitted, derived from `min(contextWindow * softWatermarkRatio, compactorMaxTokens * 0.90)`
+   * (default fallback: 14_400 when neither is supplied).
    */
   readonly softThresholdTokens?: number;
   /** Optional model context window used to derive `softThresholdTokens` when not explicit */
   readonly contextWindow?: number;
   /** Optional compactor hard threshold used to keep auto soft-watermark below compaction */
   readonly compactorMaxTokens?: number;
-  /** Fraction of `contextWindow` used as soft watermark (default: 0.6) */
+  /** Fraction of `contextWindow` used as soft watermark (default: 0.72) */
   readonly softWatermarkRatio?: number;
+  /**
+   * Minimum additional token growth required before another soft-watermark prune pass can run
+   * if the previous pass could not bring total tokens back below `softThresholdTokens`.
+   * Prevents per-turn prefix rewriting (KV Cache thrashing) when irreducible content dominates.
+   */
+  readonly rearmDeltaTokens?: number;
   /** Leading Unicode code points retained in compact placeholder preview (default: 200) */
   readonly previewHeadChars?: number;
   /** Trailing Unicode code points retained in compact placeholder preview (default: 120) */
@@ -67,10 +74,13 @@ interface FrozenPruneRecord {
   readonly externalizedPath?: string;
 }
 
-const DEFAULT_PRESERVE_RECENT_TURNS = 2;
+const DEFAULT_PRESERVE_RECENT_TURNS = 4;
 const DEFAULT_THRESHOLD_BYTES = 4 * 1024;
-const DEFAULT_SOFT_WATERMARK_RATIO = 0.6;
+const DEFAULT_SOFT_WATERMARK_RATIO = 0.72;
+const DEFAULT_COMPACTOR_SOFT_RATIO = 0.9;
 const DEFAULT_SOFT_THRESHOLD_TOKENS = 14_400;
+const DEFAULT_REARM_DELTA_RATIO = 0.12;
+const MIN_REARM_DELTA_TOKENS = 4_096;
 const DEFAULT_PREVIEW_HEAD_CHARS = 200;
 const DEFAULT_PREVIEW_TAIL_CHARS = 120;
 
@@ -213,12 +223,15 @@ export class ToolResultPruner {
   private softThresholdTokens: number;
   private readonly softWatermarkRatio: number;
   private readonly hasExplicitSoftThreshold: boolean;
+  private rearmDeltaTokens: number;
+  private readonly hasExplicitRearmDelta: boolean;
   private readonly previewHeadChars: number;
   private readonly previewTailChars: number;
   private readonly externalizer?: ToolResultExternalizer;
 
   private anchoredPruneCount = 0;
   private prunePassCount = 0;
+  private nextPruneAllowedAtTokens: number | null = null;
   private readonly frozenRecords = new Map<string, FrozenPruneRecord>();
 
   constructor(options: ToolResultPrunerOptions = {}) {
@@ -241,12 +254,20 @@ export class ToolResultPruner {
           : Number.POSITIVE_INFINITY;
       const byCompactor =
         options.compactorMaxTokens !== undefined
-          ? Math.floor(options.compactorMaxTokens * 0.65)
+          ? Math.floor(options.compactorMaxTokens * DEFAULT_COMPACTOR_SOFT_RATIO)
           : Number.POSITIVE_INFINITY;
       this.softThresholdTokens = Math.max(1, Math.min(byWindow, byCompactor));
     } else {
       this.softThresholdTokens = DEFAULT_SOFT_THRESHOLD_TOKENS;
     }
+    this.hasExplicitRearmDelta = options.rearmDeltaTokens !== undefined;
+    this.rearmDeltaTokens =
+      options.rearmDeltaTokens !== undefined
+        ? Math.max(1, Math.floor(options.rearmDeltaTokens))
+        : Math.max(
+            MIN_REARM_DELTA_TOKENS,
+            Math.floor(this.softThresholdTokens * DEFAULT_REARM_DELTA_RATIO)
+          );
     this.previewHeadChars = Math.max(
       0,
       Math.floor(options.previewHeadChars ?? DEFAULT_PREVIEW_HEAD_CHARS)
@@ -268,13 +289,22 @@ export class ToolResultPruner {
     if (this.hasExplicitSoftThreshold) return;
     const byWindow = Math.floor(contextWindow * this.softWatermarkRatio);
     const byCompactor =
-      compactorMaxTokens !== undefined ? Math.floor(compactorMaxTokens * 0.65) : Number.POSITIVE_INFINITY;
+      compactorMaxTokens !== undefined
+        ? Math.floor(compactorMaxTokens * DEFAULT_COMPACTOR_SOFT_RATIO)
+        : Number.POSITIVE_INFINITY;
     this.softThresholdTokens = Math.max(1, Math.min(byWindow, byCompactor));
+    if (!this.hasExplicitRearmDelta) {
+      this.rearmDeltaTokens = Math.max(
+        MIN_REARM_DELTA_TOKENS,
+        Math.floor(this.softThresholdTokens * DEFAULT_REARM_DELTA_RATIO)
+      );
+    }
   }
 
   /** Resets all anchored pruning state (called on branch checkout or full compaction). */
   reset(): void {
     this.anchoredPruneCount = 0;
+    this.nextPruneAllowedAtTokens = null;
     this.frozenRecords.clear();
   }
 
@@ -315,18 +345,32 @@ export class ToolResultPruner {
    */
   async project(
     messages: readonly Message[],
-    options?: { readonly extraTokens?: number; readonly hardThresholdTokens?: number }
+    options?: {
+      readonly extraTokens?: number;
+      readonly hardThresholdTokens?: number;
+      readonly reportedTotalTokens?: number;
+    }
   ): Promise<PruneProjectionResult> {
     if (messages.length < this.anchoredPruneCount) {
       this.reset();
     }
 
     const extraTokens = options?.extraTokens ?? 0;
+    const hardThreshold = options?.hardThresholdTokens;
     let projected = this.applyFrozenReplacements(messages);
     let projectedTokens = estimateMessagesTokens(projected);
+    let effectiveTotal =
+      options?.reportedTotalTokens !== undefined && Number.isFinite(options.reportedTotalTokens)
+        ? Math.max(projectedTokens + extraTokens, options.reportedTotalTokens)
+        : projectedTokens + extraTokens;
     let prunedThisPass = 0;
 
-    if (projectedTokens + extraTokens >= this.softThresholdTokens) {
+    const hitHardThreshold = hardThreshold !== undefined && effectiveTotal >= hardThreshold;
+    const hitSoftThreshold = effectiveTotal >= this.softThresholdTokens;
+    const allowedByCooldown =
+      this.nextPruneAllowedAtTokens === null || effectiveTotal >= this.nextPruneAllowedAtTokens;
+
+    if (hitHardThreshold || (hitSoftThreshold && allowedByCooldown)) {
       const candidateBoundary = findProtectionBoundary(messages, this.preserveRecentTurns);
       let toolNameById: Map<string, string> | undefined;
 
@@ -352,6 +396,17 @@ export class ToolResultPruner {
         if (prunedThisPass > 0) {
           projected = this.applyFrozenReplacements(messages);
           projectedTokens = estimateMessagesTokens(projected);
+          effectiveTotal = projectedTokens + extraTokens;
+        }
+
+        // Hysteresis cooldown: only arm after an actual anchor-advance pass when irreducible
+        // content (e.g. text/reasoning) keeps context above `softThresholdTokens`. Freezes
+        // subsequent prefix rewrites until context grows by at least `rearmDeltaTokens`
+        // (or hits `hardThresholdTokens`), eliminating per-turn KV Cache invalidations.
+        if (effectiveTotal >= this.softThresholdTokens) {
+          this.nextPruneAllowedAtTokens = effectiveTotal + this.rearmDeltaTokens;
+        } else {
+          this.nextPruneAllowedAtTokens = null;
         }
       }
 
@@ -359,8 +414,7 @@ export class ToolResultPruner {
       // the compaction watermark, spill/prune older oversized blocks inside the protected tail
       // (keeping at least the latest oversized block verbatim) BEFORE the LLM ever sees that tail,
       // preventing premature compaction and preserving 100% of KV Cache prefix stability.
-      const hardThreshold = options?.hardThresholdTokens;
-      if (hardThreshold !== undefined && projectedTokens + extraTokens >= hardThreshold) {
+      if (hardThreshold !== undefined && effectiveTotal >= hardThreshold) {
         const tailCandidates: Array<{
           msgIndex: number;
           blockIndex: number;
@@ -393,7 +447,8 @@ export class ToolResultPruner {
               prunedThisPass += 1;
               projected = this.applyFrozenReplacements(messages);
               projectedTokens = estimateMessagesTokens(projected);
-              if (projectedTokens + extraTokens < hardThreshold) {
+              effectiveTotal = projectedTokens + extraTokens;
+              if (effectiveTotal < hardThreshold) {
                 break;
               }
             }

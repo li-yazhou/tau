@@ -307,7 +307,12 @@ export function attributeTrialFailure(
       evidence,
     };
   }
-  if (trial.repairs.some((r) => r.code === "missing_trajectory") && trial.exceptionType) {
+  if (
+    trial.repairs.some((r) => r.code === "missing_trajectory") &&
+    trial.exceptionType &&
+    !trial.timedOut &&
+    !/Timeout/i.test(trial.exceptionType)
+  ) {
     evidence.push(`exception=${trial.exceptionType}`);
     return {
       layer: "environment",

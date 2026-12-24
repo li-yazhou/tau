@@ -109,6 +109,8 @@ def _map_trajectory_status(stop_reason: str | None, ok: bool) -> str:
         return "max_steps"
     if stop_reason == "aborted":
         return "cancelled"
+    if stop_reason == "running":
+        return "running"
     return "failed"
 
 

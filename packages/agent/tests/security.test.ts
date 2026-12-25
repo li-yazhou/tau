@@ -403,6 +403,78 @@ describe("Safety Guardrails (P0 Security Baseline)", () => {
         cwd: workDir,
       });
       expect(l3UnderBrokenParser.action).toBe("deny");
+
+      for (const fallbackCmd of ["shutdown -h now", "dd if=/dev/zero of=/dev/sda"]) {
+        const res = await failClosedPolicy.evaluate({
+          toolName: "bash",
+          input: { command: fallbackCmd },
+          cwd: workDir,
+        });
+        expect(res.action, `Expected fallback L3 deny under broken parser for: ${fallbackCmd}`).toBe("deny");
+      }
+    });
+
+    it("evaluates shutdown/system/dd rules semantically via AST without false positives on string arguments or read-only dd", async () => {
+      // Quoted identifiers / code edits mentioning `shutdown` must not trigger system_disk L3 deny
+      const grepShutdown = await policy.evaluate({
+        toolName: "bash",
+        input: { command: 'grep -E "operator|init after|shutdown heap" main.cpp' },
+        cwd: workDir,
+      });
+      expect(grepShutdown).toEqual({ action: "allow", riskLevel: "read" });
+
+      const nonForbiddenCommands: Array<{ command: string; expectGrantKey?: string }> = [
+        { command: `sed -i 's|void shutdown() {|void shutdown() { /* log */|' main.cpp`, expectGrantKey: "bash:sed" },
+        { command: `python3 - <<'EOF'\ns = "void shutdown() {}"\nprint(s)\nEOF` },
+        { command: `dd if=/app/image.dat bs=1 skip=1048500 count=300 2>/dev/null | od -c | head -40` },
+        { command: `dd if=a.bin of=b.bin bs=1 count=16` },
+        { command: `dd if=/dev/zero of=/dev/null bs=1M count=1` },
+        { command: `dd if="$IMG" bs=1 skip="$OFF" count=300` },
+      ];
+      for (const { command, expectGrantKey } of nonForbiddenCommands) {
+        const decision = await policy.evaluate({
+          toolName: "bash",
+          input: { command },
+          cwd: workDir,
+        });
+        expect(decision.action, `Expected L2 ask (not L3 deny) for: ${command}`).toBe("ask");
+        if (decision.action === "ask") {
+          expect(decision.request.grantKey, `Unexpected grantKey for: ${command}`).toBe(expectGrantKey);
+        }
+      }
+
+      // Real system/disk commands, obfuscations, nested shell/eval/heredoc, and dangerous dd remain L3 hard-deny
+      const realSystemDiskCommands = [
+        "shutdown -h now",
+        's"h"utdown -h now',
+        "env reboot",
+        'bash -c "halt"',
+        'eval "poweroff"',
+        "sh <<'EOF'\nshutdown -h now\nEOF",
+        "echo now | xargs shutdown -h",
+        "mkfs.ext4 /dev/sdb1",
+        "diskutil eraseDisk JHFS+ Test disk2",
+        "dd if=/dev/zero of=/dev/sda",
+        'dd if=/dev/zero o"f"=/dev/disk0',
+        "dd if=/dev/disk0 of=dump.img",
+        "dd if=/dev/zero of=$DISK",
+        "dd $ARGS",
+        "dd if=/dev/sda$PART bs=512 count=1",
+      ];
+      const containerPolicy = new DefaultSecurityPolicy({
+        environmentProfile: "container",
+        pathAccess: "unrestricted",
+      });
+      for (const command of realSystemDiskCommands) {
+        for (const p of [policy, containerPolicy]) {
+          const decision = await p.evaluate({
+            toolName: "bash",
+            input: { command },
+            cwd: workDir,
+          });
+          expect(decision.action, `Expected L3 deny for: ${command}`).toBe("deny");
+        }
+      }
     });
 
     it("enforces Plan Mode read-only guardrails at the policy and TauAgent layers", async () => {

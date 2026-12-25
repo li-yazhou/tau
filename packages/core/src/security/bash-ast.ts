@@ -304,13 +304,17 @@ function isHarmlessFileRedirect(node: SyntaxNode): boolean {
   return false;
 }
 
-function parseCommandNode(node: SyntaxNode): ParsedBashCommand {
+function parseCommandNodeWithRawArgs(node: SyntaxNode): {
+  readonly parsed: ParsedBashCommand;
+  readonly rawArgs: readonly string[];
+} {
   const nameNode = node.childForFieldName("name");
   const nameRes = nameNode ? extractStaticLiteral(nameNode) : { value: null, isDynamic: true };
   const name = nameRes.value;
   const baseName = name ? basename(name).toLowerCase() : null;
 
   const args: (string | null)[] = [];
+  const rawArgs: string[] = [];
   let hasDynamicArgs = false;
   let hasVariableAssignments = false;
 
@@ -327,20 +331,28 @@ function parseCommandNode(node: SyntaxNode): ParsedBashCommand {
     }
     const argRes = extractStaticLiteral(child);
     args.push(argRes.value);
+    rawArgs.push(child.text);
     if (argRes.isDynamic) {
       hasDynamicArgs = true;
     }
   }
 
   return {
-    name,
-    baseName,
-    args,
-    hasDynamicName: nameRes.isDynamic,
-    hasDynamicArgs,
-    hasVariableAssignments,
-    rawText: node.text,
+    parsed: {
+      name,
+      baseName,
+      args,
+      hasDynamicName: nameRes.isDynamic,
+      hasDynamicArgs,
+      hasVariableAssignments,
+      rawText: node.text,
+    },
+    rawArgs,
   };
+}
+
+function parseCommandNode(node: SyntaxNode): ParsedBashCommand {
+  return parseCommandNodeWithRawArgs(node).parsed;
 }
 
 const WRAPPER_BINARIES = new Set([
@@ -367,6 +379,56 @@ const HARD_FORBIDDEN_SYSTEM_BINS = new Set([
   "halt",
   "poweroff",
 ]);
+
+const SAFE_DD_OUTPUT_DEVICES = new Set(["/dev/null", "/dev/stdout", "/dev/stderr"]);
+
+const DANGEROUS_DD_INPUT_DEVICE_PATTERN =
+  /^\/dev\/(?:sd|hd|vd|xvd|nvme|disk|rdisk|mmcblk|loop|md\d|dm-|mapper\/|mem$|kmem$|port$)/i;
+
+const DANGEROUS_DD_RAW_DEV_PATTERN =
+  /\/dev\/(?:sd|hd|vd|xvd|nvme|disk|rdisk|mmcblk|loop|md\d|dm-|mapper\/|mem\b|kmem\b|port\b)/i;
+
+const SAFE_DD_DYNAMIC_READ_ARG_PATTERN = /^(?:if|bs|ibs|skip|iseek|count|status|iflag)=/i;
+
+function isDangerousDdOutputTarget(target: string): boolean {
+  const normalized = target.trim();
+  if (!normalized) return true;
+  if (SAFE_DD_OUTPUT_DEVICES.has(normalized)) return false;
+  return (
+    normalized.startsWith("/dev/") ||
+    normalized.startsWith("/proc/") ||
+    normalized.startsWith("/sys/") ||
+    normalized.startsWith("/boot/")
+  );
+}
+
+function isDangerousDdArgs(
+  args: readonly (string | null)[],
+  rawArgs: readonly string[]
+): boolean {
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    const rawArg = rawArgs[i] ?? "";
+    if (arg === null || arg === undefined) {
+      // Fail-Closed on dynamic operands unless unambiguously a safe read-only operand key
+      if (!SAFE_DD_DYNAMIC_READ_ARG_PATTERN.test(rawArg) || DANGEROUS_DD_RAW_DEV_PATTERN.test(rawArg)) {
+        return true;
+      }
+      continue;
+    }
+    const lower = arg.toLowerCase();
+    if (lower.startsWith("of=")) {
+      if (isDangerousDdOutputTarget(arg.slice(3))) {
+        return true;
+      }
+    } else if (lower.startsWith("if=")) {
+      if (DANGEROUS_DD_INPUT_DEVICE_PATTERN.test(arg.slice(3))) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
 
 const HARD_FORBIDDEN_PRIVILEGE_BINS = new Set(["sudo", "doas", "su"]);
 
@@ -418,9 +480,17 @@ function checkSensitivePathToken(token: string): BashForbiddenViolation | undefi
  * Unwraps transparent command prefixes (`env FOO=1`, `command`, `builtin`, `nohup`, `time`, `nice`, `exec`)
  * to expose the real executable and its arguments for semantic L3 inspection.
  */
-function unwrapCommand(cmd: ParsedBashCommand): { baseName: string | null; args: readonly (string | null)[] } {
+function unwrapCommand(
+  cmd: ParsedBashCommand,
+  rawArgsInput: readonly string[] = []
+): {
+  baseName: string | null;
+  args: readonly (string | null)[];
+  rawArgs: readonly string[];
+} {
   let baseName = cmd.baseName;
   let args = cmd.args;
+  let rawArgs = rawArgsInput;
 
   for (let guard = 0; guard < 8 && baseName; guard++) {
     if (baseName === "env") {
@@ -446,6 +516,7 @@ function unwrapCommand(cmd: ParsedBashCommand): { baseName: string | null; args:
       if (!nextBin) break;
       baseName = basename(nextBin).toLowerCase();
       args = args.slice(idx + 1);
+      rawArgs = rawArgs.slice(idx + 1);
       continue;
     }
 
@@ -472,13 +543,14 @@ function unwrapCommand(cmd: ParsedBashCommand): { baseName: string | null; args:
       if (!nextBin) break;
       baseName = basename(nextBin).toLowerCase();
       args = args.slice(idx + 1);
+      rawArgs = rawArgs.slice(idx + 1);
       continue;
     }
 
     break;
   }
 
-  return { baseName, args };
+  return { baseName, args, rawArgs };
 }
 
 function extractGitSubcommand(args: readonly (string | null)[]): {
@@ -502,8 +574,41 @@ function extractGitSubcommand(args: readonly (string | null)[]): {
   return { subcommand: null, subArgs: [] };
 }
 
+function inspectShellRedirectScripts(
+  containerNode: SyntaxNode,
+  parser: BashAstParserAdapter,
+  depth: number
+): BashForbiddenViolation[] {
+  if (depth >= MAX_NESTED_SHELL_DEPTH) {
+    return [];
+  }
+  const violations: BashForbiddenViolation[] = [];
+  for (const child of containerNode.namedChildren) {
+    if (child.type === "heredoc_redirect") {
+      const bodyNode = child.namedChildren.find((c) => c.type === "heredoc_body");
+      if (bodyNode?.text) {
+        const nested = analyzeBashAstWithParser(bodyNode.text, parser, depth + 1);
+        violations.push(...nested.forbiddenViolations);
+      }
+    } else if (child.type === "herestring_redirect") {
+      const target = child.namedChildren[0];
+      if (target) {
+        const literal = extractStaticLiteral(target);
+        const script = literal.value ?? target.text;
+        if (script) {
+          const nested = analyzeBashAstWithParser(script, parser, depth + 1);
+          violations.push(...nested.forbiddenViolations);
+        }
+      }
+    }
+  }
+  return violations;
+}
+
 function inspectCommandForbidden(
   cmd: ParsedBashCommand,
+  rawArgsInput: readonly string[],
+  commandNode: SyntaxNode,
   parser: BashAstParserAdapter,
   depth: number
 ): BashForbiddenViolation[] {
@@ -517,7 +622,7 @@ function inspectCommandForbidden(
     }
   }
 
-  const { baseName, args } = unwrapCommand(cmd);
+  const { baseName, args, rawArgs } = unwrapCommand(cmd, rawArgsInput);
   if (!baseName) {
     return violations;
   }
@@ -553,7 +658,7 @@ function inspectCommandForbidden(
       category: "system_disk",
       reason: "High-risk system/disk command is permanently forbidden",
     });
-  } else if (baseName === "dd" && args.some((a) => a !== null && a.startsWith("if="))) {
+  } else if (baseName === "dd" && isDangerousDdArgs(args, rawArgs)) {
     violations.push({
       category: "system_disk",
       reason: "High-risk system/disk command is permanently forbidden",
@@ -573,6 +678,13 @@ function inspectCommandForbidden(
         violations.push({
           category: "physical_delete",
           reason: "Piped deletion via xargs is permanently forbidden by tau safety policy",
+        });
+        break;
+      }
+      if (HARD_FORBIDDEN_SYSTEM_BINS.has(b) || b === "mkfs" || b.startsWith("mkfs.")) {
+        violations.push({
+          category: "system_disk",
+          reason: "High-risk system/disk command is permanently forbidden",
         });
         break;
       }
@@ -664,7 +776,7 @@ function inspectCommandForbidden(
     }
   }
 
-  // Recursively inspect nested shell invocations like `bash -c "rm -rf /"` or `sh -lc "..."`
+  // Recursively inspect nested shell invocations like `bash -c "rm -rf /"`, `sh <<EOF`, or `eval "..."`
   if (SHELL_INTERPRETER_BINS.has(baseName) && depth < MAX_NESTED_SHELL_DEPTH) {
     for (let i = 0; i < args.length; i++) {
       const a = args[i];
@@ -677,6 +789,15 @@ function inspectCommandForbidden(
         }
         break;
       }
+    }
+    violations.push(...inspectShellRedirectScripts(commandNode, parser, depth));
+  }
+
+  if (baseName === "eval" && depth < MAX_NESTED_SHELL_DEPTH) {
+    const staticParts = args.filter((a): a is string => a !== null);
+    if (staticParts.length > 0) {
+      const nested = analyzeBashAstWithParser(staticParts.join(" "), parser, depth + 1);
+      violations.push(...nested.forbiddenViolations);
     }
   }
 
@@ -1037,10 +1158,20 @@ export function analyzeBashAstWithParser(
         }
       }
 
+      if (node.type === "redirected_statement") {
+        const body = node.childForFieldName("body");
+        if (body?.type === "command") {
+          const bodyBase = unwrapCommand(parseCommandNode(body)).baseName;
+          if (bodyBase && SHELL_INTERPRETER_BINS.has(bodyBase)) {
+            forbiddenViolations.push(...inspectShellRedirectScripts(node, parser, depth));
+          }
+        }
+      }
+
       if (node.type === "command") {
-        const parsed = parseCommandNode(node);
+        const { parsed, rawArgs } = parseCommandNodeWithRawArgs(node);
         commands.push(parsed);
-        forbiddenViolations.push(...inspectCommandForbidden(parsed, parser, depth));
+        forbiddenViolations.push(...inspectCommandForbidden(parsed, rawArgs, node, parser, depth));
       }
 
       for (const child of node.children) {

@@ -27,6 +27,12 @@ export interface ForbiddenCommandRule {
   readonly pattern: RegExp;
   readonly reason: string;
   readonly category?: BashForbiddenCategory;
+  /**
+   * When true, this regex acts as a Fail-Closed fallback (used when Bash AST parsing is
+   * unavailable or encounters syntax errors, or via `matchForbiddenBashCommand()`), while
+   * clean AST parses rely on semantic command/operand checks to avoid string-argument false positives.
+   */
+  readonly astFallbackOnly?: boolean;
 }
 
 /**
@@ -100,9 +106,16 @@ export const FORBIDDEN_BASH_RULES: readonly ForbiddenCommandRule[] = [
     category: "physical_delete",
   },
   {
-    pattern: /\b(mkfs(?:\.\w+)?|dd\s+if=|shutdown|reboot|halt|poweroff|diskutil\s+erase)\b/i,
+    pattern: /(?:^|[;&|(\n`"'])\s*(?:(?:then|do|else|command|builtin|env|nohup|time|nice|exec|sudo|doas)\s+)*(?:\/[\w./-]*\/)?(?:mkfs(?:\.\w+)?|shutdown|reboot|halt|poweroff|diskutil\s+erase)(?=\s|$)/i,
     reason: "High-risk system/disk command is permanently forbidden",
     category: "system_disk",
+    astFallbackOnly: true,
+  },
+  {
+    pattern: /(?:^|[;&|(\n`"'])\s*(?:(?:then|do|else|command|builtin|env|nohup|time|nice|exec|sudo|doas)\s+)*(?:\/[\w./-]*\/)?dd\b[^\n]*(?:\bof=\/(?:dev\/(?!null\b|stdout\b|stderr\b)|proc\/|sys\/|boot\/)|\bif=\/dev\/(?:sd|hd|vd|xvd|nvme|disk|rdisk|mmcblk|loop|md\d|dm-|mapper\/|mem\b|kmem\b|port\b))/i,
+    reason: "High-risk system/disk command is permanently forbidden",
+    category: "system_disk",
+    astFallbackOnly: true,
   },
   {
     pattern: /(?:^|[;&|(\n`"'])\s*(?:(?:then|do|else)\s+)*(?:sudo|doas|su)(?=\s|$)/i,
@@ -263,6 +276,7 @@ const NON_GRANTABLE_SESSION_BINARIES = new Set([
   "eval",
   "exec",
   "xargs",
+  "dd",
   "sudo",
   "su",
   "doas",
@@ -621,10 +635,16 @@ export class DefaultSecurityPolicy implements SecurityPolicy {
       const ast = await analyzeBashAst(command, this.bashAstParser);
 
       // Defense in depth: evaluate all AST semantic violations + regex baseline rules.
+      // When AST parsed cleanly without syntax errors, `astFallbackOnly` rules defer to
+      // semantic AST inspection to prevent quoted-argument / identifier false positives.
+      const astClean = ast.available && !ast.hasSyntaxError;
       const violations: Array<
         BashForbiddenViolation | { readonly category?: BashForbiddenCategory; readonly reason: string }
       > = [...ast.forbiddenViolations];
       for (const rule of this.forbiddenBashRules) {
+        if (rule.astFallbackOnly && astClean) {
+          continue;
+        }
         if (rule.pattern.test(command)) {
           violations.push({
             reason: rule.reason,

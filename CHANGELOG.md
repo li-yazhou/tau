@@ -31,6 +31,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **`@tau/cli` 四端引导统一**：抽出 `packages/cli/src/surface-runtime.ts` 统一 `cli` / `pipe` / `acp` / `server` 四端的扩展、MCP、标准工具集、压缩器与扩展命令分发，拆出 `acp-protocol.ts` 与 `server-http-utils.ts`，移除遗留 `NANO_PI_*` 环境变量；根 `package.json` `typecheck` 纳入 `packages/web/tsconfig.json`。
 
 ### Fixed
+- **L3 系统/磁盘规则升级为 AST 语义判定（`@tau/core`）**：
+  - 将 `shutdown`/`reboot`/`halt`/`poweroff`/`mkfs`/`diskutil erase` 与 `dd` 校验在 AST 解析成功时交由 `bash-ast.ts` 语义裁决（补齐 `eval`、`xargs` 与 `sh`/`bash` heredoc/herestring 递归审查），消除 `grep "... shutdown ..."`、`sed`/`python3` 编辑 C++ `shutdown()` 源码以及只读/普通文件 `dd if=/app/...` 的静态正则误拦截；同时将 `dd` 纳入不可会话免密名单（始终单次 L2 审批），并对 `of=/dev/*`（排除 `/dev/null` 等无害流）、`of=/proc|/sys|/boot`、原始块设备 `if=/dev/sd*|disk*|nvme*` 及动态 `of=$VAR` 维持宿主与容器双侧 L3 绝对硬禁（解析器故障时仍由命令位正则兜底 Fail-Closed）。
 - **KV Cache 稳定性、推理连续性与超时轨迹可观测性加固（`@tau/ai`、`@tau/core`、`@tau/cli`、`@tau/forensics`、`integrations/harbor-agent-tau`）**：
   - **同轮 `reasoning_content` 回传与预算对齐**：在 `@tau/ai` 新增共享边界函数 `findActiveUserTurnStartIndex()`，`OpenAIProvider.toOpenAIMessages()` 对当前活跃 user turn 内含 `thinking` 的助手消息原样回传 `reasoning_content`、跨 user turn 自动清空；`estimateMessagesTokens()` 与 `/context` 严格对齐该线上传输语义，消除旧轮次未发送思维链虚高预算的问题。
   - **动态压缩阈值与高水位滞后裁剪**：`SessionCompactor` 支持按活跃模型 `contextWindow * 0.80` 动态缩放（128K → `102,400`，废除四端 `createSurfaceCompactor()` 回退硬编码 `24,000` 的缺陷），并在 `TauAgent` 构造及 `/model` 切换时单源同步 `compactor`/`pruner` 阈值，同时锚定上轮真实 `usage.inputTokens` 防偏低估算漏检；`ToolResultPruner` 软水位提升至 `min(contextWindow * 0.72, compactorMax * 0.90)`（默认保留最近 4 轮）并引入 `rearmDeltaTokens` 滞后冷却，根除不可裁高上下文下的逐轮前缀改写与 KV Cache 连续失效。

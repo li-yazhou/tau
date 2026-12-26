@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough, Readable } from "node:stream";
 import { afterEach, describe, expect, it } from "vitest";
-import type { ContentBlock, TokenUsage } from "@tau/ai";
+import type { ContentBlock, LLMProvider, LLMStreamEvent, TokenUsage } from "@tau/ai";
 import { ReplayProvider, TAU_VERSION, defineTool } from "@tau/core";
 import { z } from "zod";
 import { createBashTool, LocalExecutor, readTool, writeTool } from "@tau/agent";
@@ -769,6 +769,51 @@ describe("Pipe prompt helpers and non-interactive `runPipePrompt`", () => {
     expect(finalArtifact.stopReason).toBe("completed");
     expect(finalArtifact.ok).toBe(true);
     expect(finalArtifact.turns).toHaveLength(3);
+  });
+
+  it("trims headless container tool surface and injects concise parallel/verification prompt", async () => {
+    const cwd = makeTempDir("tau-pipe-container-surface-");
+    let capturedSystemPrompt = "";
+    let capturedToolNames: string[] = [];
+    let capturedBashDescription = "";
+
+    const spyProvider: LLMProvider = {
+      name: "spy-container",
+      async *stream(req): AsyncIterable<LLMStreamEvent> {
+        capturedSystemPrompt = req.systemPrompt ?? "";
+        capturedToolNames = (req.tools ?? []).map((t) => t.name);
+        capturedBashDescription =
+          (req.tools ?? []).find((t) => t.name === "bash")?.description ?? "";
+        yield {
+          type: "message_done",
+          message: assistantTurn([{ type: "text", text: "Done." }]),
+        };
+      },
+    };
+
+    const out = createCaptureStream();
+    const err = createCaptureStream();
+    const res = await runPipePrompt({
+      prompt: "check container defaults",
+      stdinText: "",
+      cwd,
+      container: true,
+      yes: true,
+      outputFormat: "json",
+      provider: spyProvider,
+      stdout: out.stream,
+      stderr: err.stream,
+      skipExtensions: true,
+      skipMcp: true,
+    });
+
+    expect(res.ok).toBe(true);
+    expect(capturedToolNames).toEqual(["read", "glob", "grep", "write", "edit", "bash"]);
+    expect(capturedBashDescription).not.toContain("Prefer single read-only commands");
+    expect(capturedSystemPrompt).toContain("Be concise and direct");
+    expect(capturedSystemPrompt).toContain("in parallel");
+    expect(capturedSystemPrompt).toContain("edge cases");
+    expect(capturedSystemPrompt).toContain("stop immediately once verified");
   });
 });
 

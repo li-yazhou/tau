@@ -482,15 +482,18 @@ export async function runPipePrompt(options: PipeRunOptions): Promise<PipeRunRes
       ? [...options.tools]
       : createStandardToolSet({
           cwd,
-          ...(containerMode ? { sandboxMode: "none" } : {}),
-          todoStore: new TodoStore(),
-          ...(exploreModelConfig ? { exploreModel: exploreModelConfig } : {}),
+          ...(containerMode
+            ? { sandboxMode: "none", containerMode: true, includeWebTools: false }
+            : {
+                todoStore: new TodoStore(),
+                ...(exploreModelConfig ? { exploreModel: exploreModelConfig } : {}),
+              }),
           skillRegistry,
           onWarning: (msg) => logStderr(msg),
         }).tools;
 
     const basePrompt = containerMode
-      ? "You are tau running in non-interactive container benchmark mode (-p). Work directly inside the sandboxed container, verify your changes with real commands/tests, and finish cleanly once the task requirements are met."
+      ? "You are tau running in non-interactive container mode (-p). Be concise and direct. Work efficiently inside the container: run independent read-only tool calls in parallel and batch related inspection, build, or test commands in bash when helpful. Verify your solution with targeted real commands covering key requirements and edge cases, then stop immediately once verified—avoid redundant re-checks."
       : "You are tau running in non-interactive CLI pipe mode (-p). Be concise, accurate, and directly answer the user's request. Prefer read/glob/grep over bash for inspection. Safety policy: physical file deletion is permanently forbidden—never attempt rm, unlink, rmdir, or git clean.";
     const composed = composeSystemPromptWithSections({
       basePrompt,

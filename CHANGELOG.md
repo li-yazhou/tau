@@ -29,6 +29,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **`@tau/core` 内核模块化与死代码清理**：将 `agent-loop.ts` 拆分为 `core/decision-emitter.ts`、`core/context-pipeline.ts`（缓存 Tool JSON Schema 并固化 Turn-0 `"system"` 扩展上下文快照以稳定 KV Cache）与 `core/tool-dispatcher.ts`（消除单只读工具重复 `securityPolicy.evaluate()`，已授权写入跳过 Diff 预计算）；删除 `policy.ts` 约 465 行遗留正则 Bash 解析器与已废弃的 `extensions/builtin/approval.ts`，抽离 `security/diff-preview.ts`；收紧 `@tau/ai` 内部适配器导出。
   - **`@tau/agent` 统一 MCP SDK 栈与协调器去重**：抽出 `mcp/sdk-client.ts` 将 `StdioMcpClient` 与 `RemoteMcpClient` 统一至 `@modelcontextprotocol/sdk`（净减 450+ 行），并行化 `McpManager.connectServers`、将 `mcp_list_resources` 设为 `readOnly: true` 并移除死代码 `createMcpExtension`；抽出泛型 `DeferredRequestCoordinator` 统一 `ApprovalCoordinator` 与 `AskUserCoordinator`；抽离共享 `utils.ts`，删除冗余 `tools/path-guard.ts`，优化 `grep.ts` 单次打开文件并对齐 `rg`/Node 忽略目录，`subagent.ts` 新增独立用量汇总（`details.usage` / `onUsage`）与 `externalizer` 透传。
   - **`@tau/cli` 四端引导统一**：抽出 `packages/cli/src/surface-runtime.ts` 统一 `cli` / `pipe` / `acp` / `server` 四端的扩展、MCP、标准工具集、压缩器与扩展命令分发，拆出 `acp-protocol.ts` 与 `server-http-utils.ts`，移除遗留 `NANO_PI_*` 环境变量；根 `package.json` `typecheck` 纳入 `packages/web/tsconfig.json`。
+- **容器模式 Prompt 与工具节奏校准（`@tau/agent`、`@tau/cli`）**：
+  - `createBashTool` 新增可选 `defaultTimeoutMs` 与 `containerMode`（宿主机保持 30s 与 L0 单命令引导不变；容器模式默认超时提升至 120s 并允许合理批处理命令）；`readTool` 默认/上限分页提升至 `500 / 2000` 行，并统一 `read`/`write`/`edit` 工具描述以消除宿主机 `.tau/backups/` 措辞在容器模式的误导；`todo_write` 补充简单任务跳过指引。
+  - `createStandardToolSet` 支持 `containerMode` / `includeWebTools`，`pipe.ts --container` 精简为 6 核终端文件工具集（移除无头容器下冗余的 `todo_write`/`delegate_explore`/`web_fetch`）并启用简洁+并行+有界自测 Prompt；经核心 5 题 `k = 3` 复测，总输入 Token 降 36.4%、总参考成本降 25.4%、均步降 23.9%（29.3 → 22.3）、L3 误拦截降 75%、bash 超时降 67%、KV Cache 前缀零回归（详证见 [docs/experiments/261226-five-harness-75trial-forensics.md](docs/experiments/261226-five-harness-75trial-forensics.md)）。
 
 ### Fixed
 - **L3 系统/磁盘规则升级为 AST 语义判定（`@tau/core`）**：

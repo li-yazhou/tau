@@ -105,7 +105,7 @@ export function createTodoWriteTool(options: TodoWriteToolOptions = {}): AgentTo
   return defineTool({
     name: "todo_write",
     description:
-      "Create or update the session's structured multi-step task checklist (pending / in_progress / done). Pass the full updated list on each call to track progress cleanly across turns.",
+      "Create or update the session's structured multi-step task checklist (pending / in_progress / done). Pass the full updated list on each call to track progress cleanly across turns. Skip for trivial or single-step tasks.",
     readOnly: true,
     parameters: TodoWriteInputSchema,
     async execute(input) {

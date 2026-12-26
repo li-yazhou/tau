@@ -2,8 +2,8 @@ import { open, readFile, stat } from "node:fs/promises";
 import { z } from "zod";
 import { defineTool, resolveSafePath } from "@tau/core";
 
-const DEFAULT_LIMIT = 200;
-const MAX_LIMIT = 1000;
+const DEFAULT_LIMIT = 500;
+const MAX_LIMIT = 2000;
 const MAX_OUTPUT_BYTES = 32 * 1024;
 const MAX_LINE_CHARS = 8 * 1024;
 const MAX_READ_FILE_BYTES = 10 * 1024 * 1024;
@@ -26,10 +26,13 @@ async function isBinaryFile(absPath: string): Promise<boolean> {
 export const readTool = defineTool({
   name: "read",
   description:
-    "Read a text file from the workspace with 1-based line numbers. Supports pagination via offset and limit.",
+    "Read a text file with 1-based line numbers. Supports pagination via offset and limit.",
   readOnly: true,
   parameters: z.object({
-    path: z.string().min(1).describe("Relative path to the file inside the workspace"),
+    path: z
+      .string()
+      .min(1)
+      .describe("Path to the file (relative to the workspace, or absolute when permitted)"),
     offset: z
       .number()
       .int()

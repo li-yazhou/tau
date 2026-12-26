@@ -115,6 +115,10 @@ export interface StandardToolSetOptions {
   readonly cwd: string;
   readonly executor?: CommandExecutor;
   readonly sandboxMode?: SandboxMode;
+  /** When true (headless container mode), tunes bash defaults/guidance for container workflows. */
+  readonly containerMode?: boolean;
+  /** Whether to attach web_fetch / web_search tools (default: true). */
+  readonly includeWebTools?: boolean;
   readonly searchProvider?: WebSearchProvider | null;
   readonly exploreModel?: SurfaceModelBinding;
   readonly skillRegistry?: SkillRegistry;
@@ -153,7 +157,10 @@ export function createStandardToolSet(options: StandardToolSetOptions): {
     grepTool,
     writeTool,
     editTool,
-    createBashTool({ executor }),
+    createBashTool({
+      executor,
+      ...(options.containerMode ? { containerMode: true } : {}),
+    }),
   ];
 
   if (options.todoStore) {
@@ -176,7 +183,9 @@ export function createStandardToolSet(options: StandardToolSetOptions): {
     );
   }
 
-  tools.push(...createWebTools(searchProvider));
+  if (options.includeWebTools !== false) {
+    tools.push(...createWebTools(searchProvider));
+  }
 
   if (options.skillRegistry && options.skillRegistry.list().length > 0) {
     const registryRef = options.skillRegistry;

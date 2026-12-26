@@ -4,25 +4,45 @@ import { createDefaultCommandExecutor, type CommandExecutor } from "./executor.j
 import { externalizeLargeOutput } from "./output-store.js";
 
 const DEFAULT_TIMEOUT_MS = 30_000;
+const CONTAINER_DEFAULT_TIMEOUT_MS = 120_000;
 const MAX_TIMEOUT_MS = 300_000;
 
 export interface BashToolOptions {
   readonly executor?: CommandExecutor;
+  readonly defaultTimeoutMs?: number;
+  /** When true (headless container mode), uses a higher default timeout and removes host single-command L0 guidance. */
+  readonly containerMode?: boolean;
 }
 
-const bashParameters = z.object({
-  command: z.string().min(1).describe("Shell command to execute via bash -c"),
-  timeoutMs: z
-    .number()
-    .int()
-    .min(100)
-    .max(MAX_TIMEOUT_MS)
-    .optional()
-    .describe(`Command timeout in milliseconds (default: ${DEFAULT_TIMEOUT_MS}, max: ${MAX_TIMEOUT_MS})`),
-});
+function createBashParameters(defaultTimeoutMs: number) {
+  return z.object({
+    command: z.string().min(1).describe("Shell command to execute via bash -c"),
+    timeoutMs: z
+      .number()
+      .int()
+      .min(100)
+      .max(MAX_TIMEOUT_MS)
+      .optional()
+      .describe(`Command timeout in milliseconds (default: ${defaultTimeoutMs}, max: ${MAX_TIMEOUT_MS})`),
+  });
+}
+
+const bashParameters = createBashParameters(DEFAULT_TIMEOUT_MS);
 
 export function createBashTool(options: BashToolOptions = {}): AgentTool<typeof bashParameters> {
   let cachedDefaultExecutor: CommandExecutor | undefined;
+  const effectiveDefaultTimeoutMs = Math.min(
+    MAX_TIMEOUT_MS,
+    Math.max(
+      100,
+      options.defaultTimeoutMs ??
+        (options.containerMode ? CONTAINER_DEFAULT_TIMEOUT_MS : DEFAULT_TIMEOUT_MS)
+    )
+  );
+  const parameters =
+    effectiveDefaultTimeoutMs === DEFAULT_TIMEOUT_MS
+      ? bashParameters
+      : createBashParameters(effectiveDefaultTimeoutMs);
 
   const getExecutor = (): CommandExecutor => {
     if (options.executor) {
@@ -36,9 +56,10 @@ export function createBashTool(options: BashToolOptions = {}): AgentTool<typeof 
 
   return defineTool({
     name: "bash",
-    description:
-      "Execute a stateless shell command (each call starts in the workspace root without persisting cd/env changes). Avoid redundant 'cd <cwd> && ...'. Prefer single read-only commands when inspecting files. Streams stdout/stderr live and terminates the entire process group on timeout or abort.",
-    parameters: bashParameters,
+    description: options.containerMode
+      ? "Execute a stateless shell command (each call starts in the workspace root without persisting cd/env changes). Avoid redundant 'cd <cwd> && ...'. You may chain related inspection, build, or test commands in a single shell call. Streams stdout/stderr live and terminates the entire process group on timeout or abort."
+      : "Execute a stateless shell command (each call starts in the workspace root without persisting cd/env changes). Avoid redundant 'cd <cwd> && ...'. Prefer single read-only commands when inspecting files. Streams stdout/stderr live and terminates the entire process group on timeout or abort.",
+    parameters,
     async execute(args, ctx) {
       if (ctx.signal.aborted) {
         return {
@@ -47,7 +68,7 @@ export function createBashTool(options: BashToolOptions = {}): AgentTool<typeof 
         };
       }
 
-      const timeoutMs = args.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+      const timeoutMs = args.timeoutMs ?? effectiveDefaultTimeoutMs;
       const executor = getExecutor();
       const res = await executor.exec({
         command: args.command,

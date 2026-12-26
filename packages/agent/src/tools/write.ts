@@ -6,9 +6,12 @@ import { backupBeforeWrite, defineTool, resolveSafePath } from "@tau/core";
 export const writeTool = defineTool({
   name: "write",
   description:
-    "Create or overwrite a file in the workspace. Automatically creates parent directories and backs up existing files to .tau/backups/ before overwriting.",
+    "Create or overwrite a file. Automatically creates parent directories and snapshots existing files before overwriting.",
   parameters: z.object({
-    path: z.string().min(1).describe("Relative path to the file inside the workspace"),
+    path: z
+      .string()
+      .min(1)
+      .describe("Path to the file (relative to the workspace, or absolute when permitted)"),
     content: z.string().describe("Full UTF-8 content to write to the file"),
   }),
   async execute(args, ctx) {

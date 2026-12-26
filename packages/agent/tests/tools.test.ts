@@ -3,7 +3,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { executeToolSafely } from "@tau/core";
-import { bashTool, compileGlobRegExp, editTool, readTool, writeTool } from "@tau/agent";
+import {
+  bashTool,
+  compileGlobRegExp,
+  createBashTool,
+  editTool,
+  readTool,
+  writeTool,
+  type CommandExecutor,
+} from "@tau/agent";
 
 describe("builtin coding tools", () => {
   let workDir: string;
@@ -170,5 +178,47 @@ describe("builtin coding tools", () => {
     expect(compiled.regex.test("app.ts")).toBe(true);
     expect(compiled.regex.test("App.tsx")).toBe(true);
     expect(compiled.regex.test("app.js")).toBe(false);
+  });
+
+  it("tunes container bash default timeout/description and supports 500-line default read pagination", async () => {
+    const signal = new AbortController().signal;
+    const seenTimeouts: number[] = [];
+    const spyExecutor: CommandExecutor = {
+      name: "spy",
+      async exec(opts) {
+        seenTimeouts.push(opts.timeoutMs);
+        return {
+          output: "ok",
+          exitCode: 0,
+          signal: null,
+          timedOut: false,
+          aborted: false,
+          truncated: false,
+        };
+      },
+    };
+
+    const hostBash = createBashTool({ executor: spyExecutor });
+    const containerBash = createBashTool({ executor: spyExecutor, containerMode: true });
+
+    expect(hostBash.description).toContain("Prefer single read-only commands");
+    expect(containerBash.description).not.toContain("Prefer single read-only commands");
+    expect(containerBash.description).toContain("chain related inspection, build, or test commands");
+
+    await executeToolSafely(hostBash, { command: "echo host" }, { cwd: workDir, signal });
+    await executeToolSafely(containerBash, { command: "echo container" }, { cwd: workDir, signal });
+    expect(seenTimeouts).toEqual([30_000, 120_000]);
+
+    // Default read limit (500) reads a 400-line file in a single call without pagination splits
+    const lines400 = Array.from({ length: 400 }, (_, i) => `row-${i + 1}`).join("\n");
+    await writeFile(join(workDir, "medium.txt"), lines400, "utf8");
+    const readRes = await executeToolSafely(
+      readTool,
+      { path: "medium.txt" },
+      { cwd: workDir, signal }
+    );
+    expect(readRes.isError).toBeFalsy();
+    expect(readRes.content).toContain("lines 1-400 of 400");
+    expect(readRes.content).toContain("400 | row-400");
   });
 });

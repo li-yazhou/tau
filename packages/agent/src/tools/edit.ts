@@ -37,9 +37,12 @@ function findTrimmedLineHint(content: string, needle: string): number | undefine
 export const editTool = defineTool({
   name: "edit",
   description:
-    "Replace an exact text snippet in a workspace file (preserves CRLF/LF line endings). Automatically backs up the original file to .tau/backups/ before writing. Fails if oldText is not found or matches more than once (unless replaceAll: true).",
+    "Replace an exact text snippet in a file (preserves CRLF/LF line endings) and snapshots the original before writing. Fails if oldText is not found or matches more than once (unless replaceAll: true).",
   parameters: z.object({
-    path: z.string().min(1).describe("Relative path to the file inside the workspace"),
+    path: z
+      .string()
+      .min(1)
+      .describe("Path to the file (relative to the workspace, or absolute when permitted)"),
     oldText: z.string().min(1).describe("Exact existing text to replace"),
     newText: z.string().describe("Replacement text"),
     replaceAll: z

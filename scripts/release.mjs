@@ -257,7 +257,7 @@ function updateChangelog(nextVersion, dateStr, dryRun) {
   return { changed: true, note: `Archived [Unreleased] -> [${nextVersion}] - ${dateStr}` };
 }
 
-function runReleaseChecks() {
+function runReleaseChecks(nextVersion) {
   console.log("[release] Running typecheck, CLI/WebUI build, tests, and offline evals...");
   execFileSync(resolve(ROOT, "node_modules/.bin/tsc"), ["-b"], {
     cwd: ROOT,
@@ -270,6 +270,7 @@ function runReleaseChecks() {
   execFileSync(resolve(ROOT, "packages/cli/node_modules/.bin/tsup"), [], {
     cwd: resolve(ROOT, "packages/cli"),
     stdio: "inherit",
+    env: { ...process.env, TAU_BUILD_VERSION: nextVersion },
   });
   execFileSync(resolve(ROOT, "packages/web/node_modules/.bin/tsc"), ["--noEmit"], {
     cwd: resolve(ROOT, "packages/web"),
@@ -306,7 +307,7 @@ function main() {
   console.log(`[release] ${currentVersion} -> ${nextVersion}${dryRun ? " (dry-run)" : ""}`);
 
   if (!skipChecks && !dryRun) {
-    runReleaseChecks();
+    runReleaseChecks(nextVersion);
   }
 
   const touched = [];

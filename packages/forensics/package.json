@@ -1,6 +1,6 @@
 {
   "name": "@tau/forensics",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Zero-dependency offline ATIF v2.0 trajectory forensics, KV Cache diagnostics, and paired A/B evaluation engine for Harbor jobs.",
   "private": true,
   "license": "MIT",

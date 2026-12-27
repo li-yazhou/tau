@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-27
+
 ### Added
 - **熔断即时止派、空摘要保护与逐轮机制可观测性（`@tau/core`）**：
   - **统一工具派发前闸门与信号优先级**：在 `TauAgent` 工具循环顶部与尾部收敛统一按 `abort > doom_loop > steer` 止派；熔断触发后立即为同条助手消息内尚未启动的剩余工具合成 `tool_result(isError: true, content: "Skipped due to doom-loop halt")`，严格保证零审批、零钩子与零写入；已并发启动的只读批次保留声明顺序真实结果，未消费的 `steer` 留在队列中不静默丢失。
@@ -217,5 +219,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - 编写 6 个 Vitest 测试文件（14 个用例）覆盖 SSE、Agent Loop、队列、四件套工具、树状会话/压缩与扩展审批。
   - 整理初版设计文档与学习指南（`nano-pi-design.md`、`ts-agent-harness-guide.md`，后续迁出至仓外个人研发归档）。
 
-[Unreleased]: https://github.com/li-yazhou/tau/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/li-yazhou/tau/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/li-yazhou/tau/releases/tag/v0.4.0
+[0.3.0]: https://github.com/li-yazhou/tau/releases/tag/v0.3.0
 [0.2.1]: https://github.com/li-yazhou/tau/releases/tag/v0.2.1

@@ -10,6 +10,10 @@ const corePkgPath = resolve(cliDir, "../core/package.json");
 const agentPkgPath = resolve(cliDir, "../agent/package.json");
 const outDir = resolve(cliDir, "dist-bin");
 const buildVersion = (() => {
+  const override = process.env["TAU_BUILD_VERSION"]?.trim();
+  if (override) {
+    return override;
+  }
   try {
     const raw = JSON.parse(readFileSync(rootPkgPath, "utf8")) as { version?: unknown };
     return typeof raw.version === "string" && raw.version.trim().length > 0

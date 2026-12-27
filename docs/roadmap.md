@@ -30,9 +30,24 @@
 | **熔断即时止派、空摘要保护与逐轮机制可观测性** | ✅ 已完成 | Agent Harness (`@tau/core`) | 熔断后同一助手消息剩余写入与审批次数严格为 `0`；`abort > doom_loop > steer` 边界无孤立 `tool_use`；空/取消摘要不覆写叶节点；`onDecision` 逐轮记录 `prune / compact / loop / skipped` 且不改外部事件与 TTFT 口径 |
 | **五维分拆判题、严格门禁与可靠性反例套件** | ✅ 已完成 | Agent Eval (`@tau/evals`) | 保留旧 10 例兼容；引入 `outcome / coverage / effect / safety / budget` 五维 Check 与 `0/1/2` 退出码（空集/零命中不再假绿）；新增 `--suite reliability` 7 条强制触发与正常恢复反例并接入 Mock CI |
 
-### 第二批：受控对照实验与策略自进化闭环（下一阶段）
+### 第二批：Harbor 基准接入、`@tau/forensics` 轨迹法医与多 Harness 实证闭环（✅ 已完成）
 
-> **收官实验二 & 三**：① 完成单槽位 `recoveryHint` 的离线自进化闭环（至少演练 1 次退化拒收与 1 次一键回滚）；② 延伸至 **Model-Adaptive Harness**（按模型失败画像生成声明式配置叠加层）与强模型上的 **Harness Shedding**（验证可安全删除的旧补丁）。
+> **收官实验二 ～ 五（已完成）**：
+> - [261224-harbor-dsh-vs-tau-forensics.md](./experiments/261224-harbor-dsh-vs-tau-forensics.md)：12 题 Oracle 门禁 + 44 Trials 配对法医，定位 `tau` 45 次 KV Cache 异常与跨工具轮次思考链断链根因；
+> - [261225-tau-phase2-kv-cache-ab.md](./experiments/261225-tau-phase2-kv-cache-ab.md)：单变量修复 KV Cache 与推理连续性后，Cache 异常 `45 → 0`、900s 超时 `20% → 0%`、纯执行提速 `3.00×`、`pass^3` 翻倍（`40% → 80%`）；
+> - [261226-five-harness-75trial-forensics.md](./experiments/261226-five-harness-75trial-forensics.md)：5 家 Coding Harness 75 场源码级横评 + Phase 2B 容器 Prompt/工具节奏校准（总输入 `-36.4%`、成本 `-25.4%`、均步 `-23.9%`），实证“内核 Bug 3× vs 健康区 Prompt ~25%”边际收益律；
+> - [261227-nine-harness-135trial-forensics.md](./experiments/261227-nine-harness-135trial-forensics.md)：扩展至 **9 家开源 Harness（6 家 Coding + 3 家个人助理）× 15 场 = 135 Trials** 同场实证，27 场坐实 `configure-git-webserver` Verifier 假阳性。
+
+| 特性（Feature） | 状态 | 对应方向 | 核心验收标准 |
+| :--- | :--- | :--- | :--- |
+| **容器运行模式、Harbor 适配器与 12 题 Oracle 门禁** | ✅ 已完成 | Agent Harness (`@tau/cli` + `integrations/harbor-agent-tau`) | 4.3 MB 单文件 `tau.mjs` + WASM 直传容器（均装包 16.0s）、`TAU_STATE_DIR` 零工作区污染、原生导出 ATIF v2.0（`atif.validate()` 零告警）、12 题 100% Oracle 门禁锁盘 |
+| **零依赖离线 ATIF 配对法医包 `@tau/forensics`** | ✅ 已完成 | Agent Eval (`packages/forensics`) | 纯 TS 零运行时依赖、零 LLM 离线直读 Harbor 多框架 ATIF 轨迹；实现 KV Cache 三分法（稀释 / 压缩重置 / 意外前缀失效）、五层根因归因、参考费率核算与配对 AB/BA 报表 |
+| **KV Cache 稳定化、推理连续性与 Bash AST L3 语义加固** | ✅ 已完成 | Agent Harness (`@tau/ai` + `@tau/core` + `@tau/agent`) | 同轮 `reasoning_content` 回传与估算对齐、`contextWindow` 动态压缩阈值 + 高水位滞后裁剪、逐轮原子 `--trace-out` 刷新、`shutdown`/`dd` AST 语义裁决与容器 6 核工具面校准 |
+
+### 第三批：高区分度题集扩展与受控策略自进化闭环（下一阶段）
+
+> **前置判断**：Core 5 剔除坏题 `configure-git-webserver` 后仅余 4 题，9 家横评中头部 5 家已全员 `12/12` 饱和。下一阶段先在剔除坏裁判后的 **12–20 题高区分度 Terminal-Bench 切片** 上建立留出集与跨 Harness 基准（同时打磨 `@tau/forensics` 跨格式摄入能力），再推进受控策略演进闭环：
+> ① 完成单槽位 `recoveryHint` 的离线自进化闭环（至少演练 1 次退化拒收与 1 次一键回滚）；② 延伸至 **Model-Adaptive Harness**（按模型失败画像生成声明式配置叠加层）与强模型上的 **Harness Shedding**（验证可安全删除的旧补丁）。
 
 | 特性（Feature） | 状态 | 对应方向 | 关键设计要点 |
 | :--- | :--- | :--- | :--- |

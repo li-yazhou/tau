@@ -144,15 +144,17 @@ tau/
 │   ├── releasing.md               # 版本号单源管控与发版指南
 │   └── experiments/               # 公开可复现的多模型与 Harness 实证实验报告
 ├── integrations/
+│   ├── harbor-agent-tau/          # 薄 Python Harbor 适配器（单文件 tau.mjs + 原生 ATIF v2.0）
 │   └── paseo-provider-tau/        # Paseo ACP Provider 插件
 ├── scripts/release.mjs            # 零依赖版本锁步、锁文件校验与发版脚本
 └── packages/                      # pi 风格 pnpm Workspace Monorepo（严格单向依赖）
-    ├── ai/                        # @tau/ai    — 厂商无关模型协议、SSE 适配、pi-ai 与 RetryingProvider
-    ├── core/                      # @tau/core  — 核心循环、安全策略、树状会话、扩展总线与可观测
-    ├── agent/                     # @tau/agent — 工具、沙箱、Skills、MCP、SessionManager 与审批协调器
-    ├── cli/                       # @tau/cli   — 全局 `tau` CLI、`-p` 管道、ACP v1 stdio 与 HTTP/SSE 控制面
-    ├── web/                       # @tau/web   — 三栏 WebUI（Vite + React 19 + Tailwind CSS v4）
-    └── evals/                     # @tau/evals — Trajectory Evals 执行器（--mock / --live / --profiles）与用例
+    ├── ai/                        # @tau/ai        — 厂商无关模型协议、SSE 适配、pi-ai 与 RetryingProvider
+    ├── core/                      # @tau/core      — 核心循环、安全策略、树状会话、扩展总线与可观测
+    ├── agent/                     # @tau/agent     — 工具、沙箱、Skills、MCP、SessionManager 与审批协调器
+    ├── cli/                       # @tau/cli       — 全局 `tau` CLI、`-p` 管道、ACP v1 stdio 与 HTTP/SSE 控制面
+    ├── web/                       # @tau/web       — 三栏 WebUI（Vite + React 19 + Tailwind CSS v4）
+    ├── evals/                     # @tau/evals     — Trajectory Evals 执行器（--mock / --live / --profiles）与用例
+    └── forensics/                 # @tau/forensics — 零依赖离线 ATIF v2.0 KV Cache 与配对 A/B 法医引擎
 ```
 
 ---
@@ -160,8 +162,13 @@ tau/
 ## 文档导航与交流
 
 - **架构与路线图**：[docs/architecture.md](./docs/architecture.md) · [docs/roadmap.md](./docs/roadmap.md)
-- **ACP 与 Paseo 接入**：[integrations/paseo-provider-tau/README.md](./integrations/paseo-provider-tau/README.md)
-- **实证实验报告**：[多模型五维行为锯齿体检报告](./docs/experiments/261219-multidim-eval-jagged-profile.md)
+- **生态集成**：[Harbor 适配器（ATIF v2.0）](./integrations/harbor-agent-tau/README.md) · [Paseo ACP Provider](./integrations/paseo-provider-tau/README.md)
+- **实证实验报告**：
+  - [九家开源 Agent Harness 135 场同场实证与 Verifier 假阳性取证](./docs/experiments/261227-nine-harness-135trial-forensics.md)
+  - [五家开源 Coding Harness 75 场源码横评与边际收益实证](./docs/experiments/261226-five-harness-75trial-forensics.md)
+  - [Phase 2 KV Cache 稳定化与 3.00× 提速配对 A/B 实证](./docs/experiments/261225-tau-phase2-kv-cache-ab.md)
+  - [Harbor 44 场轨迹法医：DeepSeek Harness vs Tau 基线对决](./docs/experiments/261224-harbor-dsh-vs-tau-forensics.md)
+  - [多模型五维行为锯齿体检报告](./docs/experiments/261219-multidim-eval-jagged-profile.md)
 - **开发与安全说明**：[CONTRIBUTING.md](./CONTRIBUTING.md) · [SECURITY.md](./SECURITY.md) · [docs/releasing.md](./docs/releasing.md)
 
 本项目作为个人 Agent 工程实验台长期维护演进。如果你也对 Agent Harness 底层设计、安全护栏、Eval 评测或定制个人 Agent 感兴趣，欢迎通过 Issue / Discussion 一起交流探讨。

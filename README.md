@@ -144,15 +144,17 @@ tau/
 │   ├── releasing.md               # Versioning policy & release script guide
 │   └── experiments/               # Reproducible multi-model & harness empirical reports
 ├── integrations/
+│   ├── harbor-agent-tau/          # Thin Python Harbor adapter (single-file tau.mjs + native ATIF v2.0)
 │   └── paseo-provider-tau/        # Paseo ACP Provider plugin
 ├── scripts/release.mjs            # Zero-dependency version sync, lockfile check & release script
 └── packages/                      # pi-style pnpm workspace monorepo (strict unidirectional deps)
-    ├── ai/                        # @tau/ai    — LLM protocol, OpenAI-compatible SSE, pi-ai & RetryingProvider
-    ├── core/                      # @tau/core  — TauAgent loop, security, session tree, extensions & observability
-    ├── agent/                     # @tau/agent — Tools, sandboxes, skills, MCP, SessionManager & ApprovalCoordinator
-    ├── cli/                       # @tau/cli   — Global `tau` CLI, `-p` pipe, ACP v1 stdio & HTTP/SSE Control Plane
-    ├── web/                       # @tau/web   — 3-column WebUI (Vite + React 19 + Tailwind CSS v4)
-    └── evals/                     # @tau/evals — Trajectory Evals runner (--mock / --live / --profiles) & cases
+    ├── ai/                        # @tau/ai        — LLM protocol, OpenAI-compatible SSE, pi-ai & RetryingProvider
+    ├── core/                      # @tau/core      — TauAgent loop, security, session tree, extensions & observability
+    ├── agent/                     # @tau/agent     — Tools, sandboxes, skills, MCP, SessionManager & ApprovalCoordinator
+    ├── cli/                       # @tau/cli       — Global `tau` CLI, `-p` pipe, ACP v1 stdio & HTTP/SSE Control Plane
+    ├── web/                       # @tau/web       — 3-column WebUI (Vite + React 19 + Tailwind CSS v4)
+    ├── evals/                     # @tau/evals     — Trajectory Evals runner (--mock / --live / --profiles) & cases
+    └── forensics/                 # @tau/forensics — Zero-dep offline ATIF v2.0 KV Cache & paired A/B forensics engine
 ```
 
 ---
@@ -160,8 +162,13 @@ tau/
 ## Documentation & Community
 
 - **Architecture & Roadmap**: [docs/architecture.md](./docs/architecture.md) · [docs/roadmap.md](./docs/roadmap.md)
-- **ACP / Paseo Integration**: [integrations/paseo-provider-tau/README.md](./integrations/paseo-provider-tau/README.md)
-- **Empirical Experiments**: [Multi-Model 5D Behavior Jagged-Profile Report](./docs/experiments/261219-multidim-eval-jagged-profile.md)
+- **Integrations**: [Harbor Adapter (ATIF v2.0)](./integrations/harbor-agent-tau/README.md) · [Paseo ACP Provider](./integrations/paseo-provider-tau/README.md)
+- **Empirical Experiments**:
+  - [9 Open-Source Agent Harnesses (135 Trials) & Verifier Forensics](./docs/experiments/261227-nine-harness-135trial-forensics.md)
+  - [5 Coding Harnesses (75 Trials) & Prompt/Tool Marginal Returns](./docs/experiments/261226-five-harness-75trial-forensics.md)
+  - [Phase 2 KV Cache Stabilization: 3.00× Speedup Paired A/B](./docs/experiments/261225-tau-phase2-kv-cache-ab.md)
+  - [Harbor 44-Trial Forensics: DeepSeek Harness vs Tau](./docs/experiments/261224-harbor-dsh-vs-tau-forensics.md)
+  - [Multi-Model 5D Behavior Jagged-Profile Report](./docs/experiments/261219-multidim-eval-jagged-profile.md)
 - **Contributing & Security**: [CONTRIBUTING.md](./CONTRIBUTING.md) · [SECURITY.md](./SECURITY.md) · [docs/releasing.md](./docs/releasing.md)
 
 This project continues to evolve as a personal lab for agent engineering. If you're building your own harness, running eval experiments, or curious about any design trade-off here, feel free to open an Issue or Discussion to exchange ideas.

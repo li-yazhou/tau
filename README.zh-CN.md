@@ -22,18 +22,18 @@
 
 一个极简透明、严格类型、高度可定制的个人 **Agent Harness** —— 面向深入掌握 Agent 底层工程原理、开展 Agent 实验与日常实战协作。只引入聚焦的轻量依赖，不使用 Agent 编排框架。
 
-> **当前状态**：`v0.3.0` 已发布（见 [变更日志](./CHANGELOG.md) 与 [路线图](./docs/roadmap.md)）。
+> **当前状态**：`v0.4.0` 已发布（见 [变更日志](./CHANGELOG.md) 与 [路线图](./docs/roadmap.md)）。
 
 > **「我不能创造的东西，我就没有真正理解。」** —— 理查德·费曼
 >
 > 理解一个事物最好的方式，就是亲手创造它。不依赖重型 Agent 框架，不做黑盒抽象——从 OpenAI-compatible SSE 流式解析、Fail-Closed 安全护栏，到 stdio/Remote MCP、树状会话持久化与 Trajectory Evals，每一层都精炼到可以通读并随手改造。
 
 <p align="center">
-  <img alt="Tau v0.3.0 WebUI — 三栏布局：会话侧栏、工具过程流、悬浮输入区与上下文预算检视面板" src="./assets/tau-webui-preview.png" width="900" />
+  <img alt="Tau WebUI — 三栏布局：会话侧栏、工具过程流、悬浮输入区与上下文预算检视面板" src="./assets/tau-webui-preview.png" width="900" />
 </p>
 
 ```text
-   TAU  v0.3.0 · the full loop · sandbox: seatbelt
+   TAU  v0.4.0 · the full loop · sandbox: seatbelt
 
   model   deepseek-v4.1-flash:1214 [main] (https://ollama.com/v1)
   tools   read, glob, grep, write, edit, bash, delegate_explore, web_search, web_fetch, load_skill, todo_write, ask_user
@@ -48,11 +48,11 @@
 | 层级 | 核心机制 |
 | :--- | :--- |
 | **L1 · 模型协议与韧性** | **协议适配**：OpenAI-compatible SSE（兼容 `reasoning` / `reasoning_content`）、可选多厂商 `PiAiProvider`（`pi-ai`）<br>**多模态与韧性**：图片输入、`reasoning_effort` 透传、`RetryingProvider` 指数退避重试（jitter + `AbortSignal` 感知） |
-| **L2 · 核心循环与并发** | **主循环与队列**：多轮 `TauAgent` 循环、在途 `steer` / `followUp` / `abort` 队列（合成 `tool_result` 保持协议自洽）<br>**并发与熔断**：相邻只读工具并发批次 + 写屏障保序、`DoomLoopDetector` 熔断、全链路结构化 `TauError` |
-| **L3 · Fail-Closed 安全底线** | **策略与审查**：`L0–L3` 分级策略、WASM tree-sitter Bash AST 语义审查、**物理删除永久硬禁**（`rm`/`unlink`/`git clean`）、`realpath` 符号链接与 `.env` 保护<br>**审批与恢复**：Unified Diff 预览、`.tau/backups/` 写前快照与 `/undo`、`code` / `plan` 模式、`[y/s/N]` 会话授权<br>**沙箱隔离**：macOS `SeatbeltExecutor` 与跨平台 `DockerExecutor` |
-| **L4 · 工具、上下文与生态** | **内置工具**：`glob`（`tinyglobby` + 嵌套 `.gitignore`）、`grep`、`todo_write`、`ask_user`、`delegate_explore` 只读子 Agent、`web_search` 与本地 Readability `web_fetch`（SSRF 加固）<br>**上下文与会话**：>32KB 输出外部化、Prompt-Cache 友好 `ToolResultPruner`、`/context` 预算透视、树状 JSONL 会话（`/checkout`、`/compact`）、分层 `.tau/config.json` 多模型 Profile（`/model`）<br>**记忆与扩展**：`AGENTS.md` / `.tau/memory.md`、渐进式 `SKILL.md`、`jiti` `.ts` 扩展（`registerCommand` / `registerContextProvider`）、stdio 与 Streamable HTTP/SSE Remote MCP |
-| **L5 · 多端交互控制面** | **命令行与管道**：全局 `tau` CLI（交互 TTY + `-p` 非交互管道模式）<br>**开放协议接入**：标准 **ACP v1** stdio 服务（`session/load`、`set_mode`、`set_model`、图片透传）与 Paseo Provider 插件<br>**Web 控制面**：多会话 Hono HTTP/SSE 控制面（Snapshot-First）+ 三栏 React 19 WebUI（可折叠侧栏、悬浮输入区、审批 Takeover、右侧检视面板） |
-| **L6 · 可观测性与评测** | **追踪与回放**：`SessionTracer`（TTFT、Token、Prompt Cache 命中率 → `.tau/traces.jsonl`，`/stats`）、JSONL 时间线导出与离线确定性 `ReplayProvider`<br>**评测基准**：10 场景 Trajectory Evals（`--mock`、`--live` 与 `--profiles` 多模型矩阵对比报表） |
+| **L2 · 核心循环与并发** | **主循环与队列**：多轮 `TauAgent` 循环、在途 `steer` / `followUp` / `abort` 队列（合成 `tool_result` 保持协议自洽）<br>**并发与熔断**：相邻只读工具并发批次 + 写屏障保序、`DoomLoopDetector` 熔断即时止派（剩余写入/审批为零）、逐轮 `onDecision` 机制记录、全链路结构化 `TauError` |
+| **L3 · Fail-Closed 安全底线** | **策略与审查**：`L0–L3` 分级策略、WASM tree-sitter Bash AST 语义审查、**物理删除永久硬禁**（`rm`/`unlink`/`git clean`）、`realpath` 符号链接与 `.env` 保护<br>**审批与恢复**：Unified Diff 预览、`.tau/backups/` 写前快照与 `/undo`、`code` / `plan` 模式、`[y/s/N]` 会话授权<br>**沙箱隔离**：macOS `SeatbeltExecutor`、跨平台 `DockerExecutor` 与显式容器模式（`tau -p --container`，状态经 `TAU_STATE_DIR` 外置） |
+| **L4 · 工具、上下文与生态** | **内置工具**：`glob`（`tinyglobby` + 嵌套 `.gitignore`）、`grep`、`todo_write`、`ask_user`、`delegate_explore` 只读子 Agent、`web_search` 与本地 Readability `web_fetch`（SSRF 加固）<br>**上下文与会话**：>32KB 输出外部化、Prompt-Cache 友好且高水位滞后重武装的 `ToolResultPruner`、按上下文窗口动态缩放的压缩阈值、`/context` 预算透视、树状 JSONL 会话（`/checkout`、`/compact`）、分层 `.tau/config.json` 多模型 Profile（`/model`）与纯 `TAU_*` 环境变量直配<br>**记忆与扩展**：`AGENTS.md` / `.tau/memory.md`、渐进式 `SKILL.md`、`jiti` `.ts` 扩展（`registerCommand` / `registerContextProvider`）、stdio 与 Streamable HTTP/SSE Remote MCP |
+| **L5 · 多端交互控制面** | **命令行与管道**：全局 `tau` CLI（交互 TTY + `-p` 非交互管道模式）、`--trace-out` ATIF-ready 逐轮轨迹、`--max-turns`、`--container`<br>**开放协议接入**：标准 **ACP v1** stdio 服务（`session/load`、`set_mode`、`set_model`、图片透传）与 Paseo Provider 插件<br>**Web 控制面**：多会话 Hono HTTP/SSE 控制面（Snapshot-First）+ 三栏 React 19 WebUI（可折叠侧栏、悬浮输入区、审批 Takeover、右侧检视面板） |
+| **L6 · 可观测性与评测** | **追踪与回放**：`SessionTracer`（TTFT、Token、Prompt Cache 命中率 → `.tau/traces.jsonl`，`/stats`）、JSONL 时间线导出与离线确定性 `ReplayProvider`<br>**评测基准**：五维分拆 Trajectory Evals（outcome / coverage / effect / safety / budget），10 场景 `core` + 7 场景 `reliability` 套件（`--mock`、`--live` 与 `--profiles` 多模型矩阵对比报表）<br>**Harbor 与法医**：薄 Harbor 适配器、12 题 Oracle 门禁、原生 ATIF v2.0 导出与零依赖 `@tau/forensics` 离线 KV Cache / 配对 A/B 分析 |
 
 完整架构图、演进路线与 Non-Goals 见 [docs/architecture.md](./docs/architecture.md) 与 [docs/roadmap.md](./docs/roadmap.md)。
 
@@ -89,7 +89,8 @@ OLLAMA_API_KEY=your-key
 ```bash
 pnpm typecheck                        # 全包构建与严格类型检查（tsc -b + tsconfig.check.json）
 pnpm test                             # 单元测试与集成测试（vitest）
-pnpm eval                             # 离线确定性 Trajectory Evals 回归（--mock）
+pnpm eval                             # 离线确定性 Trajectory Evals 回归（core 套件，--mock）
+pnpm exec tsx packages/evals/src/runner.ts --mock --suite reliability  # 7 场景强制触发与反例套件
 pnpm eval:live -- -v                  # 使用真实模型运行 Trajectory Evals 并输出轨迹明细
 pnpm eval:matrix -- --profiles a,b    # 多模型矩阵对比评测报表
 

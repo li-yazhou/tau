@@ -26,8 +26,11 @@
   - **全局 CLI 产品化、ACP 二期与 Remote MCP（`v0.3.0`）**：`commander` + `tsup` 全局 `tau` 二进制（`packages/cli/dist-bin/tau.mjs`）与 `-p` 非交互管道模式、`jiti` 动态 `.ts` 扩展热加载、ACP `session/load`/`set_mode`/`set_model`/`available_commands_update`/图片透传，以及 `@modelcontextprotocol/sdk` Streamable HTTP/SSE Remote MCP（含 `resources`/`prompts` 与 L2 Fail-Closed 审批）。
   - **扩展契约精炼与 Evals 多模型基准台（`v0.3.0` 质量收官）**：全链路结构化 `TauError`、`ExtensionAPI` 的 `registerCommand` 与 Prompt-Cache 友好 `registerContextProvider`（CLI / ACP / Server 接入）、10 场景 Trajectory Evals 与 `--profiles` 多模型矩阵对比报表。
   - **WebUI 布局与交互体验改版升级（`v0.3.0`）**：对齐 DeepSeek Harness 三栏范式与表面层级（纯白画布 + `#F9FAFB` 可折叠图标轨/拖拽调宽侧栏、极简 `TopBar` + 右侧三 Tab `InspectorPanel`、悬浮 `Composer` + `TodoDock` / `StatusDock` + Hero 居中态、审批 Takeover 与 `DisclosureRow` 过程流）。
-- **当前状态**：`v0.3.0` 已正式发布并推送 Tag。在具备完整 Agent 基础能力后，Tau 不追求做大而全的通用 Agent，下一阶段聚焦**白盒、可验证、可持续迭代的 Agent Harness**（Agent Harness × 场景化 Agent Eval × 服务于 Harness 持续迭代的 Self-Evolution / Model-Adaptive Harness），已完成第一批「内核纠偏与可信评测底座」（熔断即时止派 / 空摘要保护 / `onDecision` 机制可观测性、五维分拆判题 `eval-core` 与 `reliability` 套件，实证报告见 [docs/experiments/261219-multidim-eval-jagged-profile.md](docs/experiments/261219-multidim-eval-jagged-profile.md)），并新增 Harbor 适配器（`integrations/harbor-agent-tau/`）与离线 ATIF v2.0 法医包（`packages/forensics/`）。
-- **特性路线图**：[docs/roadmap.md](docs/roadmap.md) 首轮规划的 L1–L6（`v0.2.1`）及新一轮 **`v0.3.0` 全景蓝图**已全部收官。Surface 策略收敛为“Protocol-First + Web 主前端 + 轻量 CLI/`-p` 底座 + ACP 接入 Paseo / Orca”（`pi-tui` 与 Electron 桌面端均保持 `⏸️ 暂缓`）。
+  - **内核纠偏与可信评测底座（`v0.4.0`）**：熔断即时止派 / 空摘要保护 / 逐轮 `onDecision` 机制可观测性；宿主无关 `eval-core`、五维分拆判题（outcome / coverage / effect / safety / budget）、严格 `0/1/2` 退出码与 7 条 `reliability` 强制触发/反例套件（首批实证见 [docs/experiments/261219-multidim-eval-jagged-profile.md](docs/experiments/261219-multidim-eval-jagged-profile.md)）。
+  - **Harbor / ATIF v2.0 接入与离线法医（`v0.4.0`）**：容器运行模式（`tau -p --container`、`TAU_STATE_DIR` 外置状态）、纯 `TAU_*` 环境变量直配、`--max-turns` / `--trace-out`；薄 Harbor 适配器（`integrations/harbor-agent-tau/`）与 12 题 Oracle 门禁；零运行时依赖的 `@tau/forensics` 离线 KV Cache 三分法与配对 A/B 法医引擎。
+  - **KV Cache 稳定化与推理连续性（`v0.4.0`）**：同轮 `reasoning_content` 回传、按上下文窗口动态缩放的压缩阈值、高水位滞后重武装裁剪、`--trace-out` 逐轮原子增量落盘与结构化用量。公开实证见 `docs/experiments/261224` ～ `261227` 四份报告。
+- **当前状态**：`v0.4.0` 已正式发布并推送 Tag。在具备完整 Agent 基础能力后，Tau 不追求做大而全的通用 Agent，聚焦**白盒、可验证、可持续迭代的 Agent Harness**（Agent Harness × 场景化 Agent Eval × 服务于 Harness 持续迭代的 Self-Evolution / Model-Adaptive Harness）。`v0.4.0` 已完成第一、二批（内核纠偏、可信评测底座、Harbor/ATIF 接入、多 Harness 实证闭环）；下一阶段按 [docs/roadmap.md](docs/roadmap.md) 推进第三批：高区分度题集切片 + 受控策略自进化（候选隔离、同模型配对重复实验、单槽位 `recoveryHint`）。
+- **特性路线图**：[docs/roadmap.md](docs/roadmap.md) 首轮规划的 L1–L6（`v0.2.1`）、**`v0.3.0` 全景蓝图**与 **`v0.4.0` 可信评测 / Harbor / 法医接入（第一、二批）**均已收官。Surface 策略收敛为“Protocol-First + Web 主前端 + 轻量 CLI/`-p` 底座 + ACP 接入 Paseo / Orca”（`pi-tui` 与 Electron 桌面端均保持 `⏸️ 暂缓`）。
 
 ---
 
@@ -61,7 +64,7 @@
   1. 不做重型沙箱内核（Firecracker / 自研 seccomp / 容器编排集群），仅做轻量 `CommandExecutor` 包装。
   2. 不做完整 LSP 客户端集成。
   3. 不做向量数据库 / Embedding RAG。
-  4. 不引入重型全屏终端 TUI 框架（如 React Ink / OpenTUI）；交互终端仅采用轻量内联差分引擎 `pi-tui` 并保留 `readline` 非 TTY 降级。
+  4. 不引入重型全屏终端 TUI 框架（如 React Ink / OpenTUI）；终端侧维持轻量 `readline` REPL + `-p` 管道底座（`pi-tui` TUI 当前暂缓）。
   5. 暂不做 Anthropic 专有适配器（用户无对应账号）。
 
 ---
